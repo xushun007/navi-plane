@@ -14,7 +14,10 @@ function messagesFor(item: Run): ThreadMessageLike[] {
     {
       id: item.id,
       role: "assistant",
-      content: item.answer || (item.status === "RUNNING" ? "…" : labels[item.status]),
+      content: [
+        ...(item.thinking ? [{ type: "reasoning" as const, text: item.thinking.text }] : []),
+        ...(item.answer ? [{ type: "text" as const, text: item.answer }] : []),
+      ],
     },
   ];
 }
@@ -27,6 +30,7 @@ export function useChat(
 ) {
   const [runs, setRuns] = useState<Run[]>([]);
   const [pending, setPending] = useState(Boolean(id));
+  const [disconnected, setDisconnected] = useState(false);
   const [error, setError] = useState("");
   const latest = runs.at(-1);
   const running = latest?.status === "RUNNING" ? latest.id : undefined;
@@ -41,6 +45,8 @@ export function useChat(
   useEffect(() => {
     if (!running) return;
     const source = new EventSource(`/v1/runs/${running}/events`);
+    source.onerror = () => setDisconnected(true);
+    source.onopen = () => setDisconnected(false);
     source.onmessage = (event) => {
       const data = run.parse(JSON.parse(event.data));
       if (data.status !== "RUNNING") source.close();
@@ -60,6 +66,7 @@ export function useChat(
       setRuns((prev) => [...prev, item]);
       onSent(target);
     } catch (e) {
+      runtime.thread.composer.setText(text);
       setError(e instanceof Error ? e.message : "发送失败");
     } finally {
       setPending(false);
@@ -80,5 +87,13 @@ export function useChat(
     },
   });
 
-  return { runtime, runs, latest, running, pending, error, send };
+  return {
+    runtime,
+    runs,
+    latest,
+    running,
+    pending,
+    error: disconnected && running ? "连接中断，正在重新连接…" : error,
+    send,
+  };
 }

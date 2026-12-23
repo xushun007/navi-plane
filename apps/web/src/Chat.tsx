@@ -1,20 +1,44 @@
-import {
-  AssistantRuntimeProvider,
-  ComposerPrimitive,
-  MessagePrimitive,
-  ThreadPrimitive,
-} from "@assistant-ui/react";
+import { AssistantRuntimeProvider, ComposerPrimitive, ThreadPrimitive } from "@assistant-ui/react";
 import type { Target } from "@navi/protocol";
-import { ArrowUp, Box, Calculator, CaseSensitive, CheckCircle2, Hand, Square } from "lucide-react";
-import { useState } from "react";
+import {
+  ArrowDown,
+  ArrowUp,
+  Box,
+  Calculator,
+  CaseSensitive,
+  Code2,
+  Hand,
+  Map as MapIcon,
+  NotebookPen,
+  Square,
+} from "lucide-react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "./Button";
-import { Hero, Plane } from "./Plane";
+import { Message } from "./Message";
+import { Hero } from "./Plane";
 import { labels, useChat } from "./useChat";
 
 const examples = [
   { icon: Calculator, label: "计算 24 × 7", text: "计算 24 × 7" },
   { icon: CaseSensitive, label: "反转字符串", text: "反转 Navi Plane" },
   { icon: Hand, label: "打个招呼", text: "你好，Navi！" },
+];
+const prompts = [
+  {
+    icon: MapIcon,
+    label: "规划行程",
+    text: "帮我规划一份两天一夜的南京旅行路线，按时间段列出交通和景点。",
+  },
+  {
+    icon: NotebookPen,
+    label: "整理思路",
+    text: "请用三个简短的问题，帮我理清一个新项目的目标和优先级。",
+  },
+  {
+    icon: Code2,
+    label: "解释代码",
+    text: "用一个 TypeScript 示例解释 async 和 await 的工作方式。",
+  },
 ];
 interface Props {
   target?: Target;
@@ -32,9 +56,11 @@ export function Chat({ id, details, onSent, target, configured }: Props) {
     (!id || target !== undefined) &&
     (!sdk || Boolean(selected && selected.ref === configured?.ref));
   const info = !sdk
-    ? "本地演示模式 · Fake Harness · 未连接真实模型"
+    ? "本地演示模式 · 仅支持预设操作和消息回显"
     : available
-      ? `${name} · Claude Agent SDK · 将使用 API 额度`
+      ? id
+        ? "AI 生成的内容可能有误，请核实重要信息。"
+        : "发送消息将使用已配置的模型 API 额度"
       : configured
         ? "模型配置已变更，请新建会话"
         : "请在根目录 .env 配置 MODEL_BASE_URL、MODEL_API_KEY 和 MODEL_NAME";
@@ -45,17 +71,35 @@ export function Chat({ id, details, onSent, target, configured }: Props) {
     onSent,
   );
   const empty = !latest;
+
+  const viewport = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!latest?.id) return;
+    const users = viewport.current?.querySelectorAll<HTMLElement>(".user");
+    const last = users?.[users.length - 1];
+    if (last && viewport.current) viewport.current.scrollTop = last.offsetTop - 28;
+  }, [latest?.id]);
+  const byId = useMemo(() => new Map(runs.map((run) => [run.id, run])), [runs]);
+  if (id && empty && pending)
+    return (
+      <div className="loading" role="status">
+        正在加载会话…
+      </div>
+    );
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <ThreadPrimitive.Root className={empty ? "thread empty" : "thread"}>
         {details && (
-          <section className="details">
+          <section id="execution-info" className="details">
             <strong>执行详情</strong>
             {latest ? (
               <>
                 <p>
                   {labels[latest.status]} · {sdk ? `${name} · Claude Agent SDK` : "Fake Harness"}
                 </p>
+                {latest.finished && (
+                  <p>总耗时 {((latest.finished - latest.started) / 1000).toFixed(2)} 秒</p>
+                )}
                 Session ID<code>{id}</code>Run ID
                 <code>{latest.id}</code>
               </>
@@ -73,45 +117,43 @@ export function Chat({ id, details, onSent, target, configured }: Props) {
             <p>发送一条消息，或选择下方示例开始体验</p>
           </div>
         ) : (
-          <ThreadPrimitive.Viewport className="viewport">
-            <div className="column">
-              <ThreadPrimitive.Messages>
-                {({ message }) => {
-                  const item = runs.find((r) => r.id === message.id);
-                  return (
-                    <MessagePrimitive.Root className={message.role}>
-                      {item && (
-                        <strong>
-                          <Plane />
-                          Navi
-                        </strong>
-                      )}
-                      <div className="content">
-                        <MessagePrimitive.Parts />
-                      </div>
-                      {item && (
-                        <small className={item.status}>
-                          {item.status === "SUCCEEDED" && <CheckCircle2 size={13} />}
-                          {labels[item.status]}{" "}
-                          {item.finished &&
-                            ` · ${((item.finished - item.started) / 1000).toFixed(2)} s`}
-                        </small>
-                      )}
-                    </MessagePrimitive.Root>
-                  );
-                }}
-              </ThreadPrimitive.Messages>
-            </div>
-          </ThreadPrimitive.Viewport>
+          <div className="history">
+            <ThreadPrimitive.Viewport
+              className="viewport"
+              ref={viewport}
+              turnAnchor="top"
+              scrollToBottomOnInitialize={false}
+              scrollToBottomOnThreadSwitch={false}
+              autoScroll={Boolean(running)}
+            >
+              <div className="column">
+                <ThreadPrimitive.Messages>
+                  {({ message }) => <Message run={byId.get(message.id)} />}
+                </ThreadPrimitive.Messages>
+              </div>
+            </ThreadPrimitive.Viewport>
+            <ThreadPrimitive.ScrollToBottom
+              className="scroll-down"
+              aria-label="跳到最新消息"
+              behavior="smooth"
+            >
+              <ArrowDown size={17} />
+            </ThreadPrimitive.ScrollToBottom>
+          </div>
         )}
         <div className="column dock">
           {error && <p role="alert">{error}</p>}
           <ComposerPrimitive.Root className="composer">
             <ComposerPrimitive.Input
-              placeholder="输入消息，按 Enter 发送…"
+              placeholder={empty ? "给 Navi 发送消息…" : "继续对话…"}
+              aria-label="输入消息"
+              title="Enter 发送，Shift + Enter 换行"
+              submitMode="enter"
+              unstable_insertNewlineOnTouchEnter
+              minRows={empty ? 2 : 1}
+              maxRows={8}
               maxLength={1000}
-              rows={2}
-              autoFocus
+              autoFocus={window.matchMedia("(pointer:fine)").matches}
             />
             <div className="toolbar">
               <Box size={16} />
@@ -141,7 +183,7 @@ export function Chat({ id, details, onSent, target, configured }: Props) {
           </ComposerPrimitive.Root>
           {empty && (
             <div className="examples">
-              {examples.map(({ icon: Icon, label, text }) => (
+              {(sdk ? prompts : examples).map(({ icon: Icon, label, text }) => (
                 <Button
                   key={label}
                   variant="outline"

@@ -1,10 +1,10 @@
 import { expect, test } from "@playwright/test";
 
-test.use({ channel: "chrome", baseURL: "http://127.0.0.1:4173" });
+test.use({ channel: "chrome", baseURL: process.env.NAVI_E2E_URL ?? "http://127.0.0.1:4173" });
 test("run a case, reload and stop a follow-up", async ({ page }, testInfo) => {
   page.on("pageerror", (error) => console.error(error.message));
   await page.goto("/");
-  await expect(page.getByText("控制面在线")).toBeVisible();
+  await expect(page.getByText("服务在线")).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("home.png") });
   await page.getByRole("button", { name: "计算 24 × 7", exact: true }).last().click();
   await expect(page.getByText("执行中")).toBeVisible();

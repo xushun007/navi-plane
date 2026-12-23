@@ -33,6 +33,13 @@ MODEL_API_KEY=
 - 密钥仅传给 SDK 子进程，不返回浏览器。会话绑定模型名及地址指纹。可轮换密钥，切换地址或模型后需新建会话。配置完整仅代表可选择，首次请求才会验证服务端授权。
 - SDK 使用独立目录 apps/agent-server/.local/sessions/<sessionId>。Compose 使用 sdkdata 卷。续接依赖 SDK 本地记录和 PostgreSQL 映射，备份或迁移时要一起保留。SDK 从上一轮成功的记录分叉，只有成功时才在同一事务中更新映射和 Run 状态。
 
+## 阅读与交互
+
+- 侧栏按标题搜索会话。桌面端 Enter 发送，Shift + Enter 换行。生成期间可停止，向上阅读后可点击箭头回到最新消息。
+- assistant-ui 将正文和模型返回的可展示思考文本分为 text 和 reasoning 两个消息部分。思考时自动展开，结束后收起，点击可回看。只有收到思考块才有思考状态。时长来自 SDK 的块开始和结束事件，不包含发起请求到首个事件的时间。
+- PostgreSQL 的 runs.thinking 保存提供商通过 thinking_delta 输出的文本和耗时。未返回的内容、签名、隐藏块和工具内部信息不会进入该字段。旧记录缺少这些事件时，页面不会根据总耗时推测思考时长。
+- 正文支持多行 Markdown、列表、表格、引用和代码块。禁用原始 HTML 和自动加载远程图片。复制回复仅包含答案，代码块可以单独复制。
+
 ## 结构与契约
 
 ```text
@@ -42,7 +49,7 @@ apps/web (assistant-ui + React + Vite)
                     └─ POST /execute → apps/agent-server (Fastify + Claude Agent SDK / Fake Harness)
 ```
 
-各工作区继承 tsconfig.base.json，使用严格类型检查。共享 Zod 契约在 packages/protocol。Web 用 ExternalStoreRuntime 将服务端快照转换为消息。数据库初始化与迁移脚本在 apps/control-plane/src/001.sql 和 002.sql。
+各工作区继承 tsconfig.base.json，使用严格类型检查。共享 Zod 契约在 packages/protocol。Web 用 ExternalStoreRuntime 将服务端快照转换为消息。数据库初始化与迁移脚本在 apps/control-plane/src/001.sql、002.sql 和 003.sql。
 
 | 接口 | 用途 |
 | --- | --- |
@@ -60,7 +67,7 @@ apps/web (assistant-ui + React + Vite)
 - `pnpm lint` 检查格式、导入和代码规范，`pnpm format` 统一格式。
 - `pnpm build` 检查各包与测试的类型，构建 Web。后端用 tsx 运行源码。
 - `pnpm test` 运行 Vitest，使用本地 Messages 服务验证真实 SDK 流式输出与第二轮历史，无需密钥。
-- 启动应用后运行 `pnpm e2e`。Playwright 使用本机 Chrome，验证分段输出、执行中及结束后刷新、停止、幂等和并发冲突。测试会在当前库创建演示会话。
+- 启动应用后运行 `pnpm e2e`。Playwright 使用本机 Chrome，验证分段输出、执行中及结束后刷新、停止、幂等和并发冲突。另有桌面和窄屏回归测试覆盖思考区、排版和复制。测试会在当前库创建演示会话，可通过 NAVI_E2E_URL 指定独立测试服务。
 
 ## 边界
 

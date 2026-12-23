@@ -1,0 +1,121 @@
+.markdown {
+  line-height: 1.78;
+  white-space: normal;
+  word-break: normal;
+  overflow-wrap: anywhere;
+  color: #202c40;
+}
+.markdown :where(p, ul, ol, pre, blockquote, .table-scroll) {
+  margin: 0.85em 0;
+}
+.markdown :where(h1, h2, h3, h4, h5, h6) {
+  font-size: 1.08em;
+  font-weight: 650;
+  line-height: 1.45;
+  margin: 1.4em 0 0.48em;
+}
+.markdown h1 {
+  font-size: 1.42em;
+}
+.markdown h2 {
+  font-size: 1.23em;
+}
+.markdown p:has(> strong:only-child) {
+  margin: 1.3em 0 0.3em;
+}
+.markdown :where(ul, ol) {
+  padding-inline-start: 1.5em;
+}
+.markdown p + :where(ul, ol),
+.markdown li :where(p, ul, ol) {
+  margin-top: 0.32em;
+  margin-bottom: 0.32em;
+}
+.markdown li + li {
+  margin-top: 0.28em;
+}
+.markdown li::marker {
+  color: #6079af;
+}
+.markdown strong {
+  font-weight: 650;
+  color: #15233c;
+}
+.markdown a {
+  color: #235bd5;
+  text-underline-offset: 3px;
+}
+.markdown blockquote {
+  padding: 2px 16px;
+  color: #56647c;
+  border-left: 3px solid #a1baff;
+}
+.markdown hr {
+  border: none;
+  border-top: 1px solid #dfe5ef;
+  margin: 1.5em 0;
+}
+.markdown code {
+  font:
+    0.9em / 1.65 ui-monospace,
+    SFMono-Regular,
+    Consolas,
+    monospace;
+}
+.markdown :not(pre) > code {
+  padding: 0.15em 0.32em;
+  border-radius: 5px;
+  background: #edf1f8;
+}
+.markdown .code-bar {
+  margin-top: 1em;
+  background: #eef2f8;
+  border-radius: 12px 12px 0 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 14px;
+  font-size: 12px;
+  color: #50607a;
+}
+.markdown .code-bar button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.markdown pre {
+  white-space: pre;
+  overflow-x: auto;
+  background: #f6f8fc;
+  padding: 14px 16px;
+  border-radius: 0 0 12px 12px;
+  margin-top: 0;
+}
+.markdown .table-scroll {
+  overflow: auto;
+  border: 1px solid #dce3ef;
+  border-radius: 10px;
+}
+.markdown table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.92em;
+}
+.markdown th,
+.markdown td {
+  padding: 8px 12px;
+  min-width: 6em;
+  text-align: left;
+}
+.markdown th {
+  background: #f3f6fb;
+}
+.markdown td {
+  border-top: 1px solid #e4eaf3;
+}
+.markdown > :first-child {
+  margin-top: 0;
+}
+.markdown > :last-child {
+  margin-bottom: 0;
+}

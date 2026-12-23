@@ -9,11 +9,14 @@
   },
   "dependencies": {
     "@assistant-ui/react": "^0.15.45",
+    "@assistant-ui/react-markdown": "^0.14.29",
+    "@navi/protocol": "workspace:*",
     "@radix-ui/react-slot": "^1.5.4",
     "class-variance-authority": "^0.7.1",
     "lucide-react": "^1.95.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "@navi/protocol": "workspace:*"
+    "remark-breaks": "^4.0.0",
+    "remark-gfm": "^4.0.1"
   }
 }

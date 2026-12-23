@@ -1,5 +1,5 @@
 import { type Session, session, type Target } from "@navi/protocol";
-import { Activity, MessageSquare, PanelLeft, Plus, UserRound } from "lucide-react";
+import { Activity, MessageSquare, PanelLeft, Plus, Search, UserRound } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { api } from "./api";
@@ -15,6 +15,7 @@ function App() {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [active, setActive] = useState(activeSession());
   const [sidebar, showSidebar] = useState(innerWidth > 760);
+  const [filter, setFilter] = useState("");
   const [details, toggle] = useState(false);
   const [online, setOnline] = useState<boolean>();
   const [configured, setConfigured] = useState<Target>(null);
@@ -43,11 +44,35 @@ function App() {
       window.removeEventListener("hashchange", change);
     };
   }, [refresh]);
+  useEffect(() => {
+    if (!details) return;
+    function close(event: KeyboardEvent) {
+      if (event.key === "Escape") toggle(false);
+    }
+    function outside(event: PointerEvent) {
+      if (
+        event.target instanceof Element &&
+        !event.target.closest('.details,[aria-controls="execution-info"]')
+      )
+        toggle(false);
+    }
+    document.addEventListener("keydown", close);
+    document.addEventListener("pointerdown", outside);
+    return () => {
+      document.removeEventListener("keydown", close);
+      document.removeEventListener("pointerdown", outside);
+    };
+  }, [details]);
   function select(id: string) {
+    toggle(false);
+    setFilter("");
     location.hash = id;
     setActive(id);
     if (innerWidth <= 760) showSidebar(false);
   }
+  const visible = sessions.filter((session) =>
+    session.title.toLowerCase().includes(filter.trim().toLowerCase()),
+  );
   const current = sessions.find((item) => item.id === active);
   const title = current?.title || "新会话";
   return (
@@ -69,12 +94,24 @@ function App() {
               <Plus size={18} />
               新建会话
             </Button>
+            <label className="search">
+              <Search size={16} />
+              <input
+                type="search"
+                aria-label="搜索会话"
+                placeholder="搜索会话"
+                value={filter}
+                onChange={(event) => setFilter(event.target.value)}
+              />
+            </label>
             <h2>历史会话</h2>
             <nav>
-              {sessions.length === 0 && <small>暂无历史会话</small>}
-              {sessions.map((item) => (
+              {visible.length === 0 && <small>{filter ? "没有匹配的会话" : "暂无历史会话"}</small>}
+              {visible.map((item) => (
                 <Button
                   key={item.id}
+                  title={item.title}
+                  aria-current={item.id === active ? "page" : undefined}
                   variant="ghost"
                   className={item.id === active ? "selected" : ""}
                   onClick={() => select(item.id)}
@@ -98,9 +135,14 @@ function App() {
           </Button>
           <span>{title}</span>
           <div className={online ? "online" : ""}>
-            {online ? "控制面在线" : online === false ? "连接失败" : "连接中"}
+            {online ? "服务在线" : online === false ? "连接失败" : "连接中"}
           </div>
-          <Button variant="ghost" aria-pressed={details} onClick={() => toggle(!details)}>
+          <Button
+            variant="ghost"
+            aria-controls="execution-info"
+            aria-expanded={details}
+            onClick={() => toggle(!details)}
+          >
             <Activity size={17} />
             执行详情
           </Button>
