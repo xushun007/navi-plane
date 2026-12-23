@@ -45,6 +45,7 @@ for (const width of [1360, 390]) {
     };
     const end = {
       ...start,
+      usage: { input: 349, output: 578, read: 0, write: 0, cost: null },
       answer,
       sequence: 2,
       status: "SUCCEEDED",
@@ -83,6 +84,8 @@ for (const width of [1360, 390]) {
     await phase.click();
     await page.reload();
     await expect(page.locator(".thought-text")).toBeHidden();
+    await page.getByRole("button", { name: "927 tokens" }).click();
+    await expect(page.locator(".usage")).toContainText("349");
     const md = page.locator(".markdown");
     await expect(md.locator("br")).toHaveCount(1);
     await expect(md.locator("strong")).toHaveText("周末行程");
