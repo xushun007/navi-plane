@@ -44,6 +44,15 @@ MODEL_API_KEY=
 
 回复底栏支持复制、导出 Markdown 和本地反馈。再次点击相同反馈可撤销。点击 Token 数查看本轮 SDK 主对话的输入、输出、缓存读写与全程平均输出速度。执行详情汇总有记录的轮次，缺失用量时不作估算。可选 MODEL_PRICING 为 JSON，填写 currency（CNY 或 USD）和每百万 Token 的 input、output、read、write 单价。仅在涉及的单价齐全时显示预估费用，实际费用以服务商账单为准。
 
+## 附件和文件下载
+
+通过回形针、拖放或粘贴添加文件，发送前可以移除附件。每轮最多 5 个，单个最大 5 MiB，合计不超过 10 MiB。
+
+- 支持 UTF-8 文本、Markdown、CSV、JSON、常见源代码以及 PDF、DOCX、XLSX、PPTX 的文本提取。每轮提取总量上限为 60000 字符。PDF 最多 100 页，需要可提取的文字层，暂不提供 OCR。Office 文档不保留原始版式。
+- PNG、JPEG、WebP 作为图片发送给模型，识别需要服务商和当前模型支持图片输入。
+- 试用时可上传一份 CSV 并发送“按类别汇总，生成可下载的 report.md”。执行过程显示解析和工具状态。模型调用 save_file 后，成功的回复下会出现下载卡片。支持 MD、TXT、CSV、JSON。离线演示可下载提取文本。
+- 原件和产物保存在 PostgreSQL。模型会收到提取的内容或图片，SDK 本地记录也可能包含这些数据。下载校验文件与会话的归属。当前为单用户本地服务，未提供用户身份验证，请勿直接暴露至公网。
+
 ## 结构与契约
 
 ```text
@@ -53,14 +62,15 @@ apps/web (assistant-ui + React + Vite)
                     └─ POST /execute → apps/agent-server (Fastify + Claude Agent SDK / Fake Harness)
 ```
 
-各工作区继承 tsconfig.base.json，使用严格类型检查。共享 Zod 契约在 packages/protocol。Web 用 ExternalStoreRuntime 将服务端快照转换为消息。数据库初始化与迁移脚本在 apps/control-plane/src/001.sql、002.sql 和 003.sql。
+各工作区继承 tsconfig.base.json，使用严格类型检查。共享 Zod 契约在 packages/protocol。Web 用 ExternalStoreRuntime 将服务端快照转换为消息。数据库初始化与迁移脚本在 apps/control-plane/src/001.sql 至 005.sql。
 
 | 接口 | 用途 |
 | --- | --- |
 | GET /v1/capabilities | 查询当前模型的名称及 ref，配置缺失时 target 为 null |
 | GET / POST /v1/sessions | 列出或创建会话。提交 `{"ref":"<target.ref>"}` 绑定当前模型，省略 ref 使用离线演示 |
 | GET /v1/sessions/:id/runs | 查询历史和当前状态 |
-| POST /v1/sessions/:id/runs | 发送 `{"text":"计算 24 × 7"}`，请求头 Idempotency-Key 为 UUID |
+| POST /v1/sessions/:id/runs | 发送 `{"text":"计算 24 × 7"}`，可选 files 数组中每项包含 name 和 Base64 编码的 data，请求头 Idempotency-Key 为 UUID |
+| GET /v1/sessions/:id/files/:fileId | 下载该会话的原件或生成文件 |
 | GET /v1/runs/:id/events | SSE 推送带序号的最新 Run 快照 |
 | PUT /v1/runs/:id/feedback | 提交 value 为 up、down 或 null 的反馈 |
 | POST /v1/runs/:id/cancel | 停止当前 Run，保留已有输出 |
@@ -76,6 +86,6 @@ apps/web (assistant-ui + React + Vite)
 
 ## 边界
 
-仅支持单控制面和单 Agent Server。SDK 仅启用文本对话，关闭内置工具与外部 MCP。单轮上限为 180 秒和 128000 个输出字符。显式停止会中止内部 HTTP 请求并通知 SDK，已经产生的模型用量可能仍会计费。断线后读取最新快照，尚未实现逐事件重放、多实例租约或跨主机恢复。
+仅支持单控制面和单 Agent Server。SDK 只允许进程内的 save_file 工具，关闭内置工具与外部 MCP，每次请求最多 6 个 SDK 回合。单轮上限为 180 秒和 128000 个输出字符。显式停止会中止内部 HTTP 请求并通知 SDK，已经产生的模型用量可能仍会计费。断线后读取最新快照，尚未实现逐事件重放、多实例租约或跨主机恢复。
 
 离线演示支持整数加减乘法、反转文本、问候或回显。会话、输出与 SDK 历史均在本机明文保存，未实现用户鉴权，仅在受信任的单用户环境使用。不要将密钥放入消息、前端变量或版本库。
