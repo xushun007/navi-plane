@@ -1,0 +1,19 @@
+{
+  "name": "@navi/web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "dev": "vite",
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@assistant-ui/react": "^0.15.45",
+    "@radix-ui/react-slot": "^1.5.4",
+    "class-variance-authority": "^0.7.1",
+    "lucide-react": "^1.95.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "@navi/protocol": "workspace:*"
+  }
+}

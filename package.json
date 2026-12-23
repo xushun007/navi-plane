@@ -1,0 +1,26 @@
+{
+  "name": "navi-plane",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.16.0",
+  "scripts": {
+    "dev": "pnpm -r --parallel run dev",
+    "build": "pnpm typecheck && pnpm --filter @navi/web build",
+    "typecheck": "pnpm -r run typecheck && tsc --noEmit",
+    "test": "vitest run tests/unit",
+    "lint": "biome check .",
+    "format": "biome format --write .",
+    "e2e": "playwright test tests/e2e"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.11",
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2"
+  }
+}

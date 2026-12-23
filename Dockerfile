@@ -1,0 +1,8 @@
+FROM node:24-bookworm-slim
+RUN npm install --global pnpm@11.16.0
+WORKDIR /app
+COPY --chown=node:node . .
+RUN chown node:node /app
+USER node
+RUN pnpm install --frozen-lockfile
+ENV HOST=0.0.0.0

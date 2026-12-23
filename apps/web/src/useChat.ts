@@ -1,0 +1,79 @@
+import { type ThreadMessageLike, useExternalStoreRuntime } from "@assistant-ui/react";
+import { type Run, run } from "@navi/protocol";
+import { useEffect, useMemo, useState } from "react";
+import { api } from "./api";
+export const labels = {
+  SUCCEEDED: "执行成功",
+  FAILED: "执行失败",
+  CANCELLED: "已停止",
+  RUNNING: "执行中",
+};
+function messagesFor(item: Run): ThreadMessageLike[] {
+  return [
+    { id: `${item.id}-user`, role: "user", content: item.text },
+    {
+      id: item.id,
+      role: "assistant",
+      content: item.answer || (item.status === "RUNNING" ? "…" : labels[item.status]),
+    },
+  ];
+}
+
+export function useChat(id: string, onSent: (id: string) => void) {
+  const [runs, setRuns] = useState<Run[]>([]);
+  const [pending, setPending] = useState(Boolean(id));
+  const [error, setError] = useState("");
+  const latest = runs.at(-1);
+  const running = latest?.status === "RUNNING" ? latest.id : undefined;
+  useEffect(() => {
+    if (!id) return;
+    api
+      .history(id)
+      .then(setRuns)
+      .catch(() => setError("会话加载失败"))
+      .finally(() => setPending(false));
+  }, [id]);
+  useEffect(() => {
+    if (!running) return;
+    const source = new EventSource(`/v1/runs/${running}/events`);
+    source.onmessage = (event) => {
+      const data = run.parse(JSON.parse(event.data));
+      if (data.status !== "RUNNING") source.close();
+      setRuns((current) =>
+        current.map((old) => (old.id === data.id && old.sequence < data.sequence ? data : old)),
+      );
+    };
+    return () => source.close();
+  }, [running]);
+  async function send(text: string) {
+    if (pending || running || !text.trim()) return;
+    setPending(true);
+    setError("");
+    try {
+      const target = id || (await api.create()).id;
+      const item = await api.send(target, text);
+      setRuns((prev) => [...prev, item]);
+      onSent(target);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "发送失败");
+    } finally {
+      setPending(false);
+    }
+  }
+  const messages = useMemo(() => runs.flatMap(messagesFor), [runs]);
+  const runtime = useExternalStoreRuntime({
+    messages,
+    convertMessage: (message) => message,
+    isRunning: Boolean(running),
+    isDisabled: pending,
+    onNew: async (message) => {
+      const part = message.content[0];
+      if (part?.type === "text") await send(part.text);
+    },
+    onCancel: async () => {
+      if (running) await api.cancel(running).catch(() => setError("停止失败"));
+    },
+  });
+
+  return { runtime, runs, latest, running, pending, error, send };
+}

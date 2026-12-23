@@ -1,0 +1,13 @@
+{
+  "name": "@navi/agent-server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "dev": "tsx src/index.ts"
+  },
+  "dependencies": {
+    "fastify": "^5.12.10",
+    "@navi/protocol": "workspace:*"
+  }
+}

@@ -1,0 +1,39 @@
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: navi
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-demo}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U navi"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+  agent:
+    build: .
+    command: pnpm --filter @navi/agent-server dev
+    environment:
+      AGENT_TOKEN: ${AGENT_TOKEN:-local-demo}
+  control:
+    build: .
+    command: pnpm --filter @navi/control-plane dev
+    depends_on:
+      db:
+        condition: service_healthy
+      agent:
+        condition: service_started
+    environment:
+      DATABASE_URL: postgres://navi:${POSTGRES_PASSWORD:-demo}@db:5432/navi
+      AGENT_URL: http://agent:4312
+      AGENT_TOKEN: ${AGENT_TOKEN:-local-demo}
+  web:
+    build: .
+    command: pnpm --filter @navi/web dev
+    depends_on: [control]
+    ports: ["127.0.0.1:4173:4173"]
+    environment:
+      CONTROL_URL: http://control:4311
+volumes:
+  pgdata:

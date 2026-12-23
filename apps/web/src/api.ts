@@ -1,0 +1,24 @@
+import { run, session } from "@navi/protocol";
+
+async function request(path: string, init?: RequestInit): Promise<unknown> {
+  const response = await fetch(`/v1/${path}`, init);
+  if (!response.ok)
+    throw new Error(
+      response.status === 409 ? "该会话正在执行，请刷新后重试" : "请求失败，请检查本地服务",
+    );
+  return response.json();
+}
+export const api = {
+  list: async () => session.array().parse(await request("sessions")),
+  create: async () => session.parse(await request("sessions", { method: "POST" })),
+  history: async (id: string) => run.array().parse(await request(`sessions/${id}/runs`)),
+  send: async (id: string, text: string) =>
+    run.parse(
+      await request(`sessions/${id}/runs`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
+        body: JSON.stringify({ text }),
+      }),
+    ),
+  cancel: (id: string) => request(`runs/${id}/cancel`, { method: "POST" }),
+};

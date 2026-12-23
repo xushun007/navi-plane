@@ -1,0 +1,36 @@
+import { expect, test } from "@playwright/test";
+
+test.use({ channel: "chrome", baseURL: "http://127.0.0.1:4173" });
+test("run a case, reload and stop a follow-up", async ({ page }, testInfo) => {
+  page.on("pageerror", (error) => console.error(error.message));
+  await page.goto("/");
+  await expect(page.getByText("控制面在线")).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("home.png") });
+  await page.getByRole("button", { name: "计算 24 × 7", exact: true }).last().click();
+  await expect(page.getByText("执行中")).toBeVisible();
+  await expect(page.locator(".assistant .content")).toHaveText(/^24.{0,8}$/);
+  await page.reload();
+  await expect(page.getByText("24 × 7 = 168")).toBeVisible();
+  await expect(page.getByText(/执行成功/)).toBeVisible();
+  await page.reload();
+  await expect(page.getByText("24 × 7 = 168")).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("result.png") });
+  await page.getByRole("textbox").fill("你好");
+  await page.getByRole("button", { name: "发送" }).click();
+  await page.getByRole("button", { name: "停止" }).click();
+  await expect(page.locator("small.CANCELLED")).toBeVisible();
+});
+
+test("deduplicates a request and rejects overlapping writes", async ({ request }) => {
+  const response = await request.post("/v1/sessions");
+  const session = await response.json();
+  const url = `/v1/sessions/${session.id}/runs`;
+  const submit = (key: string) =>
+    request.post(url, { headers: { "Idempotency-Key": key }, data: { text: "反转 Navi Plane" } });
+  const key = crypto.randomUUID();
+  const initial = await (await submit(key)).json();
+  expect(initial.status).toBe("RUNNING");
+  expect((await (await submit(key)).json()).id).toBe(initial.id);
+  expect((await submit(crypto.randomUUID())).status()).toBe(409);
+  expect(await (await request.get(url)).json()).toHaveLength(1);
+});

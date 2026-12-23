@@ -1,0 +1,15 @@
+// A deliberately bounded demo adapter. Never evaluate user input as code.
+export function respond(text: string) {
+  const math = text.match(/^(?:计算\s*)?(-?\d{1,7})\s*([+×*-])\s*(-?\d{1,7})$/);
+  if (math) {
+    const [, left, op, right] = math;
+    const a = Number(left),
+      b = Number(right);
+    const value = op === "+" ? a + b : op === "-" ? a - b : a * b;
+    return `${a} ${op === "*" ? "×" : op} ${b} = ${value}`;
+  }
+  if (text.startsWith("反转 ")) return Array.from(text.slice(3)).reverse().join("");
+  if (/^(你好|hello|hi)/i.test(text))
+    return "你好！我是 Navi，演示会话已连接。试试发送「计算 24 × 7」。";
+  return `收到你的消息：${text}`;
+}
