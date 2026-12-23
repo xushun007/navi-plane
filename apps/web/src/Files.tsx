@@ -122,7 +122,7 @@ const tools = { extract: "解析附件", save: "生成文件", calculate: "计�
 const failures = {
   parse: "无法解析附件，请检查格式、加密状态及可提取的文字。",
   limit: "文件超出解析限制，请拆分后重试。",
-  unavailable: "模型配置已变更，请新建会话。",
+  unavailable: "没有可用的执行实例，请检查服务和模型配置。",
   model: "模型请求失败，请检查模型配置及附件支持情况。",
 };
 export function Steps({ run }: { run: Run }) {

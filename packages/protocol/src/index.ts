@@ -23,6 +23,7 @@ export type Usage = z.infer<typeof usage>;
 export const feedback = z.enum(["up", "down"]).nullable();
 export const totalTokens = (value: Usage) => value.input + value.output + value.read + value.write;
 export const run = z.object({
+  runtimeId: z.uuid().nullable().default(null),
   id: z.uuid(),
   sessionId: z.uuid(),
   text: z.string(),
@@ -46,6 +47,7 @@ export type Run = z.infer<typeof run>;
 
 export const execution = prompt.extend({
   runId: z.uuid().optional(),
+  runtimeId: z.uuid().optional(),
   sessionId: z.uuid(),
   target,
   resume: z.uuid().nullable(),
@@ -69,3 +71,10 @@ export const agentEvent = z.discriminatedUnion("type", [
 ]);
 export type AgentEvent = z.infer<typeof agentEvent>;
 export const capabilities = z.object({ target });
+
+export const runtimeHealth = capabilities.extend({
+  runtimeId: z.uuid(),
+  capacity: z.number().int().min(1).max(64),
+  active: z.number().int().nonnegative(),
+});
+export type RuntimeHealth = z.infer<typeof runtimeHealth>;

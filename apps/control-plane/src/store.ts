@@ -5,12 +5,13 @@ import { execution, type Run, run, session, type Target, type Usage } from "@nav
 import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
+import type { NodeInfo } from "./registry.ts";
 
 const client = postgres(process.env.DATABASE_URL || "postgres://navi@127.0.0.1:55437/postgres");
 const db = drizzle(client);
 await client.begin(async (tx) => {
   await tx`SELECT pg_advisory_xact_lock(4311006)`;
-  for (const file of ["001.sql", "002.sql", "003.sql", "004.sql", "005.sql", "006.sql"])
+  for (const file of ["001.sql", "002.sql", "003.sql", "004.sql", "005.sql", "006.sql", "007.sql"])
     await tx.unsafe(await readFile(new URL(file, import.meta.url), "utf8"));
 });
 export const closeStore = () => client.end();
@@ -58,11 +59,40 @@ export async function loadInput(lease: Lease) {
     resume: row.sdk_id,
   });
 }
-export async function dispatch(lease: Lease) {
-  const rows = await db.execute(
-    sql`UPDATE runs SET dispatched=true WHERE ${owned(lease)} AND NOT dispatched RETURNING id`,
-  );
-  return rows.length === 1;
+// Serialize only the database reservation. Never hold a lock across network I/O.
+export async function dispatch(lease: Lease, nodes: NodeInfo[]) {
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(4311007)`);
+    const load = await tx.execute(sql`SELECT "runtimeId", count(*)::int AS active
+ FROM runs WHERE status='RUNNING' AND dispatched GROUP BY "runtimeId"`);
+    const candidates = nodes
+      .map((node) => {
+        const active = Math.max(
+          node.active,
+          Number(load.find((r) => r.runtimeId === node.runtimeId)?.active ?? 0),
+        );
+        return { node, ratio: active / node.capacity };
+      })
+      .filter((c) => c.ratio < 1)
+      .sort((a, b) => a.ratio - b.ratio);
+    const selected = candidates[0]?.node;
+    if (!selected) {
+      if (!nodes.length) {
+        const expired =
+          await tx.execute(sql`UPDATE runs SET status='FAILED',failure='unavailable',finished=${now},sequence=sequence+1
+          WHERE ${owned(lease)} AND NOT dispatched AND started<=${now}-180000 RETURNING id`);
+        if (expired.length) return;
+      }
+      // No authorization was granted. Yield the slot so unrelated runs can progress.
+      await tx.execute(sql`UPDATE runs SET fence=fence+1,lease_until=clock_timestamp()+interval '1 second'
+ WHERE ${owned(lease)} AND NOT dispatched`);
+      return;
+    }
+    const rows = await tx.execute(
+      sql`UPDATE runs SET dispatched=true,"runtimeId"=${selected.runtimeId},sequence=sequence+1 WHERE ${owned(lease)} AND NOT dispatched RETURNING id`,
+    );
+    return rows.length === 1 ? selected : undefined;
+  });
 }
 export async function renew(lease: Lease) {
   const rows = await db.execute(

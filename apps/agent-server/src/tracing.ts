@@ -66,6 +66,7 @@ function safe<T>(fn: () => T) {
 
 function startRun(input: Execution, capture: boolean) {
   const metadata = {
+    runtimeId: input.runtimeId,
     runId: input.runId ?? randomUUID(),
     attachments: input.files?.length ?? 0,
     mode: input.target ? "sdk" : "demo",

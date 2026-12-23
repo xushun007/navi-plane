@@ -1,4 +1,5 @@
-import { agentEvent, capabilities, type Step } from "@navi/protocol";
+import { agentEvent, type Step } from "@navi/protocol";
+import { candidatesFor, headers } from "./registry.ts";
 import {
   append,
   dispatch,
@@ -11,21 +12,7 @@ import {
   updateSteps,
 } from "./store.ts";
 
-const endpoint = process.env.AGENT_URL || "http://127.0.0.1:4312";
-const headers = {
-  "Content-Type": "application/json",
-  Authorization: `Bearer ${process.env.AGENT_TOKEN || "local-demo"}`,
-};
 const running = new Map<string, AbortController>();
-
-export async function agentCapabilities() {
-  const res = await fetch(`${endpoint}/capabilities`, {
-    headers,
-    signal: AbortSignal.timeout(3000),
-  });
-  if (!res.ok) throw new Error("Agent unavailable");
-  return capabilities.parse(await res.json());
-}
 
 export function cancel(id: string) {
   running.get(id)?.abort();
@@ -60,11 +47,16 @@ export async function execute(lease: Lease) {
   }, 2000);
   try {
     const input = await loadInput(lease);
-    if (!input || controller.signal.aborted || !(await dispatch(lease))) return;
-    const response = await fetch(`${endpoint}/execute`, {
+    if (!input || controller.signal.aborted) return;
+    const candidates = await candidatesFor(input.target);
+    if (controller.signal.aborted) return;
+    const node = await dispatch(lease, candidates);
+    if (!node) return;
+    const response = await fetch(`${node.endpoint}/execute`, {
       method: "POST",
       headers,
-      body: JSON.stringify(input),
+      redirect: "error",
+      body: JSON.stringify({ ...input, runtimeId: node.runtimeId }),
       signal: AbortSignal.any([controller.signal, AbortSignal.timeout(180000)]),
     });
     if (!response.ok || !response.body) throw new Error("Agent unavailable");

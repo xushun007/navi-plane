@@ -2,7 +2,8 @@ import { setTimeout as wait } from "node:timers/promises";
 import { bodyLimit, feedback, prompt } from "@navi/protocol";
 import Fastify from "fastify";
 import { z } from "zod";
-import { agentCapabilities, cancel } from "./execute.ts";
+import { cancel } from "./execute.ts";
+import { agentCapabilities, probe } from "./registry.ts";
 import {
   cancelRun,
   createSession,
@@ -27,12 +28,24 @@ app.setErrorHandler((error, _req, reply) => {
 });
 
 app.get("/v1/sessions", listSessions);
-app.get("/v1/capabilities", agentCapabilities);
+app.get(
+  "/v1/capabilities",
+  async (_req, reply) => (await agentCapabilities()) ?? reply.code(503).send(),
+);
+app.get("/v1/runtimes", async () =>
+  (await probe()).map((node, index) => ({
+    slot: index + 1,
+    healthy: !!node,
+    runtimeId: node?.runtimeId ?? null,
+    active: node?.active ?? null,
+    capacity: node?.capacity ?? null,
+  })),
+);
 app.post("/v1/sessions", async (req, reply) => {
   const { ref } = z.object({ ref: z.string().length(64).nullish() }).parse(req.body ?? {});
   if (!ref) return createSession(null);
-  const { target } = await agentCapabilities();
-  if (target?.ref !== ref) return reply.code(503).send();
+  const target = (await agentCapabilities(ref))?.target;
+  if (!target || target.ref !== ref) return reply.code(503).send();
   return createSession(target);
 });
 app.get("/v1/sessions/:id/runs", (req) => history(params.parse(req.params).id));
@@ -93,5 +106,13 @@ app.get("/v1/runs/:id/events", async (req, reply) => {
 });
 const shutdown = new AbortController();
 app.addHook("onClose", async () => shutdown.abort());
-await app.listen({ host: process.env.HOST || "127.0.0.1", port: 4311 });
+await app.listen({
+  host: process.env.HOST || "127.0.0.1",
+  port: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(65535)
+    .parse(process.env.CONTROL_PORT ?? 4311),
+});
 void work(shutdown.signal);

@@ -1,0 +1,76 @@
+import { createServer } from "node:http";
+export function messagesFixture() {
+  const requests: string[] = [];
+  const server = createServer(async (req, res) => {
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    if (!req.url?.startsWith("/v1/messages?") && req.url !== "/v1/messages") {
+      res.writeHead(404).end();
+      return;
+    }
+    requests.push(raw);
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    function event(type: string, data: object) {
+      res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
+    }
+    event("message_start", {
+      message: {
+        id: `msg_test_${requests.length}`,
+        type: "message",
+        role: "assistant",
+        content: [],
+        model: "deepseek-flash",
+        stop_reason: null,
+        stop_sequence: null,
+        usage: { input_tokens: 10, output_tokens: 0 },
+      },
+    });
+    if (raw.includes("file-request") && !raw.includes("toolu_001")) {
+      event("content_block_start", {
+        index: 0,
+        content_block: {
+          type: "tool_use",
+          name: "mcp__navi__save_file",
+          id: "toolu_001",
+          input: {},
+        },
+      });
+      event("content_block_delta", {
+        index: 0,
+        delta: {
+          type: "input_json_delta",
+          partial_json: JSON.stringify({ name: "report.md", content: "hello world" }),
+        },
+      });
+      event("content_block_stop", { index: 0 });
+      event("message_delta", {
+        delta: { stop_reason: "tool_use", stop_sequence: null },
+        usage: { output_tokens: 8 },
+      });
+      event("message_stop", {});
+      res.end();
+      return;
+    }
+    event("content_block_start", { index: 0, content_block: { type: "thinking", thinking: "" } });
+    event("content_block_delta", {
+      index: 0,
+      delta: { type: "thinking_delta", thinking: "provider-summary" },
+    });
+    event("content_block_delta", {
+      index: 0,
+      delta: { type: "signature_delta", signature: "not-for-ui" },
+    });
+    event("content_block_stop", { index: 0 });
+    event("content_block_start", { index: 1, content_block: { type: "text", text: "" } });
+    for (const text of ["hello", " world"])
+      event("content_block_delta", { index: 1, delta: { type: "text_delta", text } });
+    event("content_block_stop", { index: 1 });
+    event("message_delta", {
+      delta: { stop_reason: "end_turn", stop_sequence: null },
+      usage: { output_tokens: 2 },
+    });
+    event("message_stop", {});
+    res.end();
+  });
+  return { server, requests };
+}

@@ -96,7 +96,10 @@ export function Chat({ id, details, onSent, target, configured }: Props) {
             {latest ? (
               <>
                 <p>
-                  {labels[latest.status]} · {sdk ? `${name} · Claude Agent SDK` : "Fake Harness"}
+                  {latest.status === "RUNNING" && !latest.runtimeId
+                    ? "等待分配实例"
+                    : labels[latest.status]}{" "}
+                  · {sdk ? `${name} · Claude Agent SDK` : "Fake Harness"}
                 </p>
                 {latest.finished && (
                   <p>总耗时 {((latest.finished - latest.started) / 1000).toFixed(2)} 秒</p>
@@ -112,6 +115,11 @@ export function Chat({ id, details, onSent, target, configured }: Props) {
                 )}
                 Session ID<code>{id}</code>Run ID
                 <code>{latest.id}</code>
+                {latest.runtimeId && (
+                  <>
+                    Runtime ID<code>{latest.runtimeId}</code>
+                  </>
+                )}
               </>
             ) : (
               <p>发送消息后可查看本次执行状态和 ID。</p>

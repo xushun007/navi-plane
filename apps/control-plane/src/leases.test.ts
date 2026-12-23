@@ -2,6 +2,13 @@ import { randomUUID } from "node:crypto";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
+const node = {
+  runtimeId: randomUUID(),
+  capacity: 4,
+  active: 0,
+  endpoint: "http://localhost",
+  target: null,
+};
 const url = process.env.NAVI_TEST_DATABASE_URL;
 describe.skipIf(!url)("PostgreSQL run leases", () => {
   let store: typeof import("./store.ts");
@@ -36,8 +43,8 @@ describe.skipIf(!url)("PostgreSQL run leases", () => {
     expect(await store.renew(old)).toBe(false);
     const next = await store.claim(id);
     if (!next) throw new Error("No replacement");
-    expect(await store.dispatch(old)).toBe(false);
-    expect(await store.dispatch(next)).toBe(true);
+    expect(await store.dispatch(old, [node])).toBe(undefined);
+    expect(await store.dispatch(next, [node])).toBe(node);
     await store.append(old, "stale", "delta");
     await store.markThinking(old, null);
     await store.updateSteps(old, [{ id: randomUUID(), tool: "save", status: "success" }]);
@@ -60,7 +67,7 @@ describe.skipIf(!url)("PostgreSQL run leases", () => {
     const lease = await store.claim(id);
     if (!lease) throw new Error("No lease");
     await store.cancelRun(id);
-    expect(await store.dispatch(lease)).toBe(false);
+    expect(await store.dispatch(lease, [node])).toBe(undefined);
     expect(await store.renew(lease)).toBe(false);
     expect(await store.claim(id)).toBeUndefined();
   });
@@ -72,7 +79,7 @@ describe.skipIf(!url)("PostgreSQL run leases", () => {
     for (const id of [live, lost, unstarted]) {
       const lease = await store.claim(id);
       if (!lease) throw new Error("No lease");
-      if (id !== unstarted) expect(await store.dispatch(lease)).toBe(true);
+      if (id !== unstarted) expect(await store.dispatch(lease, [node])).toBe(node);
       if (id !== live) await expire(id);
     }
     vi.resetModules();
@@ -108,11 +115,52 @@ describe.skipIf(!url)("PostgreSQL run leases", () => {
       const replacement = await other.claim();
       if (!replacement) throw new Error("Not reclaimed");
       expect(replacement.fence).not.toBe(winner.fence);
-      expect(await other.dispatch(replacement)).toBe(true);
+      expect(await other.dispatch(replacement, [node])).toBe(node);
       expect(await store.claim()).toBeUndefined();
     } finally {
       await store.cancelRun(id);
       await other.closeStore();
     }
+  });
+
+  it("reserves different runtimes concurrently and defers when saturated", async () => {
+    const nodes = [node, { ...node, runtimeId: randomUUID() }].map((n) => ({ ...n, capacity: 1 }));
+    const ids = await Promise.all([submit(), submit(), submit()]);
+    try {
+      const leases = await Promise.all(
+        ids.map(async (id) => {
+          const lease = await store.claim(id);
+          if (!lease) throw new Error("No lease");
+          return lease;
+        }),
+      );
+      const selected = await Promise.all(leases.map((l) => store.dispatch(l, nodes)));
+      expect(selected.map((n) => n?.runtimeId).sort()).toEqual(
+        [...nodes.map((n) => n.runtimeId), undefined].sort(),
+      );
+      const idle = selected.indexOf(undefined);
+      expect((await store.getRun(ids[idle]))?.runtimeId).toBeNull();
+      expect(await store.renew(leases[idle])).toBe(false);
+      await store.cancelRun(ids[(idle + 1) % 3]);
+      await expire(ids[idle]);
+      const next = await store.claim(ids[idle]);
+      if (!next) throw new Error("No replacement lease");
+      expect(await store.dispatch(next, nodes)).toBe(selected[(idle + 1) % 3]);
+    } finally {
+      await Promise.all(ids.map(store.cancelRun));
+    }
+  });
+
+  it("ends an unserviceable run after the queue deadline", async () => {
+    const id = await submit();
+    await sql`UPDATE runs SET started=started-181000 WHERE id=${id}`;
+    const lease = await store.claim(id);
+    if (!lease) throw new Error("Missing lease");
+    expect(await store.dispatch(lease, [])).toBeUndefined();
+    expect(await store.getRun(id)).toMatchObject({
+      status: "FAILED",
+      failure: "unavailable",
+      runtimeId: null,
+    });
   });
 });

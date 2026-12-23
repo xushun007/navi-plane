@@ -10,7 +10,9 @@
     "test": "vitest run tests/unit",
     "lint": "biome check .",
     "format": "biome format --write .",
-    "e2e": "playwright test tests/e2e"
+    "e2e": "playwright test tests/e2e",
+    "test:pool": "vitest run --no-file-parallelism apps/control-plane/src/leases.test.ts tests/integration/pool.test.ts",
+    "dev:pool": "AGENT_URLS=http://127.0.0.1:4312,http://127.0.0.1:4313 pnpm -r --parallel run '/^dev(:replica)?$/'"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.11",

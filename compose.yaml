@@ -11,11 +11,12 @@ services:
       interval: 2s
       timeout: 3s
       retries: 20
-  agent:
+  agent: &agent
     build: .
     command: pnpm --filter @navi/agent-server dev
     volumes: [sdkdata:/app/apps/agent-server/.local]
     environment:
+      AGENT_CAPACITY: ${AGENT_CAPACITY:-4}
       MODEL_BASE_URL: ${MODEL_BASE_URL:-}
       MODEL_PRICING: ${MODEL_PRICING:-}
       LANGFUSE_BASE_URL: ${LANGFUSE_BASE_URL:-}
@@ -25,6 +26,8 @@ services:
       MODEL_NAME: ${MODEL_NAME:-}
       MODEL_API_KEY: ${MODEL_API_KEY:-}
       AGENT_TOKEN: ${AGENT_TOKEN:-local-demo}
+  agent-b:
+    <<: *agent
   control:
     build: .
     command: pnpm --filter @navi/control-plane dev
@@ -33,9 +36,11 @@ services:
         condition: service_healthy
       agent:
         condition: service_started
+      agent-b:
+        condition: service_started
     environment:
       DATABASE_URL: postgres://navi:${POSTGRES_PASSWORD:-demo}@db:5432/navi
-      AGENT_URL: http://agent:4312
+      AGENT_URLS: http://agent:4312,http://agent-b:4312
       AGENT_TOKEN: ${AGENT_TOKEN:-local-demo}
   web:
     build: .
