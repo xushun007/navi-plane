@@ -1,7 +1,15 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import type { Artifact, FileInfo, Step, Upload } from "@navi/protocol";
-import { execution, type Run, run, session, type Target, type Usage } from "@navi/protocol";
+import {
+  execution,
+  type Run,
+  run,
+  runEvent,
+  session,
+  type Target,
+  type Usage,
+} from "@navi/protocol";
 import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
@@ -11,7 +19,16 @@ const client = postgres(process.env.DATABASE_URL || "postgres://navi@127.0.0.1:5
 const db = drizzle(client);
 await client.begin(async (tx) => {
   await tx`SELECT pg_advisory_xact_lock(4311006)`;
-  for (const file of ["001.sql", "002.sql", "003.sql", "004.sql", "005.sql", "006.sql", "007.sql"])
+  for (const file of [
+    "001.sql",
+    "002.sql",
+    "003.sql",
+    "004.sql",
+    "005.sql",
+    "006.sql",
+    "007.sql",
+    "008.sql",
+  ])
     await tx.unsafe(await readFile(new URL(file, import.meta.url), "utf8"));
 });
 export const closeStore = () => client.end();
@@ -246,3 +263,13 @@ export async function reconcile() {
   ) UPDATE runs r SET status='INTERRUPTED',finished=${now},sequence=sequence+1
     FROM expired WHERE r.id=expired.id`);
 }
+
+export const listenRuns = (notify: (id: string) => void) =>
+  client.listen("navi_run_events", notify);
+export const eventPage = async (id: string, after: number) => {
+  const rows = await client`SELECT run_id AS "runId",sequence,payload FROM run_events
+ WHERE run_id=${id} AND sequence>${after} ORDER BY sequence LIMIT 64`;
+  return rows.map((row) =>
+    runEvent.parse({ ...row.payload, runId: row.runId, sequence: row.sequence }),
+  );
+};

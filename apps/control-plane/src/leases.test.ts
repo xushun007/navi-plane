@@ -59,6 +59,10 @@ describe.skipIf(!url)("PostgreSQL run leases", () => {
     const [row] =
       await sql`SELECT sdk_id,(SELECT count(*)::int FROM run_files WHERE run_id=${id}) AS files FROM sessions WHERE id=(SELECT "sessionId" FROM runs WHERE id=${id})`;
     expect(row).toMatchObject({ sdk_id: null, files: 1 });
+    expect((await store.eventPage(id, -1)).map((event) => event.type)).toEqual([
+      "run.created",
+      "run.started",
+    ]);
     await store.finish(next, "INTERRUPTED");
     expect((await store.getRun(id))?.status).toBe("INTERRUPTED");
   });
@@ -67,6 +71,10 @@ describe.skipIf(!url)("PostgreSQL run leases", () => {
     const lease = await store.claim(id);
     if (!lease) throw new Error("No lease");
     await store.cancelRun(id);
+    expect((await store.eventPage(id, 0))[0]).toMatchObject({
+      type: "run.finished",
+      run: { status: "CANCELLED" },
+    });
     expect(await store.dispatch(lease, [node])).toBe(undefined);
     expect(await store.renew(lease)).toBe(false);
     expect(await store.claim(id)).toBeUndefined();
@@ -162,5 +170,18 @@ describe.skipIf(!url)("PostgreSQL run leases", () => {
       failure: "unavailable",
       runtimeId: null,
     });
+  });
+
+  it("rolls back the event together with its Run update", async () => {
+    const id = await submit();
+    await expect(
+      sql.begin(async (tx) => {
+        await tx`UPDATE runs SET answer='rolled back',sequence=sequence+1 WHERE id=${id}`;
+        throw new Error("Rollback");
+      }),
+    ).rejects.toThrow("Rollback");
+    expect(await store.eventPage(id, 0)).toEqual([]);
+    expect(await store.getRun(id)).toMatchObject({ sequence: 0, answer: "" });
+    await store.cancelRun(id);
   });
 });

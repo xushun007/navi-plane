@@ -1,6 +1,6 @@
 import { type ThreadMessageLike, useExternalStoreRuntime } from "@assistant-ui/react";
-import { fileError, maxFiles, type Run, run, totalLimit } from "@navi/protocol";
-import { useEffect, useMemo, useState } from "react";
+import { applyRunEvent, fileError, maxFiles, type Run, runEvent, totalLimit } from "@navi/protocol";
+import { useEffect, useEffectEvent, useMemo, useState } from "react";
 import { api } from "./api";
 import { attachments, encode } from "./Files";
 export const labels = {
@@ -44,19 +44,46 @@ export function useChat(
       .catch(() => setError("会话加载失败"))
       .finally(() => setPending(false));
   }, [id]);
+  const currentRun = useEffectEvent(() => latest);
   useEffect(() => {
-    if (!running) return;
-    const source = new EventSource(`/v1/runs/${running}/events`);
-    source.onerror = () => setDisconnected(true);
-    source.onopen = () => setDisconnected(false);
-    source.onmessage = (event) => {
-      const data = run.parse(JSON.parse(event.data));
-      if (data.status !== "RUNNING") source.close();
-      setRuns((current) =>
-        current.map((old) => (old.id === data.id && old.sequence < data.sequence ? data : old)),
-      );
+    const initial = currentRun();
+    if (!running || initial?.id !== running) return;
+    let current: Run = initial;
+    let source: EventSource;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    function connect() {
+      const connection = new EventSource(`/v1/runs/${current.id}/events?after=${current.sequence}`);
+      source = connection;
+      connection.onerror = () => {
+        setDisconnected(true);
+        // A proxy can return a temporary non-SSE response during a restart.
+        if (connection.readyState === EventSource.CLOSED) retry = setTimeout(connect, 2000);
+      };
+      connection.onopen = () => setDisconnected(false);
+      connection.onmessage = (event) => {
+        try {
+          const update = runEvent.parse(JSON.parse(event.data));
+          if (event.lastEventId !== String(update.sequence)) throw new Error("Mismatched event ID");
+          const data = applyRunEvent(current, update);
+          if (data === current) return;
+          current = data;
+          if (data.status !== "RUNNING") connection.close();
+          setRuns((items) =>
+            items.map((old) => (old.id === data.id && old.sequence < data.sequence ? data : old)),
+          );
+        } catch {
+          // EventSource acknowledges frames before our validation. Reopen from the last applied ID.
+          connection.close();
+          setDisconnected(true);
+          retry = setTimeout(connect, 1000);
+        }
+      };
+    }
+    connect();
+    return () => {
+      source.close();
+      clearTimeout(retry);
     };
-    return () => source.close();
   }, [running]);
   async function send(text: string, files: File[] = []) {
     if (!available || pending || running || (!text.trim() && !files.length)) return;

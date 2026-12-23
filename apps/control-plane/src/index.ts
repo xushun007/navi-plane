@@ -1,14 +1,13 @@
-import { setTimeout as wait } from "node:timers/promises";
 import { bodyLimit, feedback, prompt } from "@navi/protocol";
 import Fastify from "fastify";
 import { z } from "zod";
+import { registerEvents } from "./events.ts";
 import { cancel } from "./execute.ts";
 import { agentCapabilities, probe } from "./registry.ts";
 import {
   cancelRun,
   createSession,
   download,
-  getRun,
   history,
   listSessions,
   saveFeedback,
@@ -83,27 +82,7 @@ app.post("/v1/runs/:id/cancel", async (req) => {
   cancel(id);
   return { ok: true };
 });
-app.get("/v1/runs/:id/events", async (req, reply) => {
-  const { id } = params.parse(req.params);
-  let last = -1;
-  reply.hijack();
-  const out = reply.raw;
-  out.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
-  try {
-    while (!out.destroyed) {
-      const data = await getRun(id);
-      if (!data) break;
-      if (data.sequence > last) {
-        last = data.sequence;
-        out.write(`id: ${last}\ndata: ${JSON.stringify(data)}\n\n`);
-      }
-      if (data.status !== "RUNNING") break;
-      await wait(80);
-    }
-  } finally {
-    out.end();
-  }
-});
+await registerEvents(app);
 const shutdown = new AbortController();
 app.addHook("onClose", async () => shutdown.abort());
 await app.listen({

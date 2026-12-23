@@ -1,3 +1,4 @@
+import { createServer, request } from "node:http";
 import { expect, test } from "@playwright/test";
 
 test.use({
@@ -64,11 +65,11 @@ for (const width of [1360, 390]) {
     const waiting = new Promise<void>((resolve) => {
       finish = resolve;
     });
-    await page.route(`**/v1/runs/${id}/events`, async (route) => {
+    await page.route(`**/v1/runs/${id}/events?after=1`, async (route) => {
       await waiting;
       await route.fulfill({
         contentType: "text/event-stream",
-        body: `id: 2\ndata: ${JSON.stringify(end)}\n\n`,
+        body: `id: 2\ndata: ${JSON.stringify({ type: "run.finished", runId: id, sequence: 2, run: end })}\n\n`,
       });
     });
     await page.goto(`/#${sessionId}`, { waitUntil: "domcontentloaded" });
@@ -107,3 +108,54 @@ for (const width of [1360, 390]) {
     await expect(input).toHaveValue("第一行\n2");
   });
 }
+
+test("resumes from the browser cursor and ignores duplicate deltas", async ({ page, baseURL }) => {
+  const sessionId = crypto.randomUUID();
+  const id = crypto.randomUUID();
+  const initial = {
+    sessionId,
+    id,
+    sequence: 0,
+    started: Date.now(),
+    finished: null,
+    text: "测试续传",
+    answer: "",
+    status: "RUNNING",
+  };
+  const seen: (string | undefined)[] = [];
+  const frame = (sequence: number, text: string) =>
+    `id: ${sequence}\ndata: ${JSON.stringify({ type: "message.delta", runId: id, sequence, text })}\n\n`;
+  const server = createServer((req, res) => {
+    if (req.url === "/v1/sessions")
+      return res.end(JSON.stringify([{ id: sessionId, title: "续传", target: null }]));
+    if (req.url === `/v1/sessions/${sessionId}/runs`) return res.end(JSON.stringify([initial]));
+    if (req.url === `/v1/runs/${id}/events?after=0`) {
+      const cursor = req.headers["last-event-id"];
+      seen.push(typeof cursor === "string" ? cursor : undefined);
+      if (seen.length > 2) return res.writeHead(204).end();
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      return res.end(
+        seen.length === 1
+          ? `retry: 150\n\n${frame(1, "第一段")}`
+          : frame(1, "第一段") + frame(2, "第二段"),
+      );
+    }
+    const upstream = request(new URL(req.url ?? "/", baseURL), (reply) => {
+      res.writeHead(reply.statusCode ?? 500, reply.headers);
+      reply.pipe(res);
+    });
+    upstream.on("error", () => res.destroy());
+    upstream.end();
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("No port");
+    await page.goto(`http://127.0.0.1:${address.port}/#${sessionId}`);
+    await expect(page.locator(".assistant .content")).toHaveText("第一段第二段");
+    await expect.poll(() => seen.slice(0, 3)).toEqual([undefined, "1", "2"]);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+});

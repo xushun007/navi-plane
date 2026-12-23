@@ -1,0 +1,92 @@
+import { randomUUID } from "node:crypto";
+import { applyRunEvent, runEvent } from "@navi/protocol";
+import Fastify from "fastify";
+import { expect, it, vi } from "vitest";
+
+it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
+  "replays committed events across subscriptions, restart and page boundaries",
+  async () => {
+    const db = process.env.NAVI_TEST_DATABASE_URL;
+    if (!db) throw new Error("Use a test database");
+    vi.stubEnv("DATABASE_URL", db);
+    const writer = await import("./store.ts");
+    const session = await writer.createSession(null);
+    const submission = await writer.submit(session.id, "hello", randomUUID());
+    if (!submission) throw new Error("No submission");
+    const initial = submission.data;
+    const id = initial.id;
+    const lease = await writer.claim(id);
+    if (!lease) throw new Error("Missing lease");
+    async function open() {
+      vi.resetModules();
+      const store = await import("./store.ts");
+      const { registerEvents } = await import("./events.ts");
+      const app = Fastify();
+      await registerEvents(app);
+      const base = await app.listen({ host: "127.0.0.1", port: 0 });
+      return {
+        url: `${base}/v1/runs/${id}/events?after=0`,
+        close: async () => {
+          await app.close();
+          await store.closeStore();
+        },
+      };
+    }
+    let listener = await open();
+    const signal = AbortSignal.timeout(8000);
+    try {
+      const first = await fetch(listener.url, { signal });
+      const reader = first.body?.getReader();
+      if (!reader) throw new Error("Missing stream");
+      await writer.dispatch(lease, [
+        {
+          runtimeId: randomUUID(),
+          endpoint: "http://localhost",
+          capacity: 1,
+          active: 0,
+          target: null,
+        },
+      ]);
+      let data = "";
+      while (!data.includes("run.started")) {
+        const packet = await reader.read();
+        if (packet.done) throw new Error("Missing dispatch");
+        data += new TextDecoder().decode(packet.value);
+      }
+      await reader.cancel();
+      await listener.close();
+      expect((await writer.getRun(id))?.status).toBe("RUNNING");
+      await writer.markThinking(lease, null);
+      await writer.append(lease, "思考", "thinking.delta");
+      await writer.markThinking(lease, 42);
+      await writer.updateSteps(lease, [{ tool: "save", id: randomUUID(), status: "success" }]);
+      for (let i = 0; i < 70; i++) await writer.append(lease, "🙂中", "delta");
+      listener = await open();
+      const resume = await fetch(listener.url, { headers: { "Last-Event-ID": "1" }, signal });
+      await writer.append(lease, "完成", "delta");
+      await writer.succeed(lease, null);
+      const text = await resume.text();
+      const frames = text
+        .split("\n")
+        .filter((line) => line.startsWith("data: "))
+        .map((line) => runEvent.parse(JSON.parse(line.slice(6))));
+      const final = await writer.getRun(id);
+      expect(frames.map((f) => f.sequence)).toEqual(Array.from({ length: 76 }, (_, i) => i + 2));
+      expect(frames.at(-1)).toMatchObject({ type: "run.finished", run: final });
+      expect(frames.slice(0, -1).reduce(applyRunEvent, { ...initial, sequence: 1 })).toMatchObject({
+        answer: `${"🙂中".repeat(70)}完成`,
+        thinking: { durationMs: 42, text: "思考" },
+      });
+      expect(text).not.toMatch(/request_key|lease_until|fence/);
+      expect(
+        (await fetch(listener.url, { headers: { "Last-Event-ID": "77" }, signal })).status,
+      ).toBe(204);
+    } finally {
+      await writer.cancelRun(id);
+      await listener.close();
+      await writer.closeStore();
+      vi.unstubAllEnvs();
+    }
+  },
+  15000,
+);
