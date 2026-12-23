@@ -89,4 +89,30 @@ describe.skipIf(!url)("PostgreSQL run leases", () => {
       await store.cancelRun(unstarted);
     }
   });
+
+  it("restores a committed request after restart and gives only one worker the lease", async () => {
+    const id = await submit();
+    vi.resetModules();
+    const other = await import("./store.ts");
+    try {
+      const leases = await Promise.all([store.claim(), other.claim()]);
+      const [winner] = leases.filter((l) => l !== undefined);
+      expect(leases.filter(Boolean)).toHaveLength(1);
+      expect(winner.id).toBe(id);
+      expect(await other.loadInput(winner)).toMatchObject({
+        runId: id,
+        text: "hello",
+        files: [{ name: "sample.txt", data: "YWJj" }],
+      });
+      await expire(id);
+      const replacement = await other.claim();
+      if (!replacement) throw new Error("Not reclaimed");
+      expect(replacement.fence).not.toBe(winner.fence);
+      expect(await other.dispatch(replacement)).toBe(true);
+      expect(await store.claim()).toBeUndefined();
+    } finally {
+      await store.cancelRun(id);
+      await other.closeStore();
+    }
+  });
 });

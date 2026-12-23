@@ -20,11 +20,43 @@ const deadline = sql`clock_timestamp()+interval '15 seconds'`;
 const owned = (lease: Lease) =>
   sql`id=${lease.id} AND status='RUNNING' AND fence=${lease.fence} AND lease_until>clock_timestamp()`;
 
-export async function claim(id: string): Promise<Lease | undefined> {
-  const [row] = await db.execute(sql`UPDATE runs SET fence=fence+1,lease_until=${deadline}
- WHERE id=${id} AND status='RUNNING' AND NOT dispatched AND (lease_until IS NULL OR lease_until<=clock_timestamp())
- RETURNING fence::text`);
-  if (row) return { id, fence: String(row.fence) };
+export async function claim(id?: string): Promise<Lease | undefined> {
+  const [row] = await db.execute(sql`WITH candidate AS (
+ SELECT id FROM runs WHERE status='RUNNING' AND NOT dispatched
+ AND (lease_until IS NULL OR lease_until<=clock_timestamp())
+ ${id ? sql`AND id=${id}` : sql.raw("")}
+ ORDER BY started,id LIMIT 1 FOR UPDATE SKIP LOCKED
+ ) UPDATE runs r SET fence=fence+1,lease_until=${deadline}
+ FROM candidate WHERE r.id=candidate.id RETURNING r.id,r.fence::text`);
+  if (row) return { id: String(row.id), fence: String(row.fence) };
+}
+
+export async function loadInput(lease: Lease) {
+  const [row] = await db.execute(sql`SELECT r.*,s.target,s.sdk_id FROM
+ (SELECT * FROM runs WHERE ${owned(lease)} AND NOT dispatched) r
+ JOIN sessions s ON s.id=r."sessionId"`);
+  if (!row) return;
+  const data = run.parse(row);
+  const files: Upload[] = [];
+  for (const info of data.files) {
+    const file = await download(data.sessionId, info.id);
+    if (
+      !file ||
+      info.kind !== "input" ||
+      file.name !== info.name ||
+      createHash("sha256").update(file.data).digest("hex") !== info.sha256
+    )
+      throw new Error("Invalid queued attachment");
+    files.push({ name: info.name, data: file.data.toString("base64") });
+  }
+  return execution.parse({
+    runId: lease.id,
+    sessionId: data.sessionId,
+    text: data.text,
+    files,
+    target: row.target,
+    resume: row.sdk_id,
+  });
 }
 export async function dispatch(lease: Lease) {
   const rows = await db.execute(
@@ -117,9 +149,7 @@ export async function updateSteps(lease: Lease, steps: Step[]) {
 }
 export const submit = (id: string, text: string, key: string, files: Upload[] = []) =>
   db.transaction(async (tx) => {
-    const [parent] = await tx.execute(
-      sql`SELECT target,sdk_id FROM sessions WHERE id=${id} FOR UPDATE`,
-    );
+    const [parent] = await tx.execute(sql`SELECT id FROM sessions WHERE id=${id} FOR UPDATE`);
     if (!parent) return null;
     const [existing] = await tx.execute(
       sql`SELECT * FROM runs WHERE "sessionId"=${id} AND request_key=${key}`,
@@ -138,7 +168,7 @@ export const submit = (id: string, text: string, key: string, files: Upload[] = 
         )
       )
         return false;
-      return { data, input: null };
+      return { data };
     }
     const [created] = await tx.execute(
       sql`INSERT INTO runs("sessionId",request_key,text,files) VALUES (${id},${key},${text},${JSON.stringify(metadata)}::jsonb) ON CONFLICT DO NOTHING RETURNING *`,
@@ -149,16 +179,7 @@ export const submit = (id: string, text: string, key: string, files: Upload[] = 
     await tx.execute(
       sql`UPDATE sessions SET updated=now(), title=CASE WHEN title='新会话' THEN left(${text},32) ELSE title END WHERE id=${id}`,
     );
-    return {
-      data,
-      input: execution.parse({
-        sessionId: id,
-        files,
-        text,
-        target: parent.target,
-        resume: parent.sdk_id,
-      }),
-    };
+    return { data };
   });
 
 export async function succeed(

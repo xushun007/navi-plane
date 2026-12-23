@@ -1,9 +1,10 @@
-import { agentEvent, capabilities, type Execution, type Step } from "@navi/protocol";
+import { agentEvent, capabilities, type Step } from "@navi/protocol";
 import {
   append,
-  claim,
   dispatch,
   finish,
+  type Lease,
+  loadInput,
   markThinking,
   renew,
   succeed,
@@ -41,9 +42,8 @@ async function* readEvents(body: NonNullable<Response["body"]>) {
   if (pending || decoder.decode()) throw new Error("Truncated event");
 }
 
-export async function execute(id: string, input: Execution) {
-  const lease = await claim(id);
-  if (!lease) return;
+export async function execute(lease: Lease) {
+  const { id } = lease;
   const controller = new AbortController();
   running.set(id, controller);
   let renewing = false;
@@ -59,11 +59,12 @@ export async function execute(id: string, input: Execution) {
     }
   }, 2000);
   try {
-    if (!(await dispatch(lease))) return;
+    const input = await loadInput(lease);
+    if (!input || controller.signal.aborted || !(await dispatch(lease))) return;
     const response = await fetch(`${endpoint}/execute`, {
       method: "POST",
       headers,
-      body: JSON.stringify({ ...input, runId: id }),
+      body: JSON.stringify(input),
       signal: AbortSignal.any([controller.signal, AbortSignal.timeout(180000)]),
     });
     if (!response.ok || !response.body) throw new Error("Agent unavailable");
@@ -103,6 +104,6 @@ export async function execute(id: string, input: Execution) {
   } finally {
     clearInterval(timer);
     controller.abort();
-    running.delete(id);
+    if (running.get(id) === controller) running.delete(id);
   }
 }

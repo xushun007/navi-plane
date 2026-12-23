@@ -10,3 +10,4 @@ BEGIN
     UPDATE runs SET dispatched=true, lease_until='-infinity' WHERE status='RUNNING';
   END IF;
 END $$;
+CREATE INDEX IF NOT EXISTS pending_runs ON runs(started,id) WHERE status='RUNNING' AND NOT dispatched;

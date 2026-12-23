@@ -2,7 +2,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { bodyLimit, feedback, prompt } from "@navi/protocol";
 import Fastify from "fastify";
 import { z } from "zod";
-import { agentCapabilities, cancel, execute } from "./execute.ts";
+import { agentCapabilities, cancel } from "./execute.ts";
 import {
   cancelRun,
   createSession,
@@ -43,10 +43,6 @@ app.post("/v1/sessions/:id/runs", async (req, reply) => {
   const submitted = await submit(id, text, key, files);
   if (submitted === null) return reply.code(404).send();
   if (!submitted || submitted.data.text !== text) return reply.code(409).send();
-  if (submitted.input)
-    void execute(submitted.data.id, submitted.input).catch(() =>
-      console.error("Run persistence failed", submitted.data.id),
-    );
   return submitted.data;
 });
 app.get("/v1/sessions/:id/files/:fileId", async (req, reply) => {
