@@ -31,6 +31,14 @@ test("deduplicates a request and rejects overlapping writes", async ({ request }
   const initial = await (await submit(key)).json();
   expect(initial.status).toBe("RUNNING");
   expect((await (await submit(key)).json()).id).toBe(initial.id);
-  expect((await submit(crypto.randomUUID())).status()).toBe(409);
+  const busy = await submit(crypto.randomUUID());
+  expect(busy.status()).toBe(409);
+  expect(await busy.json()).toEqual({ code: "SESSION_BUSY" });
+  const conflict = await request.post(url, {
+    headers: { "Idempotency-Key": key },
+    data: { text: "different" },
+  });
+  expect(conflict.status()).toBe(409);
+  expect(await conflict.json()).toEqual({ code: "KEY_CONFLICT" });
   expect(await (await request.get(url)).json()).toHaveLength(1);
 });

@@ -1,8 +1,23 @@
-import { capabilities, type Run, run, session, submissionReceipt, type Upload } from "@navi/protocol";
+import {
+  capabilities,
+  type Run,
+  run,
+  session,
+  submissionConflict,
+  submissionReceipt,
+  type Upload,
+} from "@navi/protocol";
 
 async function request(path: string, init?: RequestInit): Promise<unknown> {
   const response = await fetch(`/v1/${path}`, init);
-  if (response.status === 409) throw new Error("消息提交冲突，请检查会话状态。");
+  if (response.status === 409) {
+    const body = submissionConflict.parse(await response.json());
+    throw new Error(
+      body.code === "KEY_CONFLICT"
+        ? "重试内容与原请求不一致，请核对消息和附件。"
+        : "该会话正在执行，请刷新后重试",
+    );
+  }
   if (!response.ok) throw new Error("请求失败，请检查本地服务");
   return response.json();
 }
