@@ -79,7 +79,7 @@ apps/web (assistant-ui + React + Vite)
                     └─ POST /execute → apps/agent-server (Fastify + Claude Agent SDK / Fake Harness)
 ```
 
-各工作区继承 tsconfig.base.json，使用严格类型检查。共享 Zod 契约在 packages/protocol。Web 用 ExternalStoreRuntime 将服务端快照转换为消息。数据库初始化与迁移脚本在 apps/control-plane/src/001.sql 至 005.sql。
+各工作区继承 tsconfig.base.json，使用严格类型检查。共享 Zod 契约在 packages/protocol。Web 用 ExternalStoreRuntime 将服务端快照转换为消息。数据库初始化与迁移脚本在 apps/control-plane/src/001.sql 至 006.sql。
 
 | 接口 | 用途 |
 | --- | --- |
@@ -103,6 +103,8 @@ apps/web (assistant-ui + React + Vite)
 
 ## 边界
 
-仅支持单控制面和单 Agent Server。SDK 只允许进程内的 save_file 工具，关闭内置工具与外部 MCP，每次请求最多 6 个 SDK 回合。单轮上限为 180 秒和 128000 个输出字符。显式停止会中止内部 HTTP 请求并通知 SDK，已经产生的模型用量可能仍会计费。断线后读取最新快照，尚未实现逐事件重放、多实例租约或跨主机恢复。
+多个控制面可共用 PostgreSQL 领取任务，每个控制面最多同时执行 4 个 Run，当前使用一个固定 Agent Server。升级前先停止旧控制面。排队和执行中的任务均显示 RUNNING。租约过期后，未派发的任务可重新领取，已派发的任务进入 INTERRUPTED，需确认结果后再重试。详见 [Run 可靠性红线](./LESSSIONS.md)。
+
+SDK 只允许进程内的 save_file 工具，关闭内置工具与外部 MCP，每次请求最多 6 个 SDK 回合。单轮上限为 180 秒和 128000 个输出字符。显式停止会中止内部 HTTP 请求并通知 SDK，已经产生的模型用量可能仍会计费。断线后读取最新快照，尚未实现逐事件重放或跨主机 Workspace 恢复。
 
 离线演示支持整数加减乘法、反转文本、问候或回显。会话、输出与 SDK 历史均在本机明文保存，未实现用户鉴权，仅在受信任的单用户环境使用。不要将密钥放入消息、前端变量或版本库。

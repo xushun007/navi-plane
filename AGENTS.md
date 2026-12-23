@@ -16,6 +16,7 @@
 - Session、Run 与 Runtime 生命周期分离；PostgreSQL 是状态的唯一权威来源。
 - V1 使用 Docker Compose 独立运行，未经确认不引入 Redis、外部 MQ、Kubernetes、自研 Harness 或企业特有依赖。
 - 优先复用成熟组件和简单实现，避免过度设计与过早抽象。
+- 修改 Run 调度、租约、取消或恢复逻辑前，先阅读 [Run 可靠性红线与故障教训](./LESSSIONS.md)。
 
 ## 工程规范
 
