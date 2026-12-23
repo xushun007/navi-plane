@@ -1,12 +1,12 @@
 import { readFile } from "node:fs/promises";
-import { execution, run, session, type Target } from "@navi/protocol";
+import { execution, type Run, run, session, type Target, type Usage } from "@navi/protocol";
 import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 
 const client = postgres(process.env.DATABASE_URL || "postgres://navi@127.0.0.1:55437/postgres");
 const db = drizzle(client);
-for (const file of ["001.sql", "002.sql", "003.sql"])
+for (const file of ["001.sql", "002.sql", "003.sql", "004.sql"])
   await client.unsafe(await readFile(new URL(file, import.meta.url), "utf8"));
 const now = sql`extract(epoch from clock_timestamp())*1000`;
 // Only a single control process is supported in the demo.
@@ -80,12 +80,19 @@ export const submit = (id: string, text: string, key: string) =>
     };
   });
 
-export async function succeed(id: string, sdkId: string | null) {
+export async function succeed(id: string, sdkId: string | null, usage?: Usage) {
   await db.transaction(async (tx) => {
     const [completed] = await tx.execute(
-      sql`UPDATE runs SET status='SUCCEEDED',finished=${now},sequence=sequence+1 WHERE id=${id} AND status='RUNNING' RETURNING "sessionId"`,
+      sql`UPDATE runs SET status='SUCCEEDED',usage=${usage ? JSON.stringify(usage) : null}::jsonb,finished=${now},sequence=sequence+1 WHERE id=${id} AND status='RUNNING' RETURNING "sessionId"`,
     );
     if (completed && sdkId)
       await tx.execute(sql`UPDATE sessions SET sdk_id=${sdkId} WHERE id=${completed.sessionId}`);
   });
+}
+
+export async function saveFeedback(id: string, value: Run["feedback"]) {
+  const [row] = await db.execute(
+    sql`UPDATE runs SET feedback=${value},sequence=sequence+1 WHERE id=${id} AND status='SUCCEEDED' RETURNING *`,
+  );
+  return row ? run.parse(row) : null;
 }

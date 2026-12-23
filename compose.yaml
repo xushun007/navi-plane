@@ -17,6 +17,7 @@ services:
     volumes: [sdkdata:/app/apps/agent-server/.local]
     environment:
       MODEL_BASE_URL: ${MODEL_BASE_URL:-}
+      MODEL_PRICING: ${MODEL_PRICING:-}
       MODEL_NAME: ${MODEL_NAME:-}
       MODEL_API_KEY: ${MODEL_API_KEY:-}
       AGENT_TOKEN: ${AGENT_TOKEN:-local-demo}

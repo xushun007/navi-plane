@@ -76,7 +76,10 @@ it("streams through the installed SDK and resumes its transcript against a local
       for await (const event of stream) {
         if (event.type === "delta") chunks.push(event.text);
         else if (event.type === "thinking" || event.type === "thinking.delta") timings.push(event);
-        else sdkId = event.sdkId;
+        else {
+          sdkId = event.sdkId;
+          expect(event.usage).toMatchObject({ input: 10, output: 2 });
+        }
       }
       expect(timings).toEqual([
         { type: "thinking", timing: { durationMs: null } },

@@ -53,7 +53,7 @@ export async function execute(id: string, input: Execution) {
       if (event.type === "done") {
         if (!hasAnswer || Boolean(event.sdkId) !== Boolean(input.target))
           throw new Error("Invalid completion");
-        await succeed(id, event.sdkId);
+        await succeed(id, event.sdkId, event.usage);
         return;
       }
       if (event.type === "delta") hasAnswer = true;

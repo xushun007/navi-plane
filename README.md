@@ -40,6 +40,10 @@ MODEL_API_KEY=
 - PostgreSQL 的 runs.thinking 保存提供商通过 thinking_delta 输出的文本和耗时。未返回的内容、签名、隐藏块和工具内部信息不会进入该字段。旧记录缺少这些事件时，页面不会根据总耗时推测思考时长。
 - 正文支持多行 Markdown、列表、表格、引用和代码块。禁用原始 HTML 和自动加载远程图片。复制回复仅包含答案，代码块可以单独复制。
 
+## 消息操作与用量
+
+回复底栏支持复制、导出 Markdown 和本地反馈。再次点击相同反馈可撤销。点击 Token 数查看本轮 SDK 主对话的输入、输出、缓存读写与全程平均输出速度。执行详情汇总有记录的轮次，缺失用量时不作估算。可选 MODEL_PRICING 为 JSON，填写 currency（CNY 或 USD）和每百万 Token 的 input、output、read、write 单价。仅在涉及的单价齐全时显示预估费用，实际费用以服务商账单为准。
+
 ## 结构与契约
 
 ```text
@@ -58,6 +62,7 @@ apps/web (assistant-ui + React + Vite)
 | GET /v1/sessions/:id/runs | 查询历史和当前状态 |
 | POST /v1/sessions/:id/runs | 发送 `{"text":"计算 24 × 7"}`，请求头 Idempotency-Key 为 UUID |
 | GET /v1/runs/:id/events | SSE 推送带序号的最新 Run 快照 |
+| PUT /v1/runs/:id/feedback | 提交 value 为 up、down 或 null 的反馈 |
 | POST /v1/runs/:id/cancel | 停止当前 Run，保留已有输出 |
 
 提交事务锁定会话，重复键且内容一致时返回已有 Run。部分唯一索引限制同一会话只有一个 RUNNING，冲突返回 409。终态更新只接受 RUNNING。断开 SSE 不影响执行。

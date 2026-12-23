@@ -72,6 +72,12 @@ export function useChat(
       setPending(false);
     }
   }
+  async function rate(id: string, value: Run["feedback"]) {
+    const result = await api.feedback(id, value);
+    setRuns((current) =>
+      current.map((item) => (item.id === id && item.sequence < result.sequence ? result : item)),
+    );
+  }
   const messages = useMemo(() => runs.flatMap(messagesFor), [runs]);
   const runtime = useExternalStoreRuntime({
     messages,
@@ -88,6 +94,7 @@ export function useChat(
   });
 
   return {
+    rate,
     runtime,
     runs,
     latest,

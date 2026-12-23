@@ -1,0 +1,39 @@
+.message-actions {
+  flex-wrap: wrap;
+}
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex-wrap: wrap;
+}
+.actions [aria-pressed="true"],
+.actions [aria-expanded="true"] {
+  background: #edf3ff;
+  color: #2353c7;
+}
+.actions .usage-toggle {
+  font-size: 12px;
+  margin-left: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.usage {
+  margin: 0;
+  flex-basis: 100%;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(86px, 1fr));
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #f8faff;
+  font-size: 12px;
+}
+.usage dt {
+  color: #66758c;
+}
+.usage dd {
+  font-weight: 550;
+  margin: 5px 0 0;
+  font-variant-numeric: tabular-nums;
+}

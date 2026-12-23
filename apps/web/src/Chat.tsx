@@ -1,5 +1,5 @@
 import { AssistantRuntimeProvider, ComposerPrimitive, ThreadPrimitive } from "@assistant-ui/react";
-import type { Target } from "@navi/protocol";
+import { type Target, totalTokens } from "@navi/protocol";
 import {
   ArrowDown,
   ArrowUp,
@@ -64,7 +64,7 @@ export function Chat({ id, details, onSent, target, configured }: Props) {
       : configured
         ? "模型配置已变更，请新建会话"
         : "请在根目录 .env 配置 MODEL_BASE_URL、MODEL_API_KEY 和 MODEL_NAME";
-  const { runtime, runs, latest, running, pending, error, send } = useChat(
+  const { rate, runtime, runs, latest, running, pending, error, send } = useChat(
     id,
     selected?.ref ?? null,
     available,
@@ -100,6 +100,15 @@ export function Chat({ id, details, onSent, target, configured }: Props) {
                 {latest.finished && (
                   <p>总耗时 {((latest.finished - latest.started) / 1000).toFixed(2)} 秒</p>
                 )}
+                {runs.some((r) => r.usage) && (
+                  <p>
+                    会话累计（已记录）{" "}
+                    {runs
+                      .reduce((sum, r) => sum + (r.usage ? totalTokens(r.usage) : 0), 0)
+                      .toLocaleString()}{" "}
+                    tokens
+                  </p>
+                )}
                 Session ID<code>{id}</code>Run ID
                 <code>{latest.id}</code>
               </>
@@ -128,7 +137,7 @@ export function Chat({ id, details, onSent, target, configured }: Props) {
             >
               <div className="column">
                 <ThreadPrimitive.Messages>
-                  {({ message }) => <Message run={byId.get(message.id)} />}
+                  {({ message }) => <Message run={byId.get(message.id)} rate={rate} />}
                 </ThreadPrimitive.Messages>
               </div>
             </ThreadPrimitive.Viewport>

@@ -1,9 +1,17 @@
 import { setTimeout as wait } from "node:timers/promises";
-import { prompt } from "@navi/protocol";
+import { feedback, prompt } from "@navi/protocol";
 import Fastify from "fastify";
 import { z } from "zod";
 import { agentCapabilities, cancel, execute } from "./execute.ts";
-import { createSession, finish, getRun, history, listSessions, submit } from "./store.ts";
+import {
+  createSession,
+  finish,
+  getRun,
+  history,
+  listSessions,
+  saveFeedback,
+  submit,
+} from "./store.ts";
 
 const app = Fastify();
 const params = z.object({ id: z.uuid() });
@@ -35,6 +43,11 @@ app.post("/v1/sessions/:id/runs", async (req, reply) => {
       console.error("Run persistence failed", submitted.data.id),
     );
   return submitted.data;
+});
+app.put("/v1/runs/:id/feedback", async (req, reply) => {
+  const { value } = z.object({ value: feedback }).parse(req.body);
+  const updated = await saveFeedback(params.parse(req.params).id, value);
+  return updated ?? reply.code(404).send();
 });
 app.post("/v1/runs/:id/cancel", async (req) => {
   const { id } = params.parse(req.params);

@@ -1,4 +1,4 @@
-import { capabilities, run, session } from "@navi/protocol";
+import { capabilities, type Run, run, session } from "@navi/protocol";
 
 async function request(path: string, init?: RequestInit): Promise<unknown> {
   const response = await fetch(`/v1/${path}`, init);
@@ -26,6 +26,14 @@ export const api = {
         method: "POST",
         headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
         body: JSON.stringify({ text }),
+      }),
+    ),
+  feedback: async (id: string, value: Run["feedback"]) =>
+    run.parse(
+      await request(`runs/${id}/feedback`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ value }),
       }),
     ),
   cancel: (id: string) => request(`runs/${id}/cancel`, { method: "POST" }),

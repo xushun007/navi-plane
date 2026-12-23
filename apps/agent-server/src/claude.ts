@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import type { AgentEvent, Execution } from "@navi/protocol";
 import type { Provider } from "./config.ts";
+import { summarize } from "./usage.ts";
 
 export async function* claude(
   input: Execution,
@@ -86,7 +87,11 @@ export async function* claude(
           throw new Error("Claude request failed");
         if (!hasOutput && message.result) yield { type: "delta", text: message.result };
         if (!hasOutput && !message.result) throw new Error("Empty response");
-        yield { type: "done", sdkId: message.session_id };
+        yield {
+          type: "done",
+          sdkId: message.session_id,
+          usage: summarize(message.usage, provider.pricing),
+        };
         return;
       }
     }

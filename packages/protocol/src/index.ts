@@ -4,11 +4,24 @@ export const target = z.object({ model: z.string().min(1), ref: z.string().lengt
 export type Target = z.infer<typeof target>;
 export const session = z.object({ id: z.uuid(), title: z.string(), target });
 const timing = z.object({ durationMs: z.number().int().nonnegative().nullable() });
+const count = z.number().int().nonnegative();
+export const usage = z.object({
+  input: count,
+  output: count,
+  read: count,
+  write: count,
+  cost: z.object({ currency: z.enum(["USD", "CNY"]), amount: z.number().nonnegative() }).nullable(),
+});
+export type Usage = z.infer<typeof usage>;
+export const feedback = z.enum(["up", "down"]).nullable();
+export const totalTokens = (value: Usage) => value.input + value.output + value.read + value.write;
 export const run = z.object({
   id: z.uuid(),
   sessionId: z.uuid(),
   text: z.string(),
   answer: z.string(),
+  usage: usage.nullable().default(null),
+  feedback: feedback.default(null),
   thinking: timing
     .extend({ text: z.string().default("") })
     .nullable()
@@ -31,7 +44,7 @@ export const agentEvent = z.discriminatedUnion("type", [
   z.object({ type: z.literal("thinking"), timing }),
   z.object({ type: z.literal("thinking.delta"), text: z.string().min(1) }),
   z.object({ type: z.literal("delta"), text: z.string().min(1) }),
-  z.object({ type: z.literal("done"), sdkId: z.uuid().nullable() }),
+  z.object({ type: z.literal("done"), usage: usage.optional(), sdkId: z.uuid().nullable() }),
 ]);
 export type AgentEvent = z.infer<typeof agentEvent>;
 export const capabilities = z.object({ target });

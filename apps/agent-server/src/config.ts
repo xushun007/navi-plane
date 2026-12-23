@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { parseEnv } from "node:util";
+import { rates } from "./usage.ts";
 
 export interface Provider {
+  pricing?: ReturnType<typeof rates>;
   key: string;
   model: string;
   baseURL: string;
@@ -24,7 +26,7 @@ export function parseProvider(env: NodeJS.ProcessEnv): Provider | null {
     url.hash
   )
     return null;
-  return { key, model, baseURL: url.href.replace(/\/+$/, "") };
+  return { key, model, pricing: rates(env.MODEL_PRICING), baseURL: url.href.replace(/\/+$/, "") };
 }
 
 // Never combine an endpoint override with credentials from another source.
