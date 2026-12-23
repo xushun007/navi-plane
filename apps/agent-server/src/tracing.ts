@@ -80,6 +80,7 @@ function startRun(input: Execution, capture: boolean) {
   const tools = new Map<string, LangfuseTool>();
   let generation: LangfuseGeneration | undefined;
   let output = "";
+  let thinking = "";
   let first = true;
   let status = "interrupted";
   return {
@@ -95,6 +96,9 @@ function startRun(input: Execution, capture: boolean) {
     record: (event: AgentEvent) =>
       safe(() => {
         switch (event.type) {
+          case "thinking.delta":
+            if (capture) thinking += event.text;
+            break;
           case "delta":
             if (first) generation?.update({ completionStartTime: new Date() });
             first = false;
@@ -152,7 +156,7 @@ function startRun(input: Execution, capture: boolean) {
           status === "success" ? "DEFAULT" : status === "cancelled" ? "WARNING" : "ERROR";
         for (const span of tools.values()) span.update({ level, statusMessage: status }).end();
         const result = { statusMessage: status, ...(capture && { output }) };
-        generation?.update({ ...result, level }).end();
+        generation?.update({ ...result, level, ...(thinking && { metadata: { thinking } }) }).end();
         root.update({ ...result, level }).end();
       }),
   };

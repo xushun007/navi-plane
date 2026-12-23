@@ -4,7 +4,7 @@ import { gunzipSync } from "node:zlib";
 import { expect, it, vi } from "vitest";
 import { initTracing } from "../../apps/agent-server/src/tracing.ts";
 
-it("exports correlated observations to a local Langfuse endpoint without content", async () => {
+it.each([false, true])("exports Langfuse observations with capture=%s", async (capture) => {
   const requests: string[] = [];
   const server = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
@@ -21,7 +21,7 @@ it("exports correlated observations to a local Langfuse endpoint without content
     vi.stubEnv("LANGFUSE_BASE_URL", `http://127.0.0.1:${address.port}`);
     vi.stubEnv("LANGFUSE_PUBLIC_KEY", "pk-lf-fixture");
     vi.stubEnv("LANGFUSE_SECRET_KEY", "sk-lf-fixture");
-    vi.stubEnv("LANGFUSE_CAPTURE_CONTENT", "false");
+    vi.stubEnv("LANGFUSE_CAPTURE_CONTENT", String(capture));
     const tracing = initTracing();
     if (!tracing) throw new Error("Missing provider");
     const sessionId = randomUUID(),
@@ -37,7 +37,8 @@ it("exports correlated observations to a local Langfuse endpoint without content
     run?.model("fixture-model");
     for (const status of ["running", "success"] as const)
       run?.record({ type: "step", step: { id, tool: "save", status, name: "private-name.txt" } });
-    run?.record({ type: "thinking.delta", text: "private-thinking" });
+    run?.record({ type: "thinking.delta", text: "private-" });
+    run?.record({ type: "thinking.delta", text: "thinking" });
     run?.record({ type: "delta", text: "private-answer" });
     run?.record({
       type: "done",
@@ -59,7 +60,13 @@ it("exports correlated observations to a local Langfuse endpoint without content
       "20",
     ])
       expect(payload.includes(key), key).toBe(true);
-    expect(payload).not.toMatch(/private-|sk-lf-fixture/);
+    expect(payload).not.toMatch(/private-name|sk-lf-fixture/);
+    if (capture) {
+      expect(payload).toContain("private-prompt");
+      expect(payload).toContain("private-answer");
+      expect(payload).toContain("metadata.thinking");
+      expect(payload.split("private-thinking")).toHaveLength(2);
+    } else expect(payload).not.toContain("private-");
   } finally {
     vi.unstubAllEnvs();
     server.close();

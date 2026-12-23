@@ -48,7 +48,7 @@ LANGFUSE_CAPTURE_CONTENT=false
 
 发送一条消息后，在 Langfuse 的 Sessions 中按页面地址 # 后的 UUID 查找会话。每轮执行对应一条 `navi.run`，通过 metadata.runId 关联控制面。离线演示会标记为 demo。模型模式每轮 SDK 调用聚合为一条 generation，包含首段正文时间、SDK 返回的 Token 和缓存用量。工具步骤单独记录耗时和状态。配置 MODEL_PRICING 后，费用估算随币种写入元数据，仅美元估算写入 costDetails。
 
-默认关闭正文采集。显式开启 LANGFUSE_CAPTURE_CONTENT=true 后会发送用户输入和回复正文，其中可能包含引用的附件内容。追踪不直接采集附件、文件名、思考文本和工具参数。
+默认关闭内容采集。设置 `LANGFUSE_CAPTURE_CONTENT=true` 并重启 Agent Server 后，新请求会发送用户输入、回复正文和模型公开返回的思考文本。思考文本按顺序合并到 Generation 的 `metadata.thinking`，仅在收到内容时写入。上述文本可能引用附件内容。追踪不直接采集附件、文件名、签名或工具参数。
 
 ## 阅读与交互
 
