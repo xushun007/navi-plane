@@ -36,7 +36,7 @@ export const run = z.object({
     .extend({ text: z.string().default("") })
     .nullable()
     .default(null),
-  status: z.enum(["RUNNING", "SUCCEEDED", "FAILED", "CANCELLED"]),
+  status: z.enum(["RUNNING", "SUCCEEDED", "FAILED", "CANCELLED", "INTERRUPTED"]),
   sequence: z.number().int(),
   started: z.number(),
   finished: z.number().nullable(),

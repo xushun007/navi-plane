@@ -8,13 +8,41 @@ import postgres from "postgres";
 
 const client = postgres(process.env.DATABASE_URL || "postgres://navi@127.0.0.1:55437/postgres");
 const db = drizzle(client);
-for (const file of ["001.sql", "002.sql", "003.sql", "004.sql", "005.sql"])
-  await client.unsafe(await readFile(new URL(file, import.meta.url), "utf8"));
+await client.begin(async (tx) => {
+  await tx`SELECT pg_advisory_xact_lock(4311006)`;
+  for (const file of ["001.sql", "002.sql", "003.sql", "004.sql", "005.sql", "006.sql"])
+    await tx.unsafe(await readFile(new URL(file, import.meta.url), "utf8"));
+});
+export const closeStore = () => client.end();
 const now = sql`extract(epoch from clock_timestamp())*1000`;
-// Only a single control process is supported in the demo.
-await db.execute(
-  sql`UPDATE runs SET status='FAILED', finished=${now}, sequence=sequence+1 WHERE status='RUNNING'`,
-);
+export type Lease = { id: string; fence: string };
+const deadline = sql`clock_timestamp()+interval '15 seconds'`;
+const owned = (lease: Lease) =>
+  sql`id=${lease.id} AND status='RUNNING' AND fence=${lease.fence} AND lease_until>clock_timestamp()`;
+
+export async function claim(id: string): Promise<Lease | undefined> {
+  const [row] = await db.execute(sql`UPDATE runs SET fence=fence+1,lease_until=${deadline}
+ WHERE id=${id} AND status='RUNNING' AND NOT dispatched AND (lease_until IS NULL OR lease_until<=clock_timestamp())
+ RETURNING fence::text`);
+  if (row) return { id, fence: String(row.fence) };
+}
+export async function dispatch(lease: Lease) {
+  const rows = await db.execute(
+    sql`UPDATE runs SET dispatched=true WHERE ${owned(lease)} AND NOT dispatched RETURNING id`,
+  );
+  return rows.length === 1;
+}
+export async function renew(lease: Lease) {
+  const rows = await db.execute(
+    sql`UPDATE runs SET lease_until=${deadline} WHERE ${owned(lease)} RETURNING id`,
+  );
+  return rows.length === 1;
+}
+export async function cancelRun(id: string) {
+  await db.execute(
+    sql`UPDATE runs SET status='CANCELLED',finished=${now},sequence=sequence+1 WHERE id=${id} AND status='RUNNING'`,
+  );
+}
 
 export const listSessions = async () =>
   session
@@ -36,25 +64,25 @@ export const getRun = async (id: string) => {
   const [row] = await db.execute(sql`SELECT * FROM runs WHERE id=${id}`);
   return row ? run.parse(row) : undefined;
 };
-export const markThinking = (id: string, durationMs: number | null) =>
+export const markThinking = (lease: Lease, durationMs: number | null) =>
   db.execute(
-    sql`UPDATE runs SET thinking=coalesce(thinking,'{}'::jsonb) || ${JSON.stringify({ durationMs })}::jsonb,sequence=sequence+1 WHERE id=${id} AND status='RUNNING'`,
+    sql`UPDATE runs SET thinking=coalesce(thinking,'{}'::jsonb) || ${JSON.stringify({ durationMs })}::jsonb,sequence=sequence+1 WHERE ${owned(lease)}`,
   );
-export const append = async (id: string, chunk: string, field: "delta" | "thinking.delta") =>
+export const append = async (lease: Lease, chunk: string, field: "delta" | "thinking.delta") =>
   field === "thinking.delta"
     ? db.execute(
-        sql`UPDATE runs SET thinking=jsonb_set(thinking,'{text}',to_jsonb(coalesce(thinking->>'text','') || ${chunk}::text)),sequence=sequence+1 WHERE id=${id} AND status='RUNNING' AND thinking IS NOT NULL RETURNING id`,
+        sql`UPDATE runs SET thinking=jsonb_set(thinking,'{text}',to_jsonb(coalesce(thinking->>'text','') || ${chunk}::text)),sequence=sequence+1 WHERE ${owned(lease)} AND thinking IS NOT NULL RETURNING id`,
       )
     : db.execute(
-        sql`UPDATE runs SET answer=answer || ${chunk}, sequence=sequence+1 WHERE id=${id} AND status='RUNNING' RETURNING id`,
+        sql`UPDATE runs SET answer=answer || ${chunk}, sequence=sequence+1 WHERE ${owned(lease)} RETURNING id`,
       );
 export async function finish(
-  id: string,
-  status: "FAILED" | "CANCELLED",
+  lease: Lease,
+  status: "FAILED" | "INTERRUPTED",
   failure: string | null = null,
 ) {
   await db.execute(
-    sql`UPDATE runs SET status=${status},failure=${failure},finished=${now},sequence=sequence+1 WHERE id=${id} AND status='RUNNING'`,
+    sql`UPDATE runs SET status=${status},failure=${failure},finished=${now},sequence=sequence+1 WHERE ${owned(lease)}`,
   );
 }
 
@@ -82,9 +110,9 @@ export async function download(sessionId: string, fileId: string) {
   if (!file || typeof file.name !== "string" || !Buffer.isBuffer(file.data)) return null;
   return { name: file.name, data: file.data };
 }
-export async function updateSteps(id: string, steps: Step[]) {
+export async function updateSteps(lease: Lease, steps: Step[]) {
   await db.execute(
-    sql`UPDATE runs SET steps=${JSON.stringify(steps)}::jsonb,sequence=sequence+1 WHERE id=${id} AND status='RUNNING'`,
+    sql`UPDATE runs SET steps=${JSON.stringify(steps)}::jsonb,sequence=sequence+1 WHERE ${owned(lease)}`,
   );
 }
 export const submit = (id: string, text: string, key: string, files: Upload[] = []) =>
@@ -134,7 +162,7 @@ export const submit = (id: string, text: string, key: string, files: Upload[] = 
   });
 
 export async function succeed(
-  id: string,
+  lease: Lease,
   sdkId: string | null,
   usage?: Usage,
   artifacts: Artifact[] = [],
@@ -144,9 +172,9 @@ export async function succeed(
   );
   await db.transaction(async (tx) => {
     const [completed] = await tx.execute(
-      sql`UPDATE runs SET status='SUCCEEDED',files=files || ${JSON.stringify(outputs.map((output) => output.info))}::jsonb,usage=${usage ? JSON.stringify(usage) : null}::jsonb,finished=${now},sequence=sequence+1 WHERE id=${id} AND status='RUNNING' RETURNING "sessionId"`,
+      sql`UPDATE runs SET status='SUCCEEDED',files=files || ${JSON.stringify(outputs.map((output) => output.info))}::jsonb,usage=${usage ? JSON.stringify(usage) : null}::jsonb,finished=${now},sequence=sequence+1 WHERE ${owned(lease)} RETURNING "sessionId"`,
     );
-    if (completed) await insertFiles(tx, id, outputs);
+    if (completed) await insertFiles(tx, lease.id, outputs);
     if (completed && sdkId)
       await tx.execute(sql`UPDATE sessions SET sdk_id=${sdkId} WHERE id=${completed.sessionId}`);
   });

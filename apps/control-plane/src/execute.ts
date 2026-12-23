@@ -1,5 +1,14 @@
 import { agentEvent, capabilities, type Execution, type Step } from "@navi/protocol";
-import { append, finish, markThinking, succeed, updateSteps } from "./store.ts";
+import {
+  append,
+  claim,
+  dispatch,
+  finish,
+  markThinking,
+  renew,
+  succeed,
+  updateSteps,
+} from "./store.ts";
 
 const endpoint = process.env.AGENT_URL || "http://127.0.0.1:4312";
 const headers = {
@@ -33,9 +42,24 @@ async function* readEvents(body: NonNullable<Response["body"]>) {
 }
 
 export async function execute(id: string, input: Execution) {
+  const lease = await claim(id);
+  if (!lease) return;
   const controller = new AbortController();
   running.set(id, controller);
+  let renewing = false;
+  const timer = setInterval(async () => {
+    if (renewing) return;
+    renewing = true;
+    try {
+      if (!(await renew(lease))) controller.abort();
+    } catch {
+      controller.abort();
+    } finally {
+      renewing = false;
+    }
+  }, 2000);
   try {
+    if (!(await dispatch(lease))) return;
     const response = await fetch(`${endpoint}/execute`, {
       method: "POST",
       headers,
@@ -50,33 +74,34 @@ export async function execute(id: string, input: Execution) {
       if (event.type === "step") {
         steps.set(event.step.id, event.step);
         if (steps.size > 32) throw new Error("Too many steps");
-        await updateSteps(id, [...steps.values()]);
+        await updateSteps(lease, [...steps.values()]);
         continue;
       }
       if (event.type === "error") {
-        await finish(id, "FAILED", event.reason);
+        await finish(lease, "FAILED", event.reason);
         return;
       }
       if (event.type === "thinking") {
-        await markThinking(id, event.timing.durationMs);
+        await markThinking(lease, event.timing.durationMs);
         continue;
       }
       if (event.type === "done") {
         if (!hasAnswer || Boolean(event.sdkId) !== Boolean(input.target))
           throw new Error("Invalid completion");
-        await succeed(id, event.sdkId, event.usage, event.artifacts);
+        await succeed(lease, event.sdkId, event.usage, event.artifacts);
         return;
       }
       if (event.type === "delta") hasAnswer = true;
       length += event.text.length;
       if (length > 128000) throw new Error("Response too large");
-      const rows = await append(id, event.text, event.type);
+      const rows = await append(lease, event.text, event.type);
       if (!rows.length) return;
     }
     throw new Error("Incomplete response");
   } catch {
-    await finish(id, "FAILED");
+    await finish(lease, "INTERRUPTED");
   } finally {
+    clearInterval(timer);
     controller.abort();
     running.delete(id);
   }

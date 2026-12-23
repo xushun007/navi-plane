@@ -5,6 +5,7 @@ import { api } from "./api";
 import { attachments, encode } from "./Files";
 export const labels = {
   SUCCEEDED: "执行成功",
+  INTERRUPTED: "执行中断，请确认结果后再重试",
   FAILED: "执行失败",
   CANCELLED: "已停止",
   RUNNING: "执行中",

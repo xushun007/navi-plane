@@ -4,9 +4,9 @@ import Fastify from "fastify";
 import { z } from "zod";
 import { agentCapabilities, cancel, execute } from "./execute.ts";
 import {
+  cancelRun,
   createSession,
   download,
-  finish,
   getRun,
   history,
   listSessions,
@@ -68,7 +68,7 @@ app.put("/v1/runs/:id/feedback", async (req, reply) => {
 });
 app.post("/v1/runs/:id/cancel", async (req) => {
   const { id } = params.parse(req.params);
-  await finish(id, "CANCELLED");
+  await cancelRun(id);
   cancel(id);
   return { ok: true };
 });
