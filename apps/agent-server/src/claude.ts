@@ -40,25 +40,52 @@ export async function* claude(
       ...(input.resume ? { resume: input.resume, forkSession: true } : {}),
     },
   });
-  let output = "";
+  let hasOutput = false;
+  let thinkingStart: number | undefined;
+  let thinkingMs = 0;
+  let thinkingIndex: number | undefined;
   try {
     for await (const message of stream) {
       if (message.type === "stream_event") {
         const event = message.event;
+        if (event.type === "content_block_start" && event.content_block.type === "thinking") {
+          thinkingIndex = event.index;
+          thinkingStart = performance.now();
+          yield { type: "thinking", timing: { durationMs: null } };
+        }
+        // Only provider-visible thinking deltas. Exclude signatures, redacted blocks and tool data.
+        if (
+          event.type === "content_block_delta" &&
+          event.index === thinkingIndex &&
+          event.delta.type === "thinking_delta" &&
+          event.delta.thinking
+        ) {
+          yield { type: "thinking.delta", text: event.delta.thinking };
+        }
+        if (
+          event.type === "content_block_stop" &&
+          event.index === thinkingIndex &&
+          thinkingStart !== undefined
+        ) {
+          thinkingIndex = undefined;
+          thinkingMs += Math.round(performance.now() - thinkingStart);
+          thinkingStart = undefined;
+          yield { type: "thinking", timing: { durationMs: thinkingMs } };
+        }
         if (
           event.type === "content_block_delta" &&
           event.delta.type === "text_delta" &&
           event.delta.text
         ) {
-          output += event.delta.text;
+          hasOutput = true;
           yield { type: "delta", text: event.delta.text };
         }
       }
       if (message.type === "result") {
         if (message.subtype !== "success" || message.is_error)
           throw new Error("Claude request failed");
-        if (!output && message.result) yield { type: "delta", text: message.result };
-        if (!output && !message.result) throw new Error("Empty response");
+        if (!hasOutput && message.result) yield { type: "delta", text: message.result };
+        if (!hasOutput && !message.result) throw new Error("Empty response");
         yield { type: "done", sdkId: message.session_id };
         return;
       }

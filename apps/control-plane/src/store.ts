@@ -6,7 +6,7 @@ import postgres from "postgres";
 
 const client = postgres(process.env.DATABASE_URL || "postgres://navi@127.0.0.1:55437/postgres");
 const db = drizzle(client);
-for (const file of ["001.sql", "002.sql"])
+for (const file of ["001.sql", "002.sql", "003.sql"])
   await client.unsafe(await readFile(new URL(file, import.meta.url), "utf8"));
 const now = sql`extract(epoch from clock_timestamp())*1000`;
 // Only a single control process is supported in the demo.
@@ -34,10 +34,18 @@ export const getRun = async (id: string) => {
   const [row] = await db.execute(sql`SELECT * FROM runs WHERE id=${id}`);
   return row ? run.parse(row) : undefined;
 };
-export const append = async (id: string, chunk: string) =>
+export const markThinking = (id: string, durationMs: number | null) =>
   db.execute(
-    sql`UPDATE runs SET answer=answer || ${chunk}, sequence=sequence+1 WHERE id=${id} AND status='RUNNING' RETURNING id`,
+    sql`UPDATE runs SET thinking=coalesce(thinking,'{}'::jsonb) || ${JSON.stringify({ durationMs })}::jsonb,sequence=sequence+1 WHERE id=${id} AND status='RUNNING'`,
   );
+export const append = async (id: string, chunk: string, field: "delta" | "thinking.delta") =>
+  field === "thinking.delta"
+    ? db.execute(
+        sql`UPDATE runs SET thinking=jsonb_set(thinking,'{text}',to_jsonb(coalesce(thinking->>'text','') || ${chunk}::text)),sequence=sequence+1 WHERE id=${id} AND status='RUNNING' AND thinking IS NOT NULL RETURNING id`,
+      )
+    : db.execute(
+        sql`UPDATE runs SET answer=answer || ${chunk}, sequence=sequence+1 WHERE id=${id} AND status='RUNNING' RETURNING id`,
+      );
 export async function finish(id: string, status: "FAILED" | "CANCELLED") {
   await db.execute(
     sql`UPDATE runs SET status=${status},finished=${now},sequence=sequence+1 WHERE id=${id} AND status='RUNNING'`,

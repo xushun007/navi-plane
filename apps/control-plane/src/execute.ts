@@ -1,5 +1,5 @@
 import { agentEvent, capabilities, type Execution } from "@navi/protocol";
-import { append, finish, succeed } from "./store.ts";
+import { append, finish, markThinking, succeed } from "./store.ts";
 
 const endpoint = process.env.AGENT_URL || "http://127.0.0.1:4312";
 const headers = {
@@ -44,16 +44,22 @@ export async function execute(id: string, input: Execution) {
     });
     if (!response.ok || !response.body) throw new Error("Agent unavailable");
     let length = 0;
+    let hasAnswer = false;
     for await (const event of readEvents(response.body)) {
+      if (event.type === "thinking") {
+        await markThinking(id, event.timing.durationMs);
+        continue;
+      }
       if (event.type === "done") {
-        if (!length || Boolean(event.sdkId) !== Boolean(input.target))
+        if (!hasAnswer || Boolean(event.sdkId) !== Boolean(input.target))
           throw new Error("Invalid completion");
         await succeed(id, event.sdkId);
         return;
       }
+      if (event.type === "delta") hasAnswer = true;
       length += event.text.length;
       if (length > 128000) throw new Error("Response too large");
-      const rows = await append(id, event.text);
+      const rows = await append(id, event.text, event.type);
       if (!rows.length) return;
     }
     throw new Error("Incomplete response");

@@ -3,11 +3,16 @@ export const prompt = z.object({ text: z.string().trim().min(1).max(1000) });
 export const target = z.object({ model: z.string().min(1), ref: z.string().length(64) }).nullable();
 export type Target = z.infer<typeof target>;
 export const session = z.object({ id: z.uuid(), title: z.string(), target });
+const timing = z.object({ durationMs: z.number().int().nonnegative().nullable() });
 export const run = z.object({
   id: z.uuid(),
   sessionId: z.uuid(),
   text: z.string(),
   answer: z.string(),
+  thinking: timing
+    .extend({ text: z.string().default("") })
+    .nullable()
+    .default(null),
   status: z.enum(["RUNNING", "SUCCEEDED", "FAILED", "CANCELLED"]),
   sequence: z.number().int(),
   started: z.number(),
@@ -23,6 +28,8 @@ export const execution = prompt.extend({
 });
 export type Execution = z.infer<typeof execution>;
 export const agentEvent = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("thinking"), timing }),
+  z.object({ type: z.literal("thinking.delta"), text: z.string().min(1) }),
   z.object({ type: z.literal("delta"), text: z.string().min(1) }),
   z.object({ type: z.literal("done"), sdkId: z.uuid().nullable() }),
 ]);

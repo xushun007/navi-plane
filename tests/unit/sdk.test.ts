@@ -33,10 +33,20 @@ it("streams through the installed SDK and resumes its transcript against a local
         usage: { input_tokens: 10, output_tokens: 0 },
       },
     });
-    event("content_block_start", { index: 0, content_block: { type: "text", text: "" } });
-    for (const text of ["hello", " world"])
-      event("content_block_delta", { index: 0, delta: { type: "text_delta", text } });
+    event("content_block_start", { index: 0, content_block: { type: "thinking", thinking: "" } });
+    event("content_block_delta", {
+      index: 0,
+      delta: { type: "thinking_delta", thinking: "provider-summary" },
+    });
+    event("content_block_delta", {
+      index: 0,
+      delta: { type: "signature_delta", signature: "not-for-ui" },
+    });
     event("content_block_stop", { index: 0 });
+    event("content_block_start", { index: 1, content_block: { type: "text", text: "" } });
+    for (const text of ["hello", " world"])
+      event("content_block_delta", { index: 1, delta: { type: "text_delta", text } });
+    event("content_block_stop", { index: 1 });
     event("message_delta", {
       delta: { stop_reason: "end_turn", stop_sequence: null },
       usage: { output_tokens: 2 },
@@ -61,11 +71,18 @@ it("streams through the installed SDK and resumes its transcript against a local
         provider,
       );
       const chunks: string[] = [];
+      const timings = [];
       let sdkId: string | null = null;
       for await (const event of stream) {
         if (event.type === "delta") chunks.push(event.text);
+        else if (event.type === "thinking" || event.type === "thinking.delta") timings.push(event);
         else sdkId = event.sdkId;
       }
+      expect(timings).toEqual([
+        { type: "thinking", timing: { durationMs: null } },
+        { type: "thinking.delta", text: "provider-summary" },
+        { type: "thinking", timing: { durationMs: expect.any(Number) } },
+      ]);
       expect(chunks).toEqual(["hello", " world"]);
       if (!sdkId) throw new Error("Missing session id");
       return sdkId;
