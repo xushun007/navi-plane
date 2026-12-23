@@ -1,6 +1,6 @@
 # Navi Plane
 
-本地对话原型，支持 Claude Agent SDK 和离线演示。打开 http://127.0.0.1:4173 ，点击「计算 24 × 7」。页面自动创建会话，分段显示 `24 × 7 = 168` 和执行耗时。可刷新、切换历史、继续发送或停止正在输出的回复。点击「执行详情」查看 Session ID 和 Run ID。
+本地对话原型，支持 Claude Agent SDK 和离线演示。打开 http://127.0.0.1:4173 ，点击「计算 24 × 7」。页面自动创建会话，分段显示 `24 × 7 = 168` 和执行耗时。可刷新、切换历史、继续发送或停止正在输出的回复。点击「执行详情」查看 Session ID、Run ID 和本轮 Runtime ID。
 
 ## 本地开发
 
@@ -12,9 +12,18 @@ sh local-db.sh
 pnpm dev
 ```
 
-开发数据库位于 .local/db，仅监听本机 55437，使用 trust 认证。只适合受信任的单用户开发机。按 Ctrl+C 结束应用，运行 `pg_ctl -D .local/db stop` 停止数据库。也可跳过脚本，导出 DATABASE_URL 指向独立的空测试库。不要使用业务库，控制面启动会初始化表并将未完成的 Run 标为失败。
+开发数据库位于 .local/db，仅监听本机 55437，使用 trust 认证。只适合受信任的单用户开发机。按 Ctrl+C 结束应用，运行 `pg_ctl -D .local/db stop` 停止数据库。也可跳过脚本，导出 DATABASE_URL 指向独立的空测试库。不要使用业务库，控制面启动会初始化表并协调待执行和租约过期的任务。
 
 也可单独使用 `docker compose up --build`，访问相同地址。Compose 使用独立数据卷，默认值见 .env.example。两种方式不能同时占用同一 Web 端口。
+
+## 多实例调度
+
+本地用 `pnpm dev:pool` 同时启动 Web、控制面和两个 Agent Server（4312、4313）。`pnpm dev` 仍启动单实例。Compose 默认运行 agent、agent-b 两个实例，共享 sdkdata 卷。升级时先停止旧进程，将控制面和 Agent Server 一起更新。
+
+- 固定注册表由控制面进程环境 `AGENT_URLS` 提供，格式为逗号分隔的 HTTP(S) 源地址。未设置时回退到 `AGENT_URL` 或本机 4312。所有服务使用相同的 AGENT_TOKEN。每台 Agent Server 的 AGENT_CAPACITY 默认为 4，范围为 1 到 64。多实例须共享同一绝对路径下的 SDK 数据目录及相同模型配置。
+- 控制面在派发和查询时并行探测各节点，超时 1.5 秒。只向健康且模型指纹匹配的节点派发。PostgreSQL 事务内按已派发数与节点报告的活跃数中较大者计算占用率，优先选择占用率最低的节点，同负载时轮转。
+- 满载时任务留在队列。没有匹配的健康节点时约每秒重试，提交满 180 秒后仍无可用节点则失败。获得派发许可后失联的任务进入 INTERRUPTED，不自动重发。下一轮可由其他节点从最近成功的 SDK 记录继续。
+- 访问 [实例状态](http://127.0.0.1:4173/v1/runtimes) 查看每个槽位的健康状态、Runtime ID、活跃数和容量。Runtime ID 标识一次 Agent Server 进程生命周期，重启后变化。已派发的 Run 在执行详情和 Langfuse 元数据中均包含该 ID。
 
 ## 接入模型
 
@@ -29,7 +38,7 @@ MODEL_API_KEY=
 填入密钥后刷新页面，在新会话输入框左下角选择模型。默认的「演示 Agent」不会调用模型。选择模型发送消息会消耗提供商的 API 额度。检查续接时可先发送「记住数字 731，只回复好」，再刷新并发送「刚才的数字是多少？」。
 
 - 其他提供商需支持 Anthropic Messages 流式协议。填写基础地址，SDK 会追加 /v1/messages。远程地址必须使用 HTTPS。直连 Anthropic 可填写 https://api.anthropic.com 和账户可用的模型 ID。
-- 本地进程每次读取模型配置。进程环境中设置了任意一个 MODEL_ 变量时，这三个值必须一起通过环境提供。Compose 修改 .env 后执行 `docker compose up -d --force-recreate agent`。
+- 本地进程每次读取模型配置。进程环境中设置了任意一个 MODEL_ 变量时，这三个值必须一起通过环境提供。Compose 修改 .env 后执行 `docker compose up -d --force-recreate agent agent-b`。
 - 密钥仅传给 SDK 子进程，不返回浏览器。会话绑定模型名及地址指纹。可轮换密钥，切换地址或模型后需新建会话。配置完整仅代表可选择，首次请求才会验证服务端授权。
 - SDK 使用独立目录 apps/agent-server/.local/sessions/<sessionId>。Compose 使用 sdkdata 卷。续接依赖 SDK 本地记录和 PostgreSQL 映射，备份或迁移时要一起保留。SDK 从上一轮成功的记录分叉，只有成功时才在同一事务中更新映射和 Run 状态。
 
@@ -79,10 +88,11 @@ apps/web (assistant-ui + React + Vite)
                     └─ POST /execute → apps/agent-server (Fastify + Claude Agent SDK / Fake Harness)
 ```
 
-各工作区继承 tsconfig.base.json，使用严格类型检查。共享 Zod 契约在 packages/protocol。Web 用 ExternalStoreRuntime 将服务端快照转换为消息。数据库初始化与迁移脚本在 apps/control-plane/src/001.sql 至 006.sql。
+各工作区继承 tsconfig.base.json，使用严格类型检查。共享 Zod 契约在 packages/protocol。Web 用 ExternalStoreRuntime 将服务端快照转换为消息。数据库初始化与迁移脚本在 apps/control-plane/src/001.sql 至 007.sql。
 
 | 接口 | 用途 |
 | --- | --- |
+| GET /v1/runtimes | 查询固定实例池的实时状态 |
 | GET /v1/capabilities | 查询当前模型的名称及 ref，配置缺失时 target 为 null |
 | GET / POST /v1/sessions | 列出或创建会话。提交 `{"ref":"<target.ref>"}` 绑定当前模型，省略 ref 使用离线演示 |
 | GET /v1/sessions/:id/runs | 查询历史和当前状态 |
@@ -99,11 +109,12 @@ apps/web (assistant-ui + React + Vite)
 - `pnpm lint` 检查格式、导入和代码规范，`pnpm format` 统一格式。
 - `pnpm build` 检查各包与测试的类型，构建 Web。后端用 tsx 运行源码。
 - `pnpm test` 运行 Vitest，使用本地 Messages 服务验证真实 SDK 流式输出与第二轮历史，无需密钥。
+- 设置 NAVI_TEST_DATABASE_URL 指向专用空 PostgreSQL 测试库，运行 `pnpm test:pool`。测试会写库并领取队列任务，验证多控制面容量竞争、强杀实例后 SDK 续接、全池离线与恢复。使用本地 Messages 服务。
 - 启动应用后运行 `pnpm e2e`。Playwright 使用本机 Chrome，验证分段输出、执行中及结束后刷新、停止、幂等和并发冲突。另有桌面和窄屏回归测试覆盖思考区、排版和复制。测试会在当前库创建演示会话，可通过 NAVI_E2E_URL 指定独立测试服务。
 
 ## 边界
 
-多个控制面可共用 PostgreSQL 领取任务，每个控制面最多同时执行 4 个 Run，当前使用一个固定 Agent Server。升级前先停止旧控制面。排队和执行中的任务均显示 RUNNING。租约过期后，未派发的任务可重新领取，已派发的任务进入 INTERRUPTED，需确认结果后再重试。详见 [Run 可靠性红线](./LESSSIONS.md)。
+多个控制面可共用 PostgreSQL 领取任务，每个控制面最多同时执行 4 个 Run。升级前先停止旧控制面。排队和执行中的任务均显示 RUNNING。租约过期后，未派发的任务可重新领取，已派发的任务进入 INTERRUPTED，需确认结果后再重试。详见 [Run 可靠性红线](./LESSSIONS.md)。
 
 SDK 只允许进程内的 save_file 工具，关闭内置工具与外部 MCP，每次请求最多 6 个 SDK 回合。单轮上限为 180 秒和 128000 个输出字符。显式停止会中止内部 HTTP 请求并通知 SDK，已经产生的模型用量可能仍会计费。断线后读取最新快照，尚未实现逐事件重放或跨主机 Workspace 恢复。
 
