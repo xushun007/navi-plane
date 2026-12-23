@@ -14,6 +14,8 @@ import {
   submit,
 } from "./store.ts";
 
+import { work } from "./worker.ts";
+
 const app = Fastify({ bodyLimit });
 const params = z.object({ id: z.uuid() });
 app.setErrorHandler((error, _req, reply) => {
@@ -93,4 +95,7 @@ app.get("/v1/runs/:id/events", async (req, reply) => {
     out.end();
   }
 });
+const shutdown = new AbortController();
+app.addHook("onClose", async () => shutdown.abort());
 await app.listen({ host: process.env.HOST || "127.0.0.1", port: 4311 });
+void work(shutdown.signal);

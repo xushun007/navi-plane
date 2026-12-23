@@ -186,3 +186,12 @@ export async function saveFeedback(id: string, value: Run["feedback"]) {
   );
   return row ? run.parse(row) : null;
 }
+
+// Once dispatch was authorized we cannot prove that retrying is safe.
+export async function reconcile() {
+  await db.execute(sql`WITH expired AS (
+    SELECT id FROM runs WHERE status='RUNNING' AND dispatched AND lease_until<=clock_timestamp()
+    ORDER BY lease_until LIMIT 100 FOR UPDATE SKIP LOCKED
+  ) UPDATE runs r SET status='INTERRUPTED',finished=${now},sequence=sequence+1
+    FROM expired WHERE r.id=expired.id`);
+}

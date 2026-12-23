@@ -64,4 +64,29 @@ describe.skipIf(!url)("PostgreSQL run leases", () => {
     expect(await store.renew(lease)).toBe(false);
     expect(await store.claim(id)).toBeUndefined();
   });
+
+  it("interrupts expired dispatches only and preserves the live owner across startup", async () => {
+    const live = await submit();
+    const lost = await submit();
+    const unstarted = await submit();
+    for (const id of [live, lost, unstarted]) {
+      const lease = await store.claim(id);
+      if (!lease) throw new Error("No lease");
+      if (id !== unstarted) expect(await store.dispatch(lease)).toBe(true);
+      if (id !== live) await expire(id);
+    }
+    vi.resetModules();
+    const second = await import("./store.ts");
+    try {
+      await Promise.all([store.reconcile(), second.reconcile()]);
+      expect((await second.getRun(live))?.status).toBe("RUNNING");
+      expect((await second.getRun(lost))?.status).toBe("INTERRUPTED");
+      expect(await second.claim(lost)).toBeUndefined();
+      expect(await second.claim(unstarted)).toBeDefined();
+    } finally {
+      await second.closeStore();
+      await store.cancelRun(live);
+      await store.cancelRun(unstarted);
+    }
+  });
 });
