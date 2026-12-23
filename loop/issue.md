@@ -62,11 +62,11 @@
 - 验证: —
 
 ### LP-007 客户端幂等键未复用
-- 状态: OPEN
+- 状态: FIXED
 - 位置: `apps/web/src/api.ts`（每次 send 新生成 UUID）
 - 问题: 网络失败后重试带新 key，产生重复 Run，端到端幂等未闭环（T04）。
 - 验收: 同一次用户发送的重试复用同一 Idempotency-Key；成功后再发送才生成新 key。
-- 验证: —
+- 验证: 40443ff，12 项单测、9 项集成测试、9 项浏览器及 API 测试通过。6 个同键并发首发仅生成 1 个 Session、1 个 Run，模型模拟端仅收到 1 次请求。已覆盖响应丢失、手动重试、刷新及附件校验。
 
 ### LP-008 schema 迁移无版本追踪
 - 状态: OPEN
@@ -83,11 +83,11 @@
 - 验证: —
 
 ### LP-010 409 双语义未区分
-- 状态: OPEN
+- 状态: FIXED
 - 位置: `apps/control-plane/src/index.ts` 提交路由、`apps/web/src/api.ts`
 - 问题: 「会话忙」与「幂等键内容不一致」都返回裸 409，前端在幂等冲突时提示错误。
 - 验收: 两种冲突返回可区分的错误码/消息，前端提示与真实原因一致。
-- 验证: —
+- 验证: 79cac00，lint、typecheck、build 通过。Playwright 实测 SESSION_BUSY 和 KEY_CONFLICT 分别返回 HTTP 409，前端按响应码区分提示。
 
 ## P2 — 边界与工程收尾
 

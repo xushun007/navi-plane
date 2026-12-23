@@ -88,7 +88,7 @@ apps/web (assistant-ui + React + Vite)
                     └─ POST /execute → apps/agent-server (Fastify + Claude Agent SDK / Fake Harness)
 ```
 
-各工作区继承 tsconfig.base.json，使用严格类型检查。共享 Zod 契约在 packages/protocol。Web 用 ExternalStoreRuntime 将服务端快照转换为消息。数据库初始化与迁移脚本在 apps/control-plane/src/001.sql 至 008.sql。
+各工作区继承 tsconfig.base.json，使用严格类型检查。共享 Zod 契约在 packages/protocol。Web 用 ExternalStoreRuntime 将服务端快照转换为消息。数据库初始化与迁移脚本在 apps/control-plane/src/001.sql 至 009.sql。
 
 | 接口 | 用途 |
 | --- | --- |
@@ -96,13 +96,21 @@ apps/web (assistant-ui + React + Vite)
 | GET /v1/capabilities | 查询当前模型的名称及 ref，配置缺失时 target 为 null |
 | GET / POST /v1/sessions | 列出或创建会话。提交 `{"ref":"<target.ref>"}` 绑定当前模型，省略 ref 使用离线演示 |
 | GET /v1/sessions/:id/runs | 查询历史和当前状态 |
+| POST /v1/runs | 首条消息，携带 Idempotency-Key。正文和附件格式与会话内提交相同，可选 ref 绑定模型 |
+| GET /v1/submission | 请求头携带 Idempotency-Key，首发省略 sessionId，续发用查询参数 sessionId。返回 id、sessionId 或 null |
 | POST /v1/sessions/:id/runs | 发送 `{"text":"计算 24 × 7"}`，可选 files 数组中每项包含 name 和 Base64 编码的 data，请求头 Idempotency-Key 为 UUID |
 | GET /v1/sessions/:id/files/:fileId | 下载该会话的原件或生成文件 |
 | GET /v1/runs/:id/events | SSE 依序重放并订阅 Run 事件，可传 after 或 Last-Event-ID |
 | PUT /v1/runs/:id/feedback | 提交 value 为 up、down 或 null 的反馈 |
 | POST /v1/runs/:id/cancel | 停止当前 Run，保留已有输出 |
 
-提交事务锁定会话，重复键且内容一致时返回已有 Run。部分唯一索引限制同一会话只有一个 RUNNING，冲突返回 409。终态更新只接受 RUNNING。断开 SSE 不影响执行。
+## 发送与重试
+
+网页首发在一个事务中创建会话、Run、初始事件和附件。首发键在会话表中唯一，续发键在目标会话内唯一。客户端应为每次有意发送生成新的 UUID，未确认时用同一 Idempotency-Key 和原始请求重试。
+
+- 网络错误或请求超时后，网页自动重试一次。仍未确认时恢复输入框，原样再次提交会复用该键。更换模型、修改正文、附件名、顺序或内容会作为新提交。收到确认后即使发送相同内容也生成新键。
+- 每个会话和新会话入口各保留最近一次待确认提交。当前标签页的 sessionStorage 只保存键和请求摘要。刷新后先查回执，已提交则加载会话。未提交的正文和文件无法通过摘要还原。禁用浏览器存储时仅在页面内存中保留重试信息。
+- 服务端对同键同内容返回原 Run。HTTP 409 的 KEY_CONFLICT 表示同键内容不一致，SESSION_BUSY 表示会话已有其他任务运行。收到提交确认只表示请求已入库，实际结果以 Run 终态为准。
 
 ## SSE 断点续传
 
