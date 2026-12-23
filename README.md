@@ -88,7 +88,7 @@ apps/web (assistant-ui + React + Vite)
                     └─ POST /execute → apps/agent-server (Fastify + Claude Agent SDK / Fake Harness)
 ```
 
-各工作区继承 tsconfig.base.json，使用严格类型检查。共享 Zod 契约在 packages/protocol。Web 用 ExternalStoreRuntime 将服务端快照转换为消息。数据库初始化与迁移脚本在 apps/control-plane/src/001.sql 至 007.sql。
+各工作区继承 tsconfig.base.json，使用严格类型检查。共享 Zod 契约在 packages/protocol。Web 用 ExternalStoreRuntime 将服务端快照转换为消息。数据库初始化与迁移脚本在 apps/control-plane/src/001.sql 至 008.sql。
 
 | 接口 | 用途 |
 | --- | --- |
@@ -98,24 +98,32 @@ apps/web (assistant-ui + React + Vite)
 | GET /v1/sessions/:id/runs | 查询历史和当前状态 |
 | POST /v1/sessions/:id/runs | 发送 `{"text":"计算 24 × 7"}`，可选 files 数组中每项包含 name 和 Base64 编码的 data，请求头 Idempotency-Key 为 UUID |
 | GET /v1/sessions/:id/files/:fileId | 下载该会话的原件或生成文件 |
-| GET /v1/runs/:id/events | SSE 推送带序号的最新 Run 快照 |
+| GET /v1/runs/:id/events | SSE 依序重放并订阅 Run 事件，可传 after 或 Last-Event-ID |
 | PUT /v1/runs/:id/feedback | 提交 value 为 up、down 或 null 的反馈 |
 | POST /v1/runs/:id/cancel | 停止当前 Run，保留已有输出 |
 
 提交事务锁定会话，重复键且内容一致时返回已有 Run。部分唯一索引限制同一会话只有一个 RUNNING，冲突返回 409。终态更新只接受 RUNNING。断开 SSE 不影响执行。
+
+## SSE 断点续传
+
+每次递增 Run 序号时，PostgreSQL 触发器在同一事务内追加一条 run_events 记录。事件与 Run 同生命周期。新 Run 从序号 0 开始，升级前的历史 Run 仅有一条原序号快照，无法恢复当时的逐字输出。
+
+- 首次订阅可传 `?after=序号`，只读取严格大于该值的事件。省略时从首条可用事件开始。浏览器重连发送的 `Last-Event-ID` 优先。游标超过最新序号返回 400，已读到终态且没有新事件时返回 204。
+- 每帧的 `id` 等于数据中的 `sequence`。JSON 包含 `runId` 和 `type`。创建、终态和快照携带完整 Run。派发、正文、思考和工具更新分别使用 `run.started`、`message.delta`、`thinking.timing`、`thinking.delta` 和 `tool.updated`。外部旧客户端需按共享协议升级。
+- 订阅方先监听通知，再每页读取最多 64 条。LISTEN/NOTIFY 只发送 Run ID，每 10 秒心跳时补查遗漏。前端忽略重复序号，遇到无效增量从最后成功应用的序号重新订阅。关闭页面只断开订阅。
 
 ## 检查
 
 - `pnpm lint` 检查格式、导入和代码规范，`pnpm format` 统一格式。
 - `pnpm build` 检查各包与测试的类型，构建 Web。后端用 tsx 运行源码。
 - `pnpm test` 运行 Vitest，使用本地 Messages 服务验证真实 SDK 流式输出与第二轮历史，无需密钥。
-- 设置 NAVI_TEST_DATABASE_URL 指向专用空 PostgreSQL 测试库，运行 `pnpm test:pool`。测试会写库并领取队列任务，验证多控制面容量竞争、强杀实例后 SDK 续接、全池离线与恢复。使用本地 Messages 服务。
+- 设置 NAVI_TEST_DATABASE_URL 指向专用空 PostgreSQL 测试库，运行 `pnpm test:pool`。测试会写库并领取队列任务，验证多控制面容量竞争、强杀实例后 SDK 续接、全池离线与恢复、SSE 跨页回放和事务回滚。使用本地 Messages 服务。
 - 启动应用后运行 `pnpm e2e`。Playwright 使用本机 Chrome，验证分段输出、执行中及结束后刷新、停止、幂等和并发冲突。另有桌面和窄屏回归测试覆盖思考区、排版和复制。测试会在当前库创建演示会话，可通过 NAVI_E2E_URL 指定独立测试服务。
 
 ## 边界
 
 多个控制面可共用 PostgreSQL 领取任务，每个控制面最多同时执行 4 个 Run。升级前先停止旧控制面。排队和执行中的任务均显示 RUNNING。租约过期后，未派发的任务可重新领取，已派发的任务进入 INTERRUPTED，需确认结果后再重试。详见 [Run 可靠性红线](./LESSSIONS.md)。
 
-SDK 只允许进程内的 save_file 工具，关闭内置工具与外部 MCP，每次请求最多 6 个 SDK 回合。单轮上限为 180 秒和 128000 个输出字符。显式停止会中止内部 HTTP 请求并通知 SDK，已经产生的模型用量可能仍会计费。断线后读取最新快照，尚未实现逐事件重放或跨主机 Workspace 恢复。
+SDK 只允许进程内的 save_file 工具，关闭内置工具与外部 MCP，每次请求最多 6 个 SDK 回合。单轮上限为 180 秒和 128000 个输出字符。显式停止会中止内部 HTTP 请求并通知 SDK，已经产生的模型用量可能仍会计费。跨主机 Workspace 恢复尚未实现。
 
 离线演示支持整数加减乘法、反转文本、问候或回显。会话、输出与 SDK 历史均在本机明文保存，未实现用户鉴权，仅在受信任的单用户环境使用。不要将密钥放入消息、前端变量或版本库。
