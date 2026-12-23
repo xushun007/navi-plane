@@ -49,7 +49,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       children.push(child);
       return child;
     }
-    async function api(path: string, data?: unknown): Promise<unknown> {
+    async function api(path: string, data?: unknown, key = crypto.randomUUID()): Promise<unknown> {
       const res = await fetch(
         base + path,
         data === undefined
@@ -58,7 +58,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
               method: "POST",
               headers: {
                 "content-type": "application/json",
-                "idempotency-key": crypto.randomUUID(),
+                "idempotency-key": key,
               },
               body: JSON.stringify(data),
             },
@@ -135,6 +135,18 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       expect(restored?.runtimeId).toBeTruthy();
       expect([left.runtimeId, right.runtimeId]).not.toContain(restored?.runtimeId);
       expect(requests.filter((raw) => raw.includes("after-outage"))).toHaveLength(1);
+
+      const key = crypto.randomUUID();
+      const post = async () =>
+        run.parse(await api("/runs", { ref: target.ref, text: "same-first-712" }, key));
+      const [first, ...replays] = await Promise.all(Array.from({ length: 6 }, post));
+      for (const result of replays)
+        expect(result).toMatchObject({ id: first.id, sessionId: first.sessionId });
+      await expect
+        .poll(post, { timeout: 10000 })
+        .toMatchObject({ id: first.id, status: "SUCCEEDED" });
+      expect(await api(`/sessions/${first.sessionId}/runs`)).toHaveLength(1);
+      expect(requests.filter((raw) => raw.includes("same-first-712"))).toHaveLength(1);
     } finally {
       await Promise.all(children.map(stop));
       server.closeAllConnections();

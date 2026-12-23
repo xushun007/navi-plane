@@ -1,8 +1,9 @@
 import { type ThreadMessageLike, useExternalStoreRuntime } from "@assistant-ui/react";
 import { applyRunEvent, fileError, maxFiles, type Run, runEvent, totalLimit } from "@navi/protocol";
-import { useEffect, useEffectEvent, useMemo, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import { attachments, encode } from "./Files";
+import { acknowledge, submissionKey, unconfirmed } from "./submission";
 export const labels = {
   SUCCEEDED: "执行成功",
   INTERRUPTED: "执行中断，请确认结果后再重试",
@@ -31,18 +32,40 @@ export function useChat(
   onSent: (id: string) => void,
 ) {
   const [runs, setRuns] = useState<Run[]>([]);
-  const [pending, setPending] = useState(Boolean(id));
+  const sending = useRef(false);
+  const [pending, setPending] = useState(() => Boolean(id || unconfirmed(id)));
+  const selectSent = useEffectEvent(onSent);
   const [disconnected, setDisconnected] = useState(false);
   const [error, setError] = useState("");
   const latest = runs.at(-1);
   const running = latest?.status === "RUNNING" ? latest.id : undefined;
   useEffect(() => {
-    if (!id) return;
-    api
-      .history(id)
-      .then(setRuns)
-      .catch(() => setError("会话加载失败"))
-      .finally(() => setPending(false));
+    let disposed = false;
+    async function restore() {
+      const previous = unconfirmed(id);
+      const receipt = previous ? await api.receipt(id, previous.key).catch(() => null) : null;
+      if (disposed) return;
+      if (id) {
+        const items = await api.history(id);
+        if (disposed) return;
+        setRuns(items);
+        if (previous && receipt && items.some((item) => item.id === receipt.id))
+          acknowledge(id, previous.key);
+      } else if (previous && receipt) {
+        selectSent(receipt.sessionId);
+        acknowledge(id, previous.key);
+      }
+    }
+    restore()
+      .catch(() => {
+        if (!disposed) setError("会话加载失败");
+      })
+      .finally(() => {
+        if (!disposed) setPending(false);
+      });
+    return () => {
+      disposed = true;
+    };
   }, [id]);
   const currentRun = useEffectEvent(() => latest);
   useEffect(() => {
@@ -86,7 +109,9 @@ export function useChat(
     };
   }, [running]);
   async function send(text: string, files: File[] = []) {
-    if (!available || pending || running || (!text.trim() && !files.length)) return;
+    if (sending.current || !available || pending || running || (!text.trim() && !files.length))
+      return;
+    sending.current = true;
     setPending(true);
     setError("");
     try {
@@ -97,15 +122,24 @@ export function useChat(
         if (invalid) throw new Error(invalid);
       }
       const payload = await Promise.all(files.map(encode));
-      const target = id || (await api.create(choice)).id;
-      const item = await api.send(target, text.trim() || "请分析附件", payload);
-      setRuns((prev) => [...prev, item]);
-      onSent(target);
+      const message = text.trim() || "请分析附件";
+      const key = await submissionKey(id, choice, message, payload);
+      const item = await api.send(id, choice, message, payload, key);
+      acknowledge(id, key);
+      setRuns((prev) => (prev.some((r) => r.id === item.id) ? prev : [...prev, item]));
+      onSent(item.sessionId);
     } catch (e) {
       runtime.thread.composer.setText(text);
       for (const file of files) await runtime.thread.composer.addAttachment(file);
-      setError(e instanceof Error ? e.message : "发送失败");
+      setError(
+        e instanceof TypeError || e instanceof DOMException
+          ? "未收到提交确认，保留原消息重试可避免重复执行。"
+          : e instanceof Error
+            ? e.message
+            : "发送失败",
+      );
     } finally {
+      sending.current = false;
       setPending(false);
     }
   }

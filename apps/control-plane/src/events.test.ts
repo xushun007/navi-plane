@@ -12,7 +12,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
     const writer = await import("./store.ts");
     const session = await writer.createSession(null);
     const submission = await writer.submit(session.id, "hello", randomUUID());
-    if (!submission) throw new Error("No submission");
+    if (!submission || typeof submission === "string") throw new Error("No submission");
     const initial = submission.data;
     const id = initial.id;
     const lease = await writer.claim(id);

@@ -7,6 +7,7 @@ import {
   run,
   runEvent,
   session,
+  submissionReceipt,
   type Target,
   type Usage,
 } from "@navi/protocol";
@@ -28,6 +29,7 @@ await client.begin(async (tx) => {
     "006.sql",
     "007.sql",
     "008.sql",
+    "009.sql",
   ])
     await tx.unsafe(await readFile(new URL(file, import.meta.url), "utf8"));
 });
@@ -194,10 +196,37 @@ export async function updateSteps(lease: Lease, steps: Step[]) {
     sql`UPDATE runs SET steps=${JSON.stringify(steps)}::jsonb,sequence=sequence+1 WHERE ${owned(lease)}`,
   );
 }
-export const submit = (id: string, text: string, key: string, files: Upload[] = []) =>
+export async function receipt(key: string, sessionId?: string) {
+  const scope = sessionId ? sql`s.id=${sessionId}` : sql`s.creation_key=${key}`;
+  const [row] =
+    await db.execute(sql`SELECT r.id,r."sessionId",s.target FROM runs r JOIN sessions s ON s.id=r."sessionId"
+ WHERE ${scope} AND r.request_key=${key}`);
+  return row
+    ? { data: submissionReceipt.parse(row), target: session.shape.target.parse(row.target) }
+    : null;
+}
+
+export const submit = (
+  destination: string | Target,
+  text: string,
+  key: string,
+  files: Upload[] = [],
+) =>
   db.transaction(async (tx) => {
-    const [parent] = await tx.execute(sql`SELECT id FROM sessions WHERE id=${id} FOR UPDATE`);
-    if (!parent) return null;
+    let id: string;
+    if (typeof destination === "string") {
+      id = destination;
+      const [parent] = await tx.execute(sql`SELECT id FROM sessions WHERE id=${id} FOR UPDATE`);
+      if (!parent) return null;
+    } else {
+      // The unique key serializes concurrent first messages across control planes.
+      const [row] = await tx.execute(sql`INSERT INTO sessions(title,target,creation_key)
+        VALUES ('新会话',${destination ? JSON.stringify(destination) : null}::jsonb,${key})
+        ON CONFLICT (creation_key) DO UPDATE SET creation_key=excluded.creation_key RETURNING *`);
+      const parent = session.parse(row);
+      if (parent.target?.ref !== destination?.ref) return "KEY_CONFLICT" as const;
+      id = parent.id;
+    }
     const [existing] = await tx.execute(
       sql`SELECT * FROM runs WHERE "sessionId"=${id} AND request_key=${key}`,
     );
@@ -209,18 +238,19 @@ export const submit = (id: string, text: string, key: string, files: Upload[] = 
       const data = run.parse(existing);
       const prior = data.files.filter((file) => file.kind === "input");
       if (
+        data.text !== text ||
         prior.length !== metadata.length ||
         prior.some(
           (file, i) => file.sha256 !== metadata[i].sha256 || file.name !== metadata[i].name,
         )
       )
-        return false;
+        return "KEY_CONFLICT" as const;
       return { data };
     }
     const [created] = await tx.execute(
       sql`INSERT INTO runs("sessionId",request_key,text,files) VALUES (${id},${key},${text},${JSON.stringify(metadata)}::jsonb) ON CONFLICT DO NOTHING RETURNING *`,
     );
-    if (!created) return false;
+    if (!created) return "SESSION_BUSY" as const;
     const data = run.parse(created);
     await insertFiles(tx, data.id, inputs);
     await tx.execute(

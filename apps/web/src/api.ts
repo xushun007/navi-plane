@@ -1,33 +1,44 @@
-import { capabilities, type Run, run, session, type Upload } from "@navi/protocol";
+import { capabilities, type Run, run, session, submissionReceipt, type Upload } from "@navi/protocol";
 
 async function request(path: string, init?: RequestInit): Promise<unknown> {
   const response = await fetch(`/v1/${path}`, init);
-  if (!response.ok)
-    throw new Error(
-      response.status === 409 ? "该会话正在执行，请刷新后重试" : "请求失败，请检查本地服务",
-    );
+  if (response.status === 409) throw new Error("消息提交冲突，请检查会话状态。");
+  if (!response.ok) throw new Error("请求失败，请检查本地服务");
   return response.json();
 }
 export const api = {
   list: async () => session.array().parse(await request("sessions")),
   capabilities: async () => capabilities.parse(await request("capabilities")),
-  create: async (ref: string | null) =>
-    session.parse(
-      await request("sessions", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ref }),
-      }),
-    ),
   history: async (id: string) => run.array().parse(await request(`sessions/${id}/runs`)),
-  send: async (id: string, text: string, files: Upload[]) =>
-    run.parse(
-      await request(`sessions/${id}/runs`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
-        body: JSON.stringify({ text, files }),
+  receipt: async (id: string, key: string) =>
+    submissionReceipt.nullable().parse(
+      await request(id ? `submission?sessionId=${id}` : "submission", {
+        headers: { "Idempotency-Key": key },
+        signal: AbortSignal.timeout(5000),
+        cache: "no-store",
       }),
     ),
+  send: async (id: string, ref: string | null, text: string, files: Upload[], key: string) => {
+    const path = id ? `sessions/${id}/runs` : "runs";
+    const body = JSON.stringify(id ? { text, files } : { ref, text, files });
+    const post = () =>
+      request(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Idempotency-Key": key },
+        body,
+        signal: AbortSignal.timeout(30000),
+      });
+    try {
+      return run.parse(await post());
+    } catch (error) {
+      if (
+        !(error instanceof TypeError) &&
+        !(error instanceof DOMException && error.name === "TimeoutError")
+      )
+        throw error;
+      return run.parse(await post());
+    }
+  },
   feedback: async (id: string, value: Run["feedback"]) =>
     run.parse(
       await request(`runs/${id}/feedback`, {

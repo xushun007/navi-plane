@@ -1,4 +1,4 @@
-import { bodyLimit, feedback, prompt } from "@navi/protocol";
+import { bodyLimit, feedback, firstPrompt, prompt } from "@navi/protocol";
 import Fastify from "fastify";
 import { z } from "zod";
 import { registerEvents } from "./events.ts";
@@ -10,6 +10,7 @@ import {
   download,
   history,
   listSessions,
+  receipt,
   saveFeedback,
   submit,
 } from "./store.ts";
@@ -48,13 +49,33 @@ app.post("/v1/sessions", async (req, reply) => {
   return createSession(target);
 });
 app.get("/v1/sessions/:id/runs", (req) => history(params.parse(req.params).id));
+app.get("/v1/submission", async (req, reply) => {
+  const key = z.uuid().parse(req.headers["idempotency-key"]);
+  const { sessionId } = z.object({ sessionId: z.uuid().optional() }).parse(req.query);
+  const found = await receipt(key, sessionId);
+  return reply.header("Cache-Control", "no-store").send(found?.data ?? null);
+});
+app.post("/v1/runs", async (req, reply) => {
+  const { ref, text, files } = firstPrompt.parse(req.body);
+  const key = z.uuid().parse(req.headers["idempotency-key"]);
+  // A committed first message can be replayed even if its provider is now offline.
+  const prior = await receipt(key);
+  if (prior && (prior.target?.ref ?? null) !== (ref ?? null))
+    return reply.code(409).send({ code: "KEY_CONFLICT" });
+  const target = prior ? prior.target : ref ? (await agentCapabilities(ref))?.target : null;
+  if (target === undefined || (ref && !target)) return reply.code(503).send();
+  const result = await submit(target, text, key, files);
+  if (!result) throw new Error("Missing session");
+  if (typeof result === "string") return reply.code(409).send({ code: result });
+  return result.data;
+});
 app.post("/v1/sessions/:id/runs", async (req, reply) => {
   const { id } = params.parse(req.params);
   const { text, files } = prompt.parse(req.body);
   const key = z.uuid().parse(req.headers["idempotency-key"]);
   const submitted = await submit(id, text, key, files);
   if (submitted === null) return reply.code(404).send();
-  if (!submitted || submitted.data.text !== text) return reply.code(409).send();
+  if (typeof submitted === "string") return reply.code(409).send({ code: submitted });
   return submitted.data;
 });
 app.get("/v1/sessions/:id/files/:fileId", async (req, reply) => {

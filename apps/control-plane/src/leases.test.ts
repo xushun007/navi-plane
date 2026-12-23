@@ -29,7 +29,7 @@ describe.skipIf(!url)("PostgreSQL run leases", () => {
     const result = await store.submit(session.id, "hello", randomUUID(), [
       { name: "sample.txt", data: "YWJj" },
     ]);
-    if (!result) throw new Error("Run rejected");
+    if (!result || typeof result === "string") throw new Error("Run rejected");
     return result.data.id;
   }
   async function expire(id: string) {
