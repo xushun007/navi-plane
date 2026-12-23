@@ -1,0 +1,62 @@
+# HTTP API 与 SSE
+
+[项目首页](../README.md) · [文档导航](README.md)
+
+通过 Web 代理访问 `http://127.0.0.1:4173/v1`。接口类型见 [共享协议](../packages/protocol/src/index.ts)。示例使用离线演示，请在同一个终端中执行，需安装 `curl` 和 `uuidgen`。
+
+## 发送首条消息
+
+```sh
+base=http://127.0.0.1:4173/v1
+key=$(uuidgen)
+curl -sS "$base/runs" \
+  -H "Idempotency-Key: $key" \
+  -H "Content-Type: application/json" \
+  -d '{"text":"计算 24 × 7"}'
+```
+
+响应中的 `id` 是 Run ID，`sessionId` 用于续发。如果没有收到响应，用同一个键查回执。
+
+```sh
+curl -sS "$base/submission" -H "Idempotency-Key: $key"
+```
+
+## 接口索引
+
+| 接口 | 用途 |
+| --- | --- |
+| GET /v1/runtimes | 查询固定实例池的实时状态 |
+| GET /v1/capabilities | 查询当前模型的名称及 ref，配置缺失时 target 为 null |
+| GET / POST /v1/sessions | 列出或创建会话。提交 `{"ref":"<target.ref>"}` 绑定当前模型，省略 ref 使用离线演示 |
+| GET /v1/sessions/:id/runs | 查询历史和当前状态 |
+| POST /v1/runs | 首条消息，携带 Idempotency-Key。正文和附件格式与会话内提交相同，可选 ref 绑定模型 |
+| GET /v1/submission | 请求头携带 Idempotency-Key，首发省略 sessionId，续发用查询参数 sessionId。返回 id、sessionId 或 null |
+| POST /v1/sessions/:id/runs | 发送 `{"text":"计算 24 × 7"}`，可选 files 数组中每项包含 name 和 Base64 编码的 data，请求头 Idempotency-Key 为 UUID |
+| GET /v1/sessions/:id/files/:fileId | 下载该会话的原件或生成文件 |
+| GET /v1/runs/:id/events | SSE 依序重放并订阅 Run 事件，可传 after 或 Last-Event-ID |
+| PUT /v1/runs/:id/feedback | 提交 value 为 up、down 或 null 的反馈 |
+| POST /v1/runs/:id/cancel | 停止当前 Run，保留已有输出 |
+
+## 发送与重试
+
+网页首发在一个事务中创建会话、Run、初始事件和附件。首发键在会话表中唯一，续发键在目标会话内唯一。客户端应为每次有意发送生成新的 UUID，未确认时用同一 Idempotency-Key 和原始请求重试。
+
+- 网络错误或请求超时后，网页自动重试一次。仍未确认时恢复输入框，原样再次提交会复用该键。更换模型、修改正文、附件名、顺序或内容会作为新提交。收到确认后即使发送相同内容也生成新键。
+- 每个会话和新会话入口各保留最近一次待确认提交。当前标签页的 sessionStorage 只保存键和请求摘要。刷新后先查回执，已提交则加载会话。未提交的正文和文件无法通过摘要还原。禁用浏览器存储时仅在页面内存中保留重试信息。
+- 服务端对同键同内容返回原 Run。HTTP 409 的 KEY_CONFLICT 表示同键内容不一致，SESSION_BUSY 表示会话已有其他任务运行。收到提交确认只表示请求已入库，实际结果以 Run 终态为准。
+
+## SSE 断点续传
+
+将下面的 `RUN_ID` 换成首发响应的 `id`。第一条命令读取全部可用事件。第二条命令示范已处理序号 1 后如何继续。
+
+```sh
+run_id=RUN_ID
+curl -N "$base/runs/$run_id/events"
+curl -N "$base/runs/$run_id/events" -H 'Last-Event-ID: 1'
+```
+
+每次递增 Run 序号时，PostgreSQL 触发器在同一事务内追加一条 run_events 记录。事件与 Run 同生命周期。新 Run 从序号 0 开始，升级前的历史 Run 仅有一条原序号快照，无法恢复当时的逐字输出。
+
+- 首次订阅可传 `?after=序号`，只读取严格大于该值的事件。省略时从首条可用事件开始。浏览器重连发送的 `Last-Event-ID` 优先。游标超过最新序号返回 400，已读到终态且没有新事件时返回 204。
+- 每帧的 `id` 等于数据中的 `sequence`。JSON 包含 `runId` 和 `type`。`run.created`、`run.finished` 和 `run.snapshot` 携带完整 Run。派发、正文、思考和工具更新分别使用 `run.started`、`message.delta`、`thinking.timing`、`thinking.delta` 和 `tool.updated`。外部旧客户端需按共享协议升级。
+- 订阅方先监听通知，再每页读取最多 64 条。LISTEN/NOTIFY 只发送 Run ID，每 10 秒心跳时补查遗漏。前端忽略重复序号，遇到无效增量从最后成功应用的序号重新订阅。关闭页面只断开订阅。

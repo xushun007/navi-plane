@@ -1,0 +1,65 @@
+# 本地开发与测试
+
+[项目首页](../README.md) · [文档导航](README.md)
+
+## 从源码启动
+
+在仓库根目录运行命令。准备 Node.js 24+、pnpm 11.16.0 和 PostgreSQL 17，确保终端能找到 `initdb` 和 `pg_ctl`。
+
+```sh
+pnpm install --frozen-lockfile
+sh local-db.sh
+pnpm dev
+```
+
+打开 [Web](http://127.0.0.1:4173)。单实例模式使用 4311 端口运行控制面，4312 端口运行 Agent Server。要启用第二个实例，按 Ctrl+C 停止应用，改用 [双实例启动命令](scheduling.md)。
+
+[数据库脚本](../local-db.sh) 在本机 55437 端口启动 PostgreSQL，使用 trust 认证。停止应用后数据库仍会运行。需要停止时执行 `pg_ctl -D .local/db stop`。
+
+已有专用空数据库时，可跳过脚本，先在终端导出 `DATABASE_URL`。控制面启动时会执行 [数据库迁移](../apps/control-plane/src/) 并领取队列任务，请使用独立开发库。
+
+## Docker Compose
+
+[Compose 配置](../compose.yaml) 启动 PostgreSQL、控制面、两个 Agent Server 和 Web。先停止占用 4173 端口的本地 Web 服务。
+
+```sh
+docker compose up -d --build
+docker compose ps
+docker compose logs -f control agent agent-b
+```
+
+按 Ctrl+C 退出日志查看，运行 `docker compose down` 停止服务并保留命名卷。升级前先停止旧控制面，再一起更新控制面与 Agent Server。
+
+## 数据与备份
+
+| 数据 | 源码启动 | Compose |
+| --- | --- | --- |
+| PostgreSQL 会话、消息、附件、产物和事件 | `.local/db` 或指定数据库 | `pgdata` 卷 |
+| SDK 会话记录和工作区 | `apps/agent-server/.local/sessions/<sessionId>` | `sdkdata` 卷 |
+
+备份或迁移时先等待执行结束，停止应用写入，再一起保留数据库和 SDK 数据。单独恢复数据库可以读取历史消息，但可能无法续接 SDK 会话。两种启动方式默认使用各自的存储。会话、文件和 SDK 历史以明文保存在本机，仅适用于受信任的单用户环境。
+
+## 检查
+
+- `pnpm lint` 检查格式、导入和代码规范，`pnpm format` 统一格式。
+- `pnpm build` 检查各包与测试的类型，构建 Web。后端用 tsx 运行源码。
+- `pnpm test` 运行 Vitest，使用本地 Messages 服务验证真实 SDK 流式输出与第二轮历史，无需密钥。
+- 设置 NAVI_TEST_DATABASE_URL 指向专用空 PostgreSQL 测试库，运行 `pnpm test:pool`。测试会写库并领取队列任务，验证多控制面容量竞争、强杀实例后 SDK 续接、全池离线与恢复、SSE 跨页回放和事务回滚。使用本地 Messages 服务。
+- 启动应用后运行 `pnpm e2e`。Playwright 使用本机 Chrome，验证分段输出、执行中及结束后刷新、停止、幂等和并发冲突。另有桌面和窄屏回归测试覆盖思考区、排版和复制。测试会在当前库创建演示会话，可通过 NAVI_E2E_URL 指定独立测试服务。
+
+### 运行数据库集成测试
+
+本地数据库脚本已启动时，可用以下命令创建专用测试库。只需在首次运行时建库。
+
+```sh
+createdb -h 127.0.0.1 -p 55437 -U navi navi_test
+NAVI_TEST_DATABASE_URL=postgres://navi@127.0.0.1:55437/navi_test pnpm test:pool
+```
+
+## 启动排查
+
+| 现象 | 检查方法 |
+| --- | --- |
+| 4173 端口已占用 | 确认源码启动和 Compose 没有同时运行 |
+| 控制面连不上 PostgreSQL | 源码模式查看 `.local/postgres.log` 并确认 `DATABASE_URL`。Compose 模式查看 `docker compose logs db` |
+| 页面可打开但没有模型 | 核对 [模型配置](models.md)，再查看 [实例健康状态](http://127.0.0.1:4173/v1/runtimes) |
