@@ -1,0 +1,67 @@
+import { randomUUID } from "node:crypto";
+import { createServer } from "node:http";
+import { gunzipSync } from "node:zlib";
+import { expect, it, vi } from "vitest";
+import { initTracing } from "../../apps/agent-server/src/tracing.ts";
+
+it("exports correlated observations to a local Langfuse endpoint without content", async () => {
+  const requests: string[] = [];
+  const server = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const raw = Buffer.concat(chunks);
+    const body = req.headers["content-encoding"] === "gzip" ? gunzipSync(raw) : raw;
+    requests.push(`${req.url} ${body.toString()}`);
+    res.writeHead(200, { "Content-Type": "application/json" }).end("{}");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Missing port");
+    vi.stubEnv("LANGFUSE_BASE_URL", `http://127.0.0.1:${address.port}`);
+    vi.stubEnv("LANGFUSE_PUBLIC_KEY", "pk-lf-fixture");
+    vi.stubEnv("LANGFUSE_SECRET_KEY", "sk-lf-fixture");
+    vi.stubEnv("LANGFUSE_CAPTURE_CONTENT", "false");
+    const tracing = initTracing();
+    if (!tracing) throw new Error("Missing provider");
+    const sessionId = randomUUID(),
+      runId = randomUUID(),
+      id = randomUUID();
+    const run = tracing.start({
+      sessionId,
+      runId,
+      target: { model: "fixture-model", ref: "a".repeat(64) },
+      resume: null,
+      text: "private-prompt",
+    });
+    run?.model("fixture-model");
+    for (const status of ["running", "success"] as const)
+      run?.record({ type: "step", step: { id, tool: "save", status, name: "private-name.txt" } });
+    run?.record({ type: "thinking.delta", text: "private-thinking" });
+    run?.record({ type: "delta", text: "private-answer" });
+    run?.record({
+      type: "done",
+      sdkId: randomUUID(),
+      usage: { input: 12, output: 4, read: 3, write: 1, cost: null },
+    });
+    run?.end(false);
+    await tracing.shutdown();
+    const payload = requests.join("");
+    for (const key of [
+      "/api/public/otel/v1/traces",
+      sessionId,
+      runId,
+      id,
+      "fixture-model",
+      "generation",
+      "navi.run",
+      "usage_details",
+      "20",
+    ])
+      expect(payload.includes(key), key).toBe(true);
+    expect(payload).not.toMatch(/private-|sk-lf-fixture/);
+  } finally {
+    vi.unstubAllEnvs();
+    server.close();
+  }
+});

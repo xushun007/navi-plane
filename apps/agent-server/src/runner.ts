@@ -8,6 +8,7 @@ import { fake } from "./fake.ts";
 export async function* execute(
   input: Execution,
   controller: AbortController,
+  onModelStart?: (model: string) => void,
 ): AsyncGenerator<AgentEvent> {
   const provider = input.target ? loadProvider() : null;
   if (input.target && describe(provider)?.ref !== input.target.ref) {
@@ -36,6 +37,8 @@ export async function* execute(
     }
   }
   controller.signal.throwIfAborted();
-  if (provider) yield* claude(input, controller, provider, documents);
-  else yield* fake(input.text, controller.signal, documents);
+  if (provider) {
+    onModelStart?.(provider.model);
+    yield* claude(input, controller, provider, documents);
+  } else yield* fake(input.text, controller.signal, documents);
 }

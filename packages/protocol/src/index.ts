@@ -45,6 +45,7 @@ export type Session = z.infer<typeof session>;
 export type Run = z.infer<typeof run>;
 
 export const execution = prompt.extend({
+  runId: z.uuid().optional(),
   sessionId: z.uuid(),
   target,
   resume: z.uuid().nullable(),

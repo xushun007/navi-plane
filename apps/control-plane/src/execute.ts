@@ -39,7 +39,7 @@ export async function execute(id: string, input: Execution) {
     const response = await fetch(`${endpoint}/execute`, {
       method: "POST",
       headers,
-      body: JSON.stringify(input),
+      body: JSON.stringify({ ...input, runId: id }),
       signal: AbortSignal.any([controller.signal, AbortSignal.timeout(180000)]),
     });
     if (!response.ok || !response.body) throw new Error("Agent unavailable");
