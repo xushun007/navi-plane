@@ -1,11 +1,10 @@
 import { Readable } from "node:stream";
-import { type Execution, execution } from "@navi/protocol";
+import { bodyLimit, type Execution, execution } from "@navi/protocol";
 import Fastify from "fastify";
-import { claude } from "./claude.ts";
 import { describe, loadProvider } from "./config.ts";
-import { fake } from "./fake.ts";
+import { execute } from "./runner.ts";
 
-const app = Fastify();
+const app = Fastify({ bodyLimit });
 app.addHook("onRequest", async (req, reply) => {
   if (req.headers.authorization !== `Bearer ${process.env.AGENT_TOKEN || "local-demo"}`)
     return reply.code(403).send();
@@ -14,16 +13,11 @@ app.get("/capabilities", async () => ({ target: describe(loadProvider()) }));
 
 async function* events(input: Execution, controller: AbortController) {
   try {
-    const provider = input.target ? loadProvider() : null;
-    if (input.target && describe(provider)?.ref !== input.target.ref)
-      throw new Error("Model configuration changed");
-    const stream = provider
-      ? claude(input, controller, provider)
-      : fake(input.text, controller.signal);
+    const stream = execute(input, controller);
     for await (const event of stream) yield `${JSON.stringify(event)}\n`;
   } catch {
     // An incomplete stream fails the Run. Never serialize SDK errors or credentials.
-    if (!controller.signal.aborted) console.error("Execution failed", input.sessionId);
+    if (!controller.signal.aborted) yield `${JSON.stringify({ type: "error", reason: "model" })}\n`;
   }
 }
 

@@ -1,5 +1,12 @@
+import { artifact, fileInfo, step, uploads } from "./files.ts";
+
+export * from "./files.ts";
+
 import { z } from "zod";
-export const prompt = z.object({ text: z.string().trim().min(1).max(1000) });
+export const prompt = z.object({
+  files: uploads.optional(),
+  text: z.string().trim().min(1).max(1000),
+});
 export const target = z.object({ model: z.string().min(1), ref: z.string().length(64) }).nullable();
 export type Target = z.infer<typeof target>;
 export const session = z.object({ id: z.uuid(), title: z.string(), target });
@@ -20,6 +27,9 @@ export const run = z.object({
   sessionId: z.uuid(),
   text: z.string(),
   answer: z.string(),
+  files: z.array(fileInfo).default([]),
+  steps: z.array(step).default([]),
+  failure: z.string().nullable().default(null),
   usage: usage.nullable().default(null),
   feedback: feedback.default(null),
   thinking: timing
@@ -44,7 +54,17 @@ export const agentEvent = z.discriminatedUnion("type", [
   z.object({ type: z.literal("thinking"), timing }),
   z.object({ type: z.literal("thinking.delta"), text: z.string().min(1) }),
   z.object({ type: z.literal("delta"), text: z.string().min(1) }),
-  z.object({ type: z.literal("done"), usage: usage.optional(), sdkId: z.uuid().nullable() }),
+  z.object({ type: z.literal("step"), step }),
+  z.object({
+    type: z.literal("error"),
+    reason: z.enum(["parse", "limit", "model", "unavailable"]),
+  }),
+  z.object({
+    type: z.literal("done"),
+    artifacts: z.array(artifact).max(5).optional(),
+    usage: usage.optional(),
+    sdkId: z.uuid().nullable(),
+  }),
 ]);
 export type AgentEvent = z.infer<typeof agentEvent>;
 export const capabilities = z.object({ target });

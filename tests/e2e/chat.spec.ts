@@ -7,7 +7,7 @@ test("run a case, reload and stop a follow-up", async ({ page }, testInfo) => {
   await expect(page.getByText("服务在线")).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("home.png") });
   await page.getByRole("button", { name: "计算 24 × 7", exact: true }).last().click();
-  await expect(page.getByText("执行中")).toBeVisible();
+  await expect(page.locator("small.RUNNING")).toBeVisible();
   await expect(page.locator(".assistant .content")).toHaveText(/^24.{0,8}$/);
   await page.reload();
   await expect(page.getByText("24 × 7 = 168")).toBeVisible();

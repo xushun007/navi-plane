@@ -1,0 +1,107 @@
+.files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0;
+}
+.files:empty {
+  display: none;
+}
+.pending-files {
+  margin-top: 0;
+  max-height: 158px;
+  overflow-y: auto;
+}
+.file {
+  min-width: 0;
+  max-width: 100%;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  border-radius: 12px;
+  border: 1px solid #dfe5ef;
+  color: #355cb8;
+  background: white;
+  text-decoration: none;
+  padding: 10px 12px;
+}
+.file img {
+  width: 34px;
+  height: 34px;
+  object-fit: cover;
+  border-radius: 7px;
+}
+.file div {
+  min-width: 0;
+}
+.file span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 185px;
+  color: #202c40;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.45;
+}
+.file small {
+  font-size: 12px;
+  line-height: 1.5;
+  color: #788399;
+}
+a.file:hover {
+  border-color: #8dafff;
+  background: #f9fbff;
+}
+.file button {
+  display: grid;
+  place-items: center;
+  color: #687691;
+  padding: 4px;
+}
+.steps {
+  margin: 10px 0 14px;
+  padding: 9px 14px;
+  background: #f7f9fd;
+  border-radius: 12px;
+  font-size: 13px;
+  color: #536580;
+}
+.steps summary {
+  cursor: pointer;
+  user-select: none;
+  font-weight: 500;
+}
+.steps div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+}
+.steps span {
+  overflow-wrap: anywhere;
+}
+.steps small {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+[data-dragging="true"] .composer {
+  background: #edf4ff;
+  border-color: #497cff;
+}
+.toolbar button[aria-label="添加附件"] {
+  margin: 0 4px 0 0;
+  color: #4b6084;
+  background: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+}
+.toolbar button[aria-label="添加附件"] svg {
+  color: inherit;
+}
+.toolbar button[aria-label="添加附件"]:hover {
+  background: #f0f4ff;
+  color: #2257c8;
+}

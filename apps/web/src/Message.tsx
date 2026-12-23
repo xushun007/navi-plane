@@ -3,15 +3,25 @@ import type { Run } from "@navi/protocol";
 import { CheckCircle2, LoaderCircle } from "lucide-react";
 import { memo } from "react";
 import { Actions, type Rate } from "./Actions";
+import { Files, Steps } from "./Files";
 import { Markdown } from "./Markdown";
 import { Plane } from "./Plane";
 import { Reasoning, RunContext } from "./Reasoning";
 import { labels } from "./useChat";
 
-export const Message = memo(function Message({ run, rate }: { run?: Run; rate: Rate }) {
+export const Message = memo(function Message({
+  run,
+  userRun,
+  rate,
+}: {
+  run?: Run;
+  userRun?: Run;
+  rate: Rate;
+}) {
   if (!run)
     return (
       <MessagePrimitive.Root className="user">
+        {userRun && <Files run={userRun} kind="input" />}
         <div className="content">
           <MessagePrimitive.Parts />
         </div>
@@ -29,11 +39,13 @@ export const Message = memo(function Message({ run, rate }: { run?: Run; rate: R
           </span>
         )}
       </div>
+      <Steps run={run} />
       <RunContext.Provider value={run}>
         <div className="content">
           <MessagePrimitive.Parts components={{ Text: Markdown, Reasoning }} />
         </div>
       </RunContext.Provider>
+      <Files run={run} kind="output" />
       <div className="message-actions">
         <small className={run.status} aria-live="polite">
           {run.status === "SUCCEEDED" && <CheckCircle2 size={13} />}

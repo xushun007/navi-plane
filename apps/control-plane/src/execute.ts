@@ -1,5 +1,5 @@
-import { agentEvent, capabilities, type Execution } from "@navi/protocol";
-import { append, finish, markThinking, succeed } from "./store.ts";
+import { agentEvent, capabilities, type Execution, type Step } from "@navi/protocol";
+import { append, finish, markThinking, succeed, updateSteps } from "./store.ts";
 
 const endpoint = process.env.AGENT_URL || "http://127.0.0.1:4312";
 const headers = {
@@ -44,8 +44,19 @@ export async function execute(id: string, input: Execution) {
     });
     if (!response.ok || !response.body) throw new Error("Agent unavailable");
     let length = 0;
+    const steps = new Map<string, Step>();
     let hasAnswer = false;
     for await (const event of readEvents(response.body)) {
+      if (event.type === "step") {
+        steps.set(event.step.id, event.step);
+        if (steps.size > 32) throw new Error("Too many steps");
+        await updateSteps(id, [...steps.values()]);
+        continue;
+      }
+      if (event.type === "error") {
+        await finish(id, "FAILED", event.reason);
+        return;
+      }
       if (event.type === "thinking") {
         await markThinking(id, event.timing.durationMs);
         continue;
@@ -53,7 +64,7 @@ export async function execute(id: string, input: Execution) {
       if (event.type === "done") {
         if (!hasAnswer || Boolean(event.sdkId) !== Boolean(input.target))
           throw new Error("Invalid completion");
-        await succeed(id, event.sdkId, event.usage);
+        await succeed(id, event.sdkId, event.usage, event.artifacts);
         return;
       }
       if (event.type === "delta") hasAnswer = true;

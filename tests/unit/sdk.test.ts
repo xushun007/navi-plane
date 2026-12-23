@@ -23,7 +23,7 @@ it("streams through the installed SDK and resumes its transcript against a local
     }
     event("message_start", {
       message: {
-        id: "msg_test",
+        id: `msg_test_${requests.length}`,
         type: "message",
         role: "assistant",
         content: [],
@@ -33,6 +33,32 @@ it("streams through the installed SDK and resumes its transcript against a local
         usage: { input_tokens: 10, output_tokens: 0 },
       },
     });
+    if (raw.includes("file-request") && !raw.includes("toolu_001")) {
+      event("content_block_start", {
+        index: 0,
+        content_block: {
+          type: "tool_use",
+          name: "mcp__navi__save_file",
+          id: "toolu_001",
+          input: {},
+        },
+      });
+      event("content_block_delta", {
+        index: 0,
+        delta: {
+          type: "input_json_delta",
+          partial_json: JSON.stringify({ name: "report.md", content: "hello world" }),
+        },
+      });
+      event("content_block_stop", { index: 0 });
+      event("message_delta", {
+        delta: { stop_reason: "tool_use", stop_sequence: null },
+        usage: { output_tokens: 8 },
+      });
+      event("message_stop", {});
+      res.end();
+      return;
+    }
     event("content_block_start", { index: 0, content_block: { type: "thinking", thinking: "" } });
     event("content_block_delta", {
       index: 0,
@@ -76,7 +102,7 @@ it("streams through the installed SDK and resumes its transcript against a local
       for await (const event of stream) {
         if (event.type === "delta") chunks.push(event.text);
         else if (event.type === "thinking" || event.type === "thinking.delta") timings.push(event);
-        else {
+        else if (event.type === "done") {
           sdkId = event.sdkId;
           expect(event.usage).toMatchObject({ input: 10, output: 2 });
         }
@@ -97,6 +123,30 @@ it("streams through the installed SDK and resumes its transcript against a local
     expect(second).toContain("remember apple");
     expect(second).toContain("hello world");
     expect(second).toContain("deepseek-flash");
+    const events = [];
+    for await (const event of claude(
+      {
+        sessionId: crypto.randomUUID(),
+        text: "file-request",
+        resume: null,
+        target: { model: provider.model, ref: "a".repeat(64) },
+      },
+      new AbortController(),
+      provider,
+      [{ name: "plan.txt", text: "attachment-42" }],
+    ))
+      events.push(event);
+    expect(
+      requests.some((raw) => raw.includes("attachment-42") && raw.includes("mcp__navi__save_file")),
+    ).toBe(true);
+    expect(events.filter((e) => e.type === "step").map((e) => e.step.status)).toEqual([
+      "running",
+      "success",
+    ]);
+    expect(events.at(-1)).toMatchObject({
+      type: "done",
+      artifacts: [{ name: "report.md", content: "hello world" }],
+    });
   } finally {
     server.closeAllConnections();
     server.close();

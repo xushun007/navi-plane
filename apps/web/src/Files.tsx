@@ -1,0 +1,175 @@
+import {
+  type AttachmentAdapter,
+  AttachmentPrimitive,
+  ComposerPrimitive,
+} from "@assistant-ui/react";
+import { extensions, fileError, type Run, type Upload } from "@navi/protocol";
+import { Check, CircleAlert, Download, FileText, LoaderCircle, Paperclip, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import "./files.css";
+
+export const attachments: AttachmentAdapter = {
+  accept: extensions.map((ext) => `.${ext}`).join(","),
+  async add({ file }) {
+    const error = fileError(file.name, file.size);
+    return {
+      id: crypto.randomUUID(),
+      type: "file",
+      name: file.name,
+      file,
+      contentType: file.type,
+      status: error
+        ? { type: "incomplete", reason: "error", message: error }
+        : { type: "requires-action", reason: "composer-send" },
+    };
+  },
+  async remove() {},
+  async send(item) {
+    return { ...item, status: { type: "complete" }, content: [] };
+  },
+};
+export async function encode(file: File): Promise<Upload> {
+  const data = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(",")[1]);
+    reader.onerror = () => reject(new Error("附件读取失败"));
+    reader.readAsDataURL(file);
+  });
+  return { name: file.name, data };
+}
+function size(bytes: number) {
+  return bytes >= 1048576
+    ? `${(bytes / 1048576).toFixed(1)} MB`
+    : bytes >= 1024
+      ? `${Math.ceil(bytes / 1024)} KB`
+      : `${bytes} B`;
+}
+function Icon({ file }: { file?: File }) {
+  const [url, setUrl] = useState("");
+  useEffect(() => {
+    if (!file || !/^image\/(png|jpeg|webp)$/.test(file.type) || fileError(file.name, file.size))
+      return;
+    const src = URL.createObjectURL(file);
+    setUrl(src);
+    return () => URL.revokeObjectURL(src);
+  }, [file]);
+  return url ? <img src={url} alt="" /> : <FileText size={19} />;
+}
+export function FilePicker() {
+  return (
+    <ComposerPrimitive.AddAttachment
+      multiple
+      aria-label="添加附件"
+      title="添加附件 · 单个最多 5 MB，最多 5 个"
+    >
+      <Paperclip size={18} />
+    </ComposerPrimitive.AddAttachment>
+  );
+}
+export function PendingFiles() {
+  return (
+    <div className="files pending-files">
+      <ComposerPrimitive.Attachments>
+        {({ attachment }) => {
+          const error = attachment.status.type === "incomplete" ? attachment.status.message : null;
+          return (
+            <AttachmentPrimitive.Root className="file" title={attachment.name}>
+              <Icon file={attachment.file} />
+              <div>
+                <span>{attachment.name}</span>
+                <small role={error ? "alert" : undefined}>
+                  {error || size(attachment.file?.size ?? 0)}
+                </small>
+              </div>
+              <AttachmentPrimitive.Remove aria-label={`移除 ${attachment.name}`}>
+                <X size={15} />
+              </AttachmentPrimitive.Remove>
+            </AttachmentPrimitive.Root>
+          );
+        }}
+      </ComposerPrimitive.Attachments>
+    </div>
+  );
+}
+
+export function Files({ run, kind }: { run: Run; kind: "input" | "output" }) {
+  const files = run.files.filter((file) => file.kind === kind);
+  if (!files.length) return null;
+  return (
+    <div className="files">
+      {files.map((file) => (
+        <a
+          key={file.id}
+          className="file"
+          href={`/v1/sessions/${run.sessionId}/files/${file.id}`}
+          download={file.name}
+          title={`下载 ${file.name}`}
+        >
+          <FileText size={19} />
+          <div>
+            <span>{file.name}</span>
+            <small>
+              {kind === "output" ? "生成文件" : "附件"} · {size(file.bytes)}
+            </small>
+          </div>
+          <Download size={16} />
+        </a>
+      ))}
+    </div>
+  );
+}
+const tools = { extract: "解析附件", save: "生成文件", calculate: "计算" };
+const failures = {
+  parse: "无法解析附件，请检查格式、加密状态及可提取的文字。",
+  limit: "文件超出解析限制，请拆分后重试。",
+  unavailable: "模型配置已变更，请新建会话。",
+  model: "模型请求失败，请检查模型配置及附件支持情况。",
+};
+export function Steps({ run }: { run: Run }) {
+  const busy = run.status === "RUNNING";
+  return (
+    <>
+      {run.steps.length > 0 && (
+        <details className="steps" key={busy ? "active" : "done"} open={busy}>
+          <summary>
+            {busy ? "执行中" : "执行过程"} · {run.steps.length} 步
+          </summary>
+          {run.steps.map((step) => {
+            const active = step.status === "running" && busy;
+            const success = step.status === "success";
+            return (
+              <div key={step.id}>
+                {active ? (
+                  <LoaderCircle size={14} className="spin" />
+                ) : success ? (
+                  <Check size={14} />
+                ) : (
+                  <CircleAlert size={14} />
+                )}
+                <span>
+                  {tools[step.tool]} {step.name}
+                </span>
+                <small>
+                  {active
+                    ? "处理中"
+                    : success
+                      ? step.characters != null
+                        ? `${step.characters.toLocaleString()} 字符`
+                        : "已完成"
+                      : step.status === "failed"
+                        ? "失败"
+                        : "已中断"}
+                </small>
+              </div>
+            );
+          })}
+        </details>
+      )}
+      {run.failure && (
+        <p role="alert">
+          {Object.entries(failures).find(([key]) => key === run.failure)?.[1] ?? "执行失败"}
+        </p>
+      )}
+    </>
+  );
+}

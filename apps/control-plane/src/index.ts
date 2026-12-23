@@ -1,10 +1,11 @@
 import { setTimeout as wait } from "node:timers/promises";
-import { feedback, prompt } from "@navi/protocol";
+import { bodyLimit, feedback, prompt } from "@navi/protocol";
 import Fastify from "fastify";
 import { z } from "zod";
 import { agentCapabilities, cancel, execute } from "./execute.ts";
 import {
   createSession,
+  download,
   finish,
   getRun,
   history,
@@ -13,9 +14,11 @@ import {
   submit,
 } from "./store.ts";
 
-const app = Fastify();
+const app = Fastify({ bodyLimit });
 const params = z.object({ id: z.uuid() });
 app.setErrorHandler((error, _req, reply) => {
+  if (error instanceof Error && "statusCode" in error && error.statusCode === 413)
+    return reply.code(413).send({ message: "文件过大" });
   if (error instanceof z.ZodError) return reply.code(400).send({ message: "请求格式错误" });
   console.error("Control Plane request failed");
   return reply.code(500).send({ message: "服务异常" });
@@ -33,9 +36,9 @@ app.post("/v1/sessions", async (req, reply) => {
 app.get("/v1/sessions/:id/runs", (req) => history(params.parse(req.params).id));
 app.post("/v1/sessions/:id/runs", async (req, reply) => {
   const { id } = params.parse(req.params);
-  const { text } = prompt.parse(req.body);
+  const { text, files } = prompt.parse(req.body);
   const key = z.uuid().parse(req.headers["idempotency-key"]);
-  const submitted = await submit(id, text, key);
+  const submitted = await submit(id, text, key, files);
   if (submitted === null) return reply.code(404).send();
   if (!submitted || submitted.data.text !== text) return reply.code(409).send();
   if (submitted.input)
@@ -43,6 +46,20 @@ app.post("/v1/sessions/:id/runs", async (req, reply) => {
       console.error("Run persistence failed", submitted.data.id),
     );
   return submitted.data;
+});
+app.get("/v1/sessions/:id/files/:fileId", async (req, reply) => {
+  const { id, fileId } = params.extend({ fileId: z.uuid() }).parse(req.params);
+  const file = await download(id, fileId);
+  if (!file) return reply.code(404).send();
+  const encoded = encodeURIComponent(file.name).replaceAll("'", "%27");
+  return reply
+    .headers({
+      "Content-Type": "application/octet-stream",
+      "Content-Disposition": `attachment; filename*=UTF-8''${encoded}`,
+      "X-Content-Type-Options": "nosniff",
+      "Cache-Control": "private, no-store",
+    })
+    .send(file.data);
 });
 app.put("/v1/runs/:id/feedback", async (req, reply) => {
   const { value } = z.object({ value: feedback }).parse(req.body);

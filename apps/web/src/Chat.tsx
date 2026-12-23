@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "./Button";
+import { FilePicker, PendingFiles } from "./Files";
 import { Message } from "./Message";
 import { Hero } from "./Plane";
 import { labels, useChat } from "./useChat";
@@ -56,7 +57,7 @@ export function Chat({ id, details, onSent, target, configured }: Props) {
     (!id || target !== undefined) &&
     (!sdk || Boolean(selected && selected.ref === configured?.ref));
   const info = !sdk
-    ? "本地演示模式 · 仅支持预设操作和消息回显"
+    ? "本地演示模式 · 上传文件可提取文字并下载"
     : available
       ? id
         ? "AI 生成的内容可能有误，请核实重要信息。"
@@ -64,7 +65,7 @@ export function Chat({ id, details, onSent, target, configured }: Props) {
       : configured
         ? "模型配置已变更，请新建会话"
         : "请在根目录 .env 配置 MODEL_BASE_URL、MODEL_API_KEY 和 MODEL_NAME";
-  const { rate, runtime, runs, latest, running, pending, error, send } = useChat(
+  const { rate, runtime, runs, latest, running, pending, error } = useChat(
     id,
     selected?.ref ?? null,
     available,
@@ -137,7 +138,15 @@ export function Chat({ id, details, onSent, target, configured }: Props) {
             >
               <div className="column">
                 <ThreadPrimitive.Messages>
-                  {({ message }) => <Message run={byId.get(message.id)} rate={rate} />}
+                  {({ message }) => (
+                    <Message
+                      run={byId.get(message.id)}
+                      userRun={
+                        message.role === "user" ? byId.get(message.id.slice(0, -5)) : undefined
+                      }
+                      rate={rate}
+                    />
+                  )}
                 </ThreadPrimitive.Messages>
               </div>
             </ThreadPrimitive.Viewport>
@@ -152,44 +161,48 @@ export function Chat({ id, details, onSent, target, configured }: Props) {
         )}
         <div className="column dock">
           {error && <p role="alert">{error}</p>}
-          <ComposerPrimitive.Root className="composer">
-            <ComposerPrimitive.Input
-              placeholder={empty ? "给 Navi 发送消息…" : "继续对话…"}
-              aria-label="输入消息"
-              title="Enter 发送，Shift + Enter 换行"
-              submitMode="enter"
-              unstable_insertNewlineOnTouchEnter
-              minRows={empty ? 2 : 1}
-              maxRows={8}
-              maxLength={1000}
-              autoFocus={window.matchMedia("(pointer:fine)").matches}
-            />
-            <div className="toolbar">
-              <Box size={16} />
-              {id ? (
-                name
-              ) : (
-                <select
-                  aria-label="选择模型"
-                  value={useSdk ? "sdk" : "fake"}
-                  disabled={pending}
-                  onChange={(e) => choose(e.target.value === "sdk")}
-                >
-                  <option value="fake">演示 Agent</option>
-                  <option value="sdk">{configured?.model ?? "Claude Agent SDK"}</option>
-                </select>
-              )}
-              {running ? (
-                <ComposerPrimitive.Cancel aria-label="停止">
-                  <Square size={14} fill="currentColor" />
-                </ComposerPrimitive.Cancel>
-              ) : (
-                <ComposerPrimitive.Send aria-label="发送">
-                  <ArrowUp size={20} />
-                </ComposerPrimitive.Send>
-              )}
-            </div>
-          </ComposerPrimitive.Root>
+          <ComposerPrimitive.AttachmentDropzone>
+            <ComposerPrimitive.Root className="composer">
+              <PendingFiles />
+              <ComposerPrimitive.Input
+                placeholder={empty ? "给 Navi 发送消息…" : "继续对话…"}
+                aria-label="输入消息"
+                title="Enter 发送，Shift + Enter 换行"
+                submitMode="enter"
+                unstable_insertNewlineOnTouchEnter
+                minRows={empty ? 2 : 1}
+                maxRows={8}
+                maxLength={1000}
+                autoFocus={window.matchMedia("(pointer:fine)").matches}
+              />
+              <div className="toolbar">
+                <FilePicker />
+                <Box size={16} />
+                {id ? (
+                  name
+                ) : (
+                  <select
+                    aria-label="选择模型"
+                    value={useSdk ? "sdk" : "fake"}
+                    disabled={pending}
+                    onChange={(e) => choose(e.target.value === "sdk")}
+                  >
+                    <option value="fake">演示 Agent</option>
+                    <option value="sdk">{configured?.model ?? "Claude Agent SDK"}</option>
+                  </select>
+                )}
+                {running ? (
+                  <ComposerPrimitive.Cancel aria-label="停止">
+                    <Square size={14} fill="currentColor" />
+                  </ComposerPrimitive.Cancel>
+                ) : (
+                  <ComposerPrimitive.Send aria-label="发送">
+                    <ArrowUp size={20} />
+                  </ComposerPrimitive.Send>
+                )}
+              </div>
+            </ComposerPrimitive.Root>
+          </ComposerPrimitive.AttachmentDropzone>
           {empty && (
             <div className="examples">
               {(sdk ? prompts : examples).map(({ icon: Icon, label, text }) => (
@@ -197,7 +210,10 @@ export function Chat({ id, details, onSent, target, configured }: Props) {
                   key={label}
                   variant="outline"
                   disabled={pending || !available}
-                  onClick={() => send(text)}
+                  onClick={() => {
+                    runtime.thread.composer.setText(text);
+                    runtime.thread.composer.send();
+                  }}
                 >
                   <Icon size={16} />
                   {label}

@@ -1,4 +1,4 @@
-import { capabilities, type Run, run, session } from "@navi/protocol";
+import { capabilities, type Run, run, session, type Upload } from "@navi/protocol";
 
 async function request(path: string, init?: RequestInit): Promise<unknown> {
   const response = await fetch(`/v1/${path}`, init);
@@ -20,12 +20,12 @@ export const api = {
       }),
     ),
   history: async (id: string) => run.array().parse(await request(`sessions/${id}/runs`)),
-  send: async (id: string, text: string) =>
+  send: async (id: string, text: string, files: Upload[]) =>
     run.parse(
       await request(`sessions/${id}/runs`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
-        body: JSON.stringify({ text }),
+        body: JSON.stringify({ text, files }),
       }),
     ),
   feedback: async (id: string, value: Run["feedback"]) =>

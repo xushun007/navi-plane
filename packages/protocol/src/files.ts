@@ -1,0 +1,73 @@
+import { z } from "zod";
+export const maxFiles = 5;
+export const fileLimit = 5 * 1024 * 1024;
+export const totalLimit = 10 * 1024 * 1024;
+export const bodyLimit = 15 * 1024 * 1024;
+export const extensions =
+  "txt md markdown csv tsv log json jsonl yaml yml xml html css sql ts tsx js jsx mjs py java go rs c h cpp cs sh rb php kt swift vue pdf docx pptx xlsx png jpg jpeg webp".split(
+    " ",
+  );
+export const fileName = z
+  .string()
+  .min(1)
+  .max(128)
+  .refine(
+    (name) =>
+      !/[\\/]/.test(name) &&
+      !name.startsWith(".") &&
+      Array.from(name).every((c) => c.charCodeAt(0) >= 32 && c.charCodeAt(0) !== 127),
+  );
+export const extension = (name: string) => name.slice(name.lastIndexOf(".") + 1).toLowerCase();
+export function fileError(name: string, bytes: number) {
+  if (
+    !fileName.safeParse(name).success ||
+    !name.includes(".") ||
+    !extensions.includes(extension(name))
+  )
+    return "文件名或格式不受支持";
+  if (!bytes || bytes > fileLimit) return "文件不能为空，单个文件最大 5 MB";
+}
+export const upload = z.object({
+  name: fileName,
+  data: z
+    .string()
+    .min(1)
+    .max(Math.ceil(fileLimit / 3) * 4)
+    .base64(),
+});
+export type Upload = z.infer<typeof upload>;
+export const uploads = z
+  .array(upload)
+  .max(maxFiles)
+  .refine((files) => {
+    let total = 0;
+    for (const file of files) {
+      const bytes =
+        (file.data.length * 3) / 4 -
+        (file.data.endsWith("==") ? 2 : file.data.endsWith("=") ? 1 : 0);
+      if (fileError(file.name, bytes)) return false;
+      total += bytes;
+    }
+    return total <= totalLimit;
+  });
+export const fileInfo = z.object({
+  id: z.uuid(),
+  name: fileName,
+  bytes: z.number().int().positive(),
+  kind: z.enum(["input", "output"]),
+  sha256: z.string().length(64),
+});
+export type FileInfo = z.infer<typeof fileInfo>;
+export const artifact = z.object({
+  name: fileName.regex(/\.(md|txt|csv|json)$/i),
+  content: z.string().min(1).max(128000),
+});
+export type Artifact = z.infer<typeof artifact>;
+export const step = z.object({
+  id: z.uuid(),
+  tool: z.enum(["extract", "save", "calculate"]),
+  status: z.enum(["running", "success", "failed"]),
+  name: fileName.optional(),
+  characters: z.number().int().nonnegative().optional(),
+});
+export type Step = z.infer<typeof step>;

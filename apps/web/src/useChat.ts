@@ -1,7 +1,8 @@
 import { type ThreadMessageLike, useExternalStoreRuntime } from "@assistant-ui/react";
-import { type Run, run } from "@navi/protocol";
+import { fileError, maxFiles, type Run, run, totalLimit } from "@navi/protocol";
 import { useEffect, useMemo, useState } from "react";
 import { api } from "./api";
+import { attachments, encode } from "./Files";
 export const labels = {
   SUCCEEDED: "执行成功",
   FAILED: "执行失败",
@@ -56,17 +57,25 @@ export function useChat(
     };
     return () => source.close();
   }, [running]);
-  async function send(text: string) {
-    if (!available || pending || running || !text.trim()) return;
+  async function send(text: string, files: File[] = []) {
+    if (!available || pending || running || (!text.trim() && !files.length)) return;
     setPending(true);
     setError("");
     try {
+      if (files.length > maxFiles || files.reduce((sum, f) => sum + f.size, 0) > totalLimit)
+        throw new Error("每次最多 5 个附件，合计不超过 10 MB");
+      for (const file of files) {
+        const invalid = fileError(file.name, file.size);
+        if (invalid) throw new Error(invalid);
+      }
+      const payload = await Promise.all(files.map(encode));
       const target = id || (await api.create(choice)).id;
-      const item = await api.send(target, text);
+      const item = await api.send(target, text.trim() || "请分析附件", payload);
       setRuns((prev) => [...prev, item]);
       onSent(target);
     } catch (e) {
       runtime.thread.composer.setText(text);
+      for (const file of files) await runtime.thread.composer.addAttachment(file);
       setError(e instanceof Error ? e.message : "发送失败");
     } finally {
       setPending(false);
@@ -80,13 +89,17 @@ export function useChat(
   }
   const messages = useMemo(() => runs.flatMap(messagesFor), [runs]);
   const runtime = useExternalStoreRuntime({
+    adapters: { attachments },
     messages,
     convertMessage: (message) => message,
     isRunning: Boolean(running),
     isDisabled: pending || !available,
     onNew: async (message) => {
-      const part = message.content[0];
-      if (part?.type === "text") await send(part.text);
+      const text = message.content
+        .flatMap((part) => (part.type === "text" ? [part.text] : []))
+        .join("\n");
+      const files = message.attachments?.flatMap((item) => (item.file ? [item.file] : [])) ?? [];
+      await send(text, files);
     },
     onCancel: async () => {
       if (running) await api.cancel(running).catch(() => setError("停止失败"));
