@@ -33,6 +33,23 @@ MODEL_API_KEY=
 - 密钥仅传给 SDK 子进程，不返回浏览器。会话绑定模型名及地址指纹。可轮换密钥，切换地址或模型后需新建会话。配置完整仅代表可选择，首次请求才会验证服务端授权。
 - SDK 使用独立目录 apps/agent-server/.local/sessions/<sessionId>。Compose 使用 sdkdata 卷。续接依赖 SDK 本地记录和 PostgreSQL 映射，备份或迁移时要一起保留。SDK 从上一轮成功的记录分叉，只有成功时才在同一事务中更新映射和 Run 状态。
 
+## Langfuse 追踪
+
+在根目录 `.env` 填入同一 Langfuse 项目的三个连接参数。使用项目所在区域或自托管实例的根地址，远程使用 HTTPS，本机支持 HTTP。也可通过 Agent Server 进程环境提供整组配置。
+
+```dotenv
+LANGFUSE_BASE_URL=
+LANGFUSE_PUBLIC_KEY=
+LANGFUSE_SECRET_KEY=
+LANGFUSE_CAPTURE_CONTENT=false
+```
+
+重启 `pnpm dev` 或运行 `docker compose up -d --build`。未配置时关闭追踪。Agent Server 启动时读取配置，使用 Langfuse SDK 和 OpenTelemetry 异步批量导出。导出失败时对话可以继续，缺失的追踪不会从数据库补发。
+
+发送一条消息后，在 Langfuse 的 Sessions 中按页面地址 # 后的 UUID 查找会话。每轮执行对应一条 `navi.run`，通过 metadata.runId 关联控制面。离线演示会标记为 demo。模型模式每轮 SDK 调用聚合为一条 generation，包含首段正文时间、SDK 返回的 Token 和缓存用量。工具步骤单独记录耗时和状态。配置 MODEL_PRICING 后，费用估算随币种写入元数据，仅美元估算写入 costDetails。
+
+默认关闭正文采集。显式开启 LANGFUSE_CAPTURE_CONTENT=true 后会发送用户输入和回复正文，其中可能包含引用的附件内容。追踪不直接采集附件、文件名、思考文本和工具参数。
+
 ## 阅读与交互
 
 - 侧栏按标题搜索会话。桌面端 Enter 发送，Shift + Enter 换行。生成期间可停止，向上阅读后可点击箭头回到最新消息。
