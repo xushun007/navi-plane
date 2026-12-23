@@ -1,28 +1,66 @@
-import { setTimeout as wait } from "node:timers/promises";
-import { result } from "@navi/protocol";
-import { append, finish } from "./store.ts";
-export async function execute(id: string, text: string) {
+import { agentEvent, capabilities, type Execution } from "@navi/protocol";
+import { append, finish, succeed } from "./store.ts";
+
+const endpoint = process.env.AGENT_URL || "http://127.0.0.1:4312";
+const headers = {
+  "Content-Type": "application/json",
+  Authorization: `Bearer ${process.env.AGENT_TOKEN || "local-demo"}`,
+};
+const running = new Map<string, AbortController>();
+
+export async function agentCapabilities() {
+  const res = await fetch(`${endpoint}/capabilities`, {
+    headers,
+    signal: AbortSignal.timeout(3000),
+  });
+  if (!res.ok) throw new Error("Agent unavailable");
+  return capabilities.parse(await res.json());
+}
+
+export function cancel(id: string) {
+  running.get(id)?.abort();
+}
+
+async function* readEvents(body: NonNullable<Response["body"]>) {
+  const decoder = new TextDecoder();
+  let pending = "";
+  for await (const bytes of body) {
+    const lines = (pending + decoder.decode(bytes, { stream: true })).split("\n");
+    pending = lines.pop() ?? "";
+    for (const line of lines) yield agentEvent.parse(JSON.parse(line));
+  }
+  if (pending || decoder.decode()) throw new Error("Truncated event");
+}
+
+export async function execute(id: string, input: Execution) {
+  const controller = new AbortController();
+  running.set(id, controller);
   try {
-    const res = await fetch(`${process.env.AGENT_URL || "http://127.0.0.1:4312"}/execute`, {
+    const response = await fetch(`${endpoint}/execute`, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${process.env.AGENT_TOKEN || "local-demo"}`,
-      },
-      body: JSON.stringify({ text }),
-      signal: AbortSignal.timeout(5000),
+      headers,
+      body: JSON.stringify(input),
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(180000)]),
     });
-    if (!res.ok) throw new Error("Agent unavailable");
-    const chars = Array.from(result.parse(await res.json()).answer);
-    const size = Math.ceil(chars.length / 22);
-    await wait(350);
-    for (let i = 0; i < chars.length; i += size) {
-      await wait(95);
-      const rows = await append(id, chars.slice(i, i + size).join(""));
+    if (!response.ok || !response.body) throw new Error("Agent unavailable");
+    let length = 0;
+    for await (const event of readEvents(response.body)) {
+      if (event.type === "done") {
+        if (!length || Boolean(event.sdkId) !== Boolean(input.target))
+          throw new Error("Invalid completion");
+        await succeed(id, event.sdkId);
+        return;
+      }
+      length += event.text.length;
+      if (length > 128000) throw new Error("Response too large");
+      const rows = await append(id, event.text);
       if (!rows.length) return;
     }
-    await finish(id, "SUCCEEDED");
+    throw new Error("Incomplete response");
   } catch {
     await finish(id, "FAILED");
+  } finally {
+    controller.abort();
+    running.delete(id);
   }
 }

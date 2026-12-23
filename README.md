@@ -1,6 +1,6 @@
 # Navi Plane
 
-M1 本地原型。打开 http://127.0.0.1:4173 ，点击「计算 24 × 7」。页面自动创建会话，分段显示 `24 × 7 = 168` 和执行耗时。可刷新、切换历史、继续发送或停止正在输出的回复。点击「执行详情」查看 Session ID 和 Run ID。
+本地对话原型，支持 Claude Agent SDK 和离线演示。打开 http://127.0.0.1:4173 ，点击「计算 24 × 7」。页面自动创建会话，分段显示 `24 × 7 = 168` 和执行耗时。可刷新、切换历史、继续发送或停止正在输出的回复。点击「执行详情」查看 Session ID 和 Run ID。
 
 ## 本地开发
 
@@ -16,20 +16,38 @@ pnpm dev
 
 也可单独使用 `docker compose up --build`，访问相同地址。Compose 使用独立数据卷，默认值见 .env.example。两种方式不能同时占用同一 Web 端口。
 
+## 接入模型
+
+在项目根目录创建 .env，可参考 .env.example。仅 Agent Server 读取以下三项。示例使用 [DeepSeek 的 Anthropic Messages 兼容接口](https://api-docs.deepseek.com/zh-cn/guides/anthropic_api/)。
+
+```dotenv
+MODEL_BASE_URL=https://api.deepseek.com/anthropic
+MODEL_NAME=deepseek-flash
+MODEL_API_KEY=
+```
+
+填入密钥后刷新页面，在新会话输入框左下角选择模型。默认的「演示 Agent」不会调用模型。选择模型发送消息会消耗提供商的 API 额度。检查续接时可先发送「记住数字 731，只回复好」，再刷新并发送「刚才的数字是多少？」。
+
+- 其他提供商需支持 Anthropic Messages 流式协议。填写基础地址，SDK 会追加 /v1/messages。远程地址必须使用 HTTPS。直连 Anthropic 可填写 https://api.anthropic.com 和账户可用的模型 ID。
+- 本地进程每次读取模型配置。进程环境中设置了任意一个 MODEL_ 变量时，这三个值必须一起通过环境提供。Compose 修改 .env 后执行 `docker compose up -d --force-recreate agent`。
+- 密钥仅传给 SDK 子进程，不返回浏览器。会话绑定模型名及地址指纹。可轮换密钥，切换地址或模型后需新建会话。配置完整仅代表可选择，首次请求才会验证服务端授权。
+- SDK 使用独立目录 apps/agent-server/.local/sessions/<sessionId>。Compose 使用 sdkdata 卷。续接依赖 SDK 本地记录和 PostgreSQL 映射，备份或迁移时要一起保留。SDK 从上一轮成功的记录分叉，只有成功时才在同一事务中更新映射和 Run 状态。
+
 ## 结构与契约
 
 ```text
 apps/web (assistant-ui + React + Vite)
   └─ REST / SSE → apps/control-plane (Fastify)
                     ├─ Drizzle → PostgreSQL
-                    └─ POST /execute → apps/agent-server (Fastify + Fake Harness)
+                    └─ POST /execute → apps/agent-server (Fastify + Claude Agent SDK / Fake Harness)
 ```
 
-各工作区继承 tsconfig.base.json，使用严格类型检查。共享 Zod 契约在 packages/protocol。Web 用 ExternalStoreRuntime 将服务端快照转换为消息。数据库初始化脚本在 apps/control-plane/src/001.sql。
+各工作区继承 tsconfig.base.json，使用严格类型检查。共享 Zod 契约在 packages/protocol。Web 用 ExternalStoreRuntime 将服务端快照转换为消息。数据库初始化与迁移脚本在 apps/control-plane/src/001.sql 和 002.sql。
 
 | 接口 | 用途 |
 | --- | --- |
-| GET / POST /v1/sessions | 列出或创建会话 |
+| GET /v1/capabilities | 查询当前模型的名称及 ref，配置缺失时 target 为 null |
+| GET / POST /v1/sessions | 列出或创建会话。提交 `{"ref":"<target.ref>"}` 绑定当前模型，省略 ref 使用离线演示 |
 | GET /v1/sessions/:id/runs | 查询历史和当前状态 |
 | POST /v1/sessions/:id/runs | 发送 `{"text":"计算 24 × 7"}`，请求头 Idempotency-Key 为 UUID |
 | GET /v1/runs/:id/events | SSE 推送带序号的最新 Run 快照 |
@@ -41,9 +59,11 @@ apps/web (assistant-ui + React + Vite)
 
 - `pnpm lint` 检查格式、导入和代码规范，`pnpm format` 统一格式。
 - `pnpm build` 检查各包与测试的类型，构建 Web。后端用 tsx 运行源码。
-- `pnpm test` 运行 Vitest。
+- `pnpm test` 运行 Vitest，使用本地 Messages 服务验证真实 SDK 流式输出与第二轮历史，无需密钥。
 - 启动应用后运行 `pnpm e2e`。Playwright 使用本机 Chrome，验证分段输出、执行中及结束后刷新、停止、幂等和并发冲突。测试会在当前库创建演示会话。
 
 ## 边界
 
-仅支持一个控制面和一个 Agent Server。Agent Server 计算简单整数加减乘法、反转文本、问候或回显。控制面分段写入结果并推送快照。停止仅中止后续输出。未接 Claude SDK、工具或模型上下文。演示数据明文保存，未做用户鉴权，请勿输入敏感内容或对外开放。后续 M2 接入真实 SDK，M3 再验证多实例、租约和逐事件重放。
+仅支持单控制面和单 Agent Server。SDK 仅启用文本对话，关闭内置工具与外部 MCP。单轮上限为 180 秒和 128000 个输出字符。显式停止会中止内部 HTTP 请求并通知 SDK，已经产生的模型用量可能仍会计费。断线后读取最新快照，尚未实现逐事件重放、多实例租约或跨主机恢复。
+
+离线演示支持整数加减乘法、反转文本、问候或回显。会话、输出与 SDK 历史均在本机明文保存，未实现用户鉴权，仅在受信任的单用户环境使用。不要将密钥放入消息、前端变量或版本库。

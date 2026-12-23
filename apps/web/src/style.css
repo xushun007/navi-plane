@@ -282,6 +282,10 @@ textarea::placeholder {
 .toolbar button:disabled {
   opacity: 0.55;
 }
+.examples button:disabled {
+  opacity: 0.55;
+}
+
 .primary:hover,
 .toolbar button:enabled:hover {
   background: #2156e6;
@@ -452,4 +456,11 @@ code {
   .thread {
     padding-bottom: 12px;
   }
+}
+.toolbar select {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  background: transparent;
+  border: none;
 }

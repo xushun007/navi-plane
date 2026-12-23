@@ -2,7 +2,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { prompt } from "@navi/protocol";
 import Fastify from "fastify";
 import { z } from "zod";
-import { execute } from "./execute.ts";
+import { agentCapabilities, cancel, execute } from "./execute.ts";
 import { createSession, finish, getRun, history, listSessions, submit } from "./store.ts";
 
 const app = Fastify();
@@ -14,7 +14,14 @@ app.setErrorHandler((error, _req, reply) => {
 });
 
 app.get("/v1/sessions", listSessions);
-app.post("/v1/sessions", createSession);
+app.get("/v1/capabilities", agentCapabilities);
+app.post("/v1/sessions", async (req, reply) => {
+  const { ref } = z.object({ ref: z.string().length(64).nullish() }).parse(req.body ?? {});
+  if (!ref) return createSession(null);
+  const { target } = await agentCapabilities();
+  if (target?.ref !== ref) return reply.code(503).send();
+  return createSession(target);
+});
 app.get("/v1/sessions/:id/runs", (req) => history(params.parse(req.params).id));
 app.post("/v1/sessions/:id/runs", async (req, reply) => {
   const { id } = params.parse(req.params);
@@ -23,14 +30,16 @@ app.post("/v1/sessions/:id/runs", async (req, reply) => {
   const submitted = await submit(id, text, key);
   if (submitted === null) return reply.code(404).send();
   if (!submitted || submitted.data.text !== text) return reply.code(409).send();
-  if (submitted.fresh)
-    void execute(submitted.data.id, text).catch(() =>
+  if (submitted.input)
+    void execute(submitted.data.id, submitted.input).catch(() =>
       console.error("Run persistence failed", submitted.data.id),
     );
   return submitted.data;
 });
 app.post("/v1/runs/:id/cancel", async (req) => {
-  await finish(params.parse(req.params).id, "CANCELLED");
+  const { id } = params.parse(req.params);
+  await finish(id, "CANCELLED");
+  cancel(id);
   return { ok: true };
 });
 app.get("/v1/runs/:id/events", async (req, reply) => {

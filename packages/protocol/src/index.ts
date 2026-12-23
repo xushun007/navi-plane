@@ -1,6 +1,8 @@
 import { z } from "zod";
 export const prompt = z.object({ text: z.string().trim().min(1).max(1000) });
-export const session = z.object({ id: z.uuid(), title: z.string() });
+export const target = z.object({ model: z.string().min(1), ref: z.string().length(64) }).nullable();
+export type Target = z.infer<typeof target>;
+export const session = z.object({ id: z.uuid(), title: z.string(), target });
 export const run = z.object({
   id: z.uuid(),
   sessionId: z.uuid(),
@@ -13,4 +15,16 @@ export const run = z.object({
 });
 export type Session = z.infer<typeof session>;
 export type Run = z.infer<typeof run>;
-export const result = z.object({ answer: z.string().min(1).max(2048) });
+
+export const execution = prompt.extend({
+  sessionId: z.uuid(),
+  target,
+  resume: z.uuid().nullable(),
+});
+export type Execution = z.infer<typeof execution>;
+export const agentEvent = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("delta"), text: z.string().min(1) }),
+  z.object({ type: z.literal("done"), sdkId: z.uuid().nullable() }),
+]);
+export type AgentEvent = z.infer<typeof agentEvent>;
+export const capabilities = z.object({ target });

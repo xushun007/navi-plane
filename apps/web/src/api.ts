@@ -1,4 +1,4 @@
-import { run, session } from "@navi/protocol";
+import { capabilities, run, session } from "@navi/protocol";
 
 async function request(path: string, init?: RequestInit): Promise<unknown> {
   const response = await fetch(`/v1/${path}`, init);
@@ -10,7 +10,15 @@ async function request(path: string, init?: RequestInit): Promise<unknown> {
 }
 export const api = {
   list: async () => session.array().parse(await request("sessions")),
-  create: async () => session.parse(await request("sessions", { method: "POST" })),
+  capabilities: async () => capabilities.parse(await request("capabilities")),
+  create: async (ref: string | null) =>
+    session.parse(
+      await request("sessions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ref }),
+      }),
+    ),
   history: async (id: string) => run.array().parse(await request(`sessions/${id}/runs`)),
   send: async (id: string, text: string) =>
     run.parse(

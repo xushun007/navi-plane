@@ -1,4 +1,4 @@
-import { type Session, session } from "@navi/protocol";
+import { type Session, session, type Target } from "@navi/protocol";
 import { Activity, MessageSquare, PanelLeft, Plus, UserRound } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -17,7 +17,12 @@ function App() {
   const [sidebar, showSidebar] = useState(innerWidth > 760);
   const [details, toggle] = useState(false);
   const [online, setOnline] = useState<boolean>();
+  const [configured, setConfigured] = useState<Target>(null);
   const refresh = useCallback(() => {
+    api
+      .capabilities()
+      .then((data) => setConfigured(data.target))
+      .catch(() => setConfigured(null));
     api
       .list()
       .then((data) => {
@@ -43,7 +48,8 @@ function App() {
     setActive(id);
     if (innerWidth <= 760) showSidebar(false);
   }
-  const title = sessions.find((item) => item.id === active)?.title || "新会话";
+  const current = sessions.find((item) => item.id === active);
+  const title = current?.title || "新会话";
   return (
     <>
       {sidebar && (
@@ -101,6 +107,8 @@ function App() {
         </header>
         <Chat
           key={active}
+          target={current?.target}
+          configured={configured}
           id={active}
           details={details}
           onSent={(id) => {

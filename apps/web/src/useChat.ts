@@ -19,7 +19,12 @@ function messagesFor(item: Run): ThreadMessageLike[] {
   ];
 }
 
-export function useChat(id: string, onSent: (id: string) => void) {
+export function useChat(
+  id: string,
+  choice: string | null,
+  available: boolean,
+  onSent: (id: string) => void,
+) {
   const [runs, setRuns] = useState<Run[]>([]);
   const [pending, setPending] = useState(Boolean(id));
   const [error, setError] = useState("");
@@ -46,11 +51,11 @@ export function useChat(id: string, onSent: (id: string) => void) {
     return () => source.close();
   }, [running]);
   async function send(text: string) {
-    if (pending || running || !text.trim()) return;
+    if (!available || pending || running || !text.trim()) return;
     setPending(true);
     setError("");
     try {
-      const target = id || (await api.create()).id;
+      const target = id || (await api.create(choice)).id;
       const item = await api.send(target, text);
       setRuns((prev) => [...prev, item]);
       onSent(target);
@@ -65,7 +70,7 @@ export function useChat(id: string, onSent: (id: string) => void) {
     messages,
     convertMessage: (message) => message,
     isRunning: Boolean(running),
-    isDisabled: pending,
+    isDisabled: pending || !available,
     onNew: async (message) => {
       const part = message.content[0];
       if (part?.type === "text") await send(part.text);

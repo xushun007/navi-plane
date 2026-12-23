@@ -1,3 +1,6 @@
+import { setTimeout as wait } from "node:timers/promises";
+import type { AgentEvent } from "@navi/protocol";
+
 // A deliberately bounded demo adapter. Never evaluate user input as code.
 export function respond(text: string) {
   const math = text.match(/^(?:计算\s*)?(-?\d{1,7})\s*([+×*-])\s*(-?\d{1,7})$/);
@@ -12,4 +15,15 @@ export function respond(text: string) {
   if (/^(你好|hello|hi)/i.test(text))
     return "你好！我是 Navi，演示会话已连接。试试发送「计算 24 × 7」。";
   return `收到你的消息：${text}`;
+}
+
+export async function* fake(text: string, signal: AbortSignal): AsyncGenerator<AgentEvent> {
+  const chars = Array.from(respond(text));
+  const size = Math.ceil(chars.length / 22);
+  await wait(350, undefined, { signal });
+  for (let i = 0; i < chars.length; i += size) {
+    await wait(95, undefined, { signal });
+    yield { type: "delta", text: chars.slice(i, i + size).join("") };
+  }
+  yield { type: "done", sdkId: null };
 }

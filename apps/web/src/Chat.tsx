@@ -4,7 +4,9 @@ import {
   MessagePrimitive,
   ThreadPrimitive,
 } from "@assistant-ui/react";
+import type { Target } from "@navi/protocol";
 import { ArrowUp, Box, Calculator, CaseSensitive, CheckCircle2, Hand, Square } from "lucide-react";
+import { useState } from "react";
 import { Button } from "./Button";
 import { Hero, Plane } from "./Plane";
 import { labels, useChat } from "./useChat";
@@ -15,12 +17,33 @@ const examples = [
   { icon: Hand, label: "打个招呼", text: "你好，Navi！" },
 ];
 interface Props {
+  target?: Target;
+  configured: Target;
   id: string;
   details: boolean;
   onSent: (id: string) => void;
 }
-export function Chat({ id, details, onSent }: Props) {
-  const { runtime, runs, latest, running, pending, error, send } = useChat(id, onSent);
+export function Chat({ id, details, onSent, target, configured }: Props) {
+  const [useSdk, choose] = useState(false);
+  const selected = id ? target : useSdk ? configured : null;
+  const sdk = id ? Boolean(target) : useSdk;
+  const name = sdk ? (selected?.model ?? "Claude Agent SDK") : "演示 Agent";
+  const available =
+    (!id || target !== undefined) &&
+    (!sdk || Boolean(selected && selected.ref === configured?.ref));
+  const info = !sdk
+    ? "本地演示模式 · Fake Harness · 未连接真实模型"
+    : available
+      ? `${name} · Claude Agent SDK · 将使用 API 额度`
+      : configured
+        ? "模型配置已变更，请新建会话"
+        : "请在根目录 .env 配置 MODEL_BASE_URL、MODEL_API_KEY 和 MODEL_NAME";
+  const { runtime, runs, latest, running, pending, error, send } = useChat(
+    id,
+    selected?.ref ?? null,
+    available,
+    onSent,
+  );
   const empty = !latest;
   return (
     <AssistantRuntimeProvider runtime={runtime}>
@@ -30,7 +53,10 @@ export function Chat({ id, details, onSent }: Props) {
             <strong>执行详情</strong>
             {latest ? (
               <>
-                <p>{labels[latest.status]} · Fake Harness</p>Session ID<code>{id}</code>Run ID
+                <p>
+                  {labels[latest.status]} · {sdk ? `${name} · Claude Agent SDK` : "Fake Harness"}
+                </p>
+                Session ID<code>{id}</code>Run ID
                 <code>{latest.id}</code>
               </>
             ) : (
@@ -89,7 +115,19 @@ export function Chat({ id, details, onSent }: Props) {
             />
             <div className="toolbar">
               <Box size={16} />
-              演示 Agent
+              {id ? (
+                name
+              ) : (
+                <select
+                  aria-label="选择模型"
+                  value={useSdk ? "sdk" : "fake"}
+                  disabled={pending}
+                  onChange={(e) => choose(e.target.value === "sdk")}
+                >
+                  <option value="fake">演示 Agent</option>
+                  <option value="sdk">{configured?.model ?? "Claude Agent SDK"}</option>
+                </select>
+              )}
               {running ? (
                 <ComposerPrimitive.Cancel aria-label="停止">
                   <Square size={14} fill="currentColor" />
@@ -104,7 +142,12 @@ export function Chat({ id, details, onSent }: Props) {
           {empty && (
             <div className="examples">
               {examples.map(({ icon: Icon, label, text }) => (
-                <Button key={label} variant="outline" disabled={pending} onClick={() => send(text)}>
+                <Button
+                  key={label}
+                  variant="outline"
+                  disabled={pending || !available}
+                  onClick={() => send(text)}
+                >
                   <Icon size={16} />
                   {label}
                 </Button>
@@ -112,7 +155,7 @@ export function Chat({ id, details, onSent }: Props) {
             </div>
           )}
         </div>
-        <footer>本地演示模式 · Fake Harness · 未连接真实模型</footer>
+        <footer>{info}</footer>
       </ThreadPrimitive.Root>
     </AssistantRuntimeProvider>
   );
