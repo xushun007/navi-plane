@@ -50,7 +50,13 @@ export const uploads = z
     }
     return total <= totalLimit;
   });
+export const artifactRef = z.strictObject({
+  fileId: z.uuid().toLowerCase(),
+  baseId: z.uuid().toLowerCase(),
+});
+export type ArtifactRef = z.infer<typeof artifactRef>;
 export const fileInfo = z.object({
+  originalId: z.uuid().optional(),
   id: z.uuid(),
   name: fileName,
   bytes: z.number().int().positive(),

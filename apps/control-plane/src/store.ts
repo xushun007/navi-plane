@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import type { Artifact, FileInfo, Step, Upload } from "@navi/protocol";
+import type { Artifact, ArtifactRef, FileInfo, Step, Upload } from "@navi/protocol";
 import {
   answerPreview,
+  artifactRef,
   contextWindow,
   execution,
   fileInfo,
@@ -42,6 +43,7 @@ await client.begin(async (tx) => {
     "013.sql",
     "014.sql",
     "015.sql",
+    "016.sql",
   ])
     await tx.unsafe(await readFile(new URL(file, import.meta.url), "utf8"));
 });
@@ -96,13 +98,10 @@ export async function loadInput(lease: Lease) {
  JOIN sessions s ON s.id=r."sessionId"`);
   if (!row) return;
   const data = run.parse(row);
+  const actor = { tenantId: String(row.tenant_id), ownerId: String(row.owner_id) };
   const files: Upload[] = [];
   for (const info of data.files) {
-    const file = await download(
-      { tenantId: String(row.tenant_id), ownerId: String(row.owner_id) },
-      data.sessionId,
-      info.id,
-    );
+    const file = await download(actor, data.sessionId, info.id);
     if (
       !file ||
       info.kind !== "input" ||
@@ -112,7 +111,23 @@ export async function loadInput(lease: Lease) {
       throw new Error("Invalid queued attachment");
     files.push({ name: info.name, data: file.data.toString("base64") });
   }
+  let artifactSource: Artifact | undefined;
+  if (data.artifact) {
+    const { fileId, baseId } = data.artifact;
+    const chain = await htmlHistory(db, actor, data.sessionId, fileId);
+    const head = chain?.files.at(-1);
+    const file = await download(actor, data.sessionId, baseId);
+    if (
+      !file ||
+      head?.id !== baseId ||
+      file.name !== head.name ||
+      createHash("sha256").update(file.data).digest("hex") !== head.sha256
+    )
+      throw new Error("Invalid saved HTML version");
+    artifactSource = { name: file.name, content: file.data.toString("utf8") };
+  }
   return execution.parse({
+    artifactSource,
     runId: lease.id,
     sessionId: data.sessionId,
     text: data.text,
@@ -277,6 +292,7 @@ export const submit = (
   key: string,
   files: Upload[] = [],
   continueFrom?: string,
+  artifact?: ArtifactRef,
 ) =>
   db.transaction(async (tx) => {
     let id: string;
@@ -308,6 +324,8 @@ export const submit = (
       const prior = data.files.filter((file) => file.kind === "input");
       if (
         data.text !== text ||
+        data.artifact?.fileId !== artifact?.fileId ||
+        data.artifact?.baseId !== artifact?.baseId ||
         prior.length !== metadata.length ||
         prior.some(
           (file, i) => file.sha256 !== metadata[i].sha256 || file.name !== metadata[i].name,
@@ -325,8 +343,13 @@ export const submit = (
       if (last?.id !== continueFrom || last.status !== "INTERRUPTED")
         return "STALE_CONTINUATION" as const;
     }
+    if (artifact) {
+      const chain = await htmlHistory(tx, actor, id, artifact.fileId, true);
+      if (!chain) return null;
+      if (chain.files.at(-1)?.id !== artifact.baseId) return "STALE_VERSION" as const;
+    }
     const [created] = await tx.execute(
-      sql`INSERT INTO runs("sessionId",request_key,text,files) VALUES (${id},${key},${text},${JSON.stringify(metadata)}::jsonb) ON CONFLICT DO NOTHING RETURNING *`,
+      sql`INSERT INTO runs("sessionId",request_key,text,files,artifact) VALUES (${id},${key},${text},${JSON.stringify(metadata)}::jsonb,${artifact ? JSON.stringify(artifact) : null}::jsonb) ON CONFLICT DO NOTHING RETURNING *`,
     );
     if (!created) return "SESSION_BUSY" as const;
     const data = run.parse(created);
@@ -347,10 +370,30 @@ export async function succeed(
     prepareFile(file.name, Buffer.from(file.content), "output"),
   );
   return db.transaction(async (tx) => {
+    // Use the same session -> original file lock order as submission.
+    const [bound] = await tx.execute(sql`SELECT r.artifact,s.id,s.tenant_id,s.owner_id FROM
+      (SELECT "sessionId",artifact FROM runs WHERE ${owned(lease)} AND artifact IS NOT NULL) r
+      JOIN sessions s ON s.id=r."sessionId" FOR UPDATE OF s`);
+    let revision: { original: string; version: number; file: FileInfo } | undefined;
+    if (bound) {
+      const { fileId, baseId } = artifactRef.parse(bound.artifact);
+      const actor = { tenantId: String(bound.tenant_id), ownerId: String(bound.owner_id) };
+      const chain = await htmlHistory(tx, actor, String(bound.id), fileId, true);
+      if (!chain || chain.files.at(-1)?.id !== baseId) throw new Error("Stale HTML version");
+      const matches = outputs.filter(({ info }) => info.name === chain.files[0].name);
+      if (matches.length > 1) throw new Error("Duplicate HTML revision");
+      if (matches.length) {
+        const file = matches[0].info;
+        file.originalId = fileId;
+        revision = { original: fileId, version: chain.files.length + 1, file };
+      }
+    }
     const [completed] = await tx.execute(
       sql`UPDATE runs SET status='SUCCEEDED',files=files || ${JSON.stringify(outputs.map((output) => output.info))}::jsonb,usage=${usage ? JSON.stringify(usage) : null}::jsonb,finished=${now},sequence=sequence+1 WHERE ${owned(lease)} RETURNING "sessionId"`,
     );
     if (completed) await insertFiles(tx, lease.id, outputs);
+    if (completed && revision)
+      await insertRevision(tx, revision.original, revision.version, revision.file);
     if (completed && sdkId) {
       await tx.execute(
         sql`UPDATE sessions SET sdk_id=${sdkId},versioned_workspace=true WHERE id=${completed.sessionId}`,
@@ -392,6 +435,38 @@ export const eventPage = async (actor: Principal, id: string, after: number) => 
   );
 };
 
+async function insertRevision(tx: Transaction, original: string, version: number, file: FileInfo) {
+  await tx.execute(sql`INSERT INTO html_revisions(original,version,file_id,sha256)
+    VALUES (${original},${version},${file.id},${file.sha256})`);
+}
+
+// All version writers serialize on the original file. Read the chain in a
+// separate statement after acquiring the lock to see any preceding commit.
+async function htmlHistory(
+  tx: Pick<Transaction, "execute">,
+  actor: Principal,
+  sessionId: string,
+  fileId: string,
+  lock = false,
+) {
+  const [root] = await tx.execute(sql`
+      SELECT item AS metadata, f.run_id FROM run_files f
+      JOIN runs r ON r.id=f.run_id JOIN sessions s ON s.id=r."sessionId"
+      CROSS JOIN LATERAL jsonb_array_elements(r.files) item
+      WHERE f.id=${fileId} AND s.id=${sessionId} AND ${visible(actor)}
+        AND item->>'id'=f.id::text AND item->>'kind'='output'
+        AND NOT (item ? 'originalId') AND lower(right(f.name,5))='.html' AND r.status='SUCCEEDED'
+      ${lock ? sql`FOR UPDATE OF f` : sql``}`);
+  if (!root) return null;
+  const original = fileInfo.parse(root.metadata);
+  const rows = await tx.execute(sql`
+      SELECT f.id,f.name,octet_length(f.data) AS bytes,'output' AS kind,v.sha256
+      FROM html_revisions v JOIN run_files f ON f.id=v.file_id
+      WHERE v.original=${fileId} ORDER BY v.version`);
+  const files = [original, ...rows.map((row) => fileInfo.parse(row))];
+  return { files, runId: String(root.run_id) };
+}
+
 // Only the original output can anchor a history. Revisions never modify the run
 // transcript or the SDK's view of an earlier tool result.
 export function versions(
@@ -401,30 +476,21 @@ export function versions(
   edit?: { baseId: string; content: string },
 ) {
   return db.transaction(async (tx) => {
-    const [root] = await tx.execute(sql`
-      SELECT item AS metadata, f.run_id FROM run_files f
-      JOIN runs r ON r.id=f.run_id JOIN sessions s ON s.id=r."sessionId"
-      CROSS JOIN LATERAL jsonb_array_elements(r.files) item
-      WHERE f.id=${fileId} AND s.id=${sessionId} AND ${visible(actor)}
-        AND item->>'id'=f.id::text AND item->>'kind'='output'
-        AND lower(right(f.name,5))='.html' AND r.status='SUCCEEDED'
-      ${edit ? sql`FOR UPDATE OF f` : sql``}`);
-    if (!root) return null;
-    const original = fileInfo.parse(root.metadata);
-    const rows = await tx.execute(sql`
-      SELECT f.id,f.name,octet_length(f.data) AS bytes,'output' AS kind,v.sha256
-      FROM html_revisions v JOIN run_files f ON f.id=v.file_id
-      WHERE v.original=${fileId} ORDER BY v.version`);
-    const files = [original, ...rows.map((row) => fileInfo.parse(row))];
+    const chain = await htmlHistory(tx, actor, sessionId, fileId, !!edit);
+    if (!chain) return null;
+    const { files, runId } = chain;
+    const original = files[0];
     if (!edit) return files;
     const next = prepareFile(original.name, Buffer.from(edit.content), "output");
     const latest = files.at(-1);
     // A retry after a lost acknowledgement can observe its own committed content.
     if (latest?.sha256 === next.info.sha256) return files;
     if (latest?.id !== edit.baseId) return "conflict";
-    await insertFiles(tx, String(root.run_id), [next]);
-    await tx.execute(sql`INSERT INTO html_revisions(original,version,file_id,sha256)
-      VALUES (${fileId},${files.length + 1},${next.info.id},${next.info.sha256})`);
+    const [busy] = await tx.execute(sql`SELECT id FROM runs WHERE "sessionId"=${sessionId}
+        AND status='RUNNING' AND artifact->>'fileId'=${original.id}`);
+    if (busy) return "busy";
+    await insertFiles(tx, runId, [next]);
+    await insertRevision(tx, fileId, files.length + 1, next.info);
     return [...files, next.info];
   });
 }

@@ -92,9 +92,9 @@ app.post("/v1/runs", async (req, reply) => {
 });
 app.post("/v1/sessions/:id/runs", async (req, reply) => {
   const { id } = params.parse(req.params);
-  const { text, files, continueFrom } = sessionPrompt.parse(req.body);
+  const { text, files, continueFrom, artifact } = sessionPrompt.parse(req.body);
   const key = z.uuid().parse(req.headers["idempotency-key"]);
-  const submitted = await submit(req.principal, id, text, key, files, continueFrom);
+  const submitted = await submit(req.principal, id, text, key, files, continueFrom, artifact);
   if (submitted === null) return reply.code(404).send();
   if (typeof submitted === "string") return reply.code(409).send({ code: submitted });
   req.log.info({ runId: submitted.data.id, sessionId: submitted.data.sessionId }, "run.accepted");
@@ -112,6 +112,7 @@ app.post(versionPath, async (req, reply) => {
   const { id, fileId } = fileParams.parse(req.params);
   const files = await versions(req.principal, id, fileId, htmlEdit.parse(req.body));
   if (!files) return reply.code(404).send();
+  if (files === "busy") return reply.code(409).send({ code: "SESSION_BUSY" });
   if (files === "conflict") return reply.code(409).send({ code: "STALE_VERSION" });
   return files;
 });

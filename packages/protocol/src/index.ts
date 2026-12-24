@@ -1,4 +1,4 @@
-import { artifact, fileInfo, step, uploads } from "./files.ts";
+import { artifact, artifactRef, fileInfo, fileName, step, uploads } from "./files.ts";
 
 export * from "./files.ts";
 
@@ -57,6 +57,7 @@ export const contextReport = z.strictObject({
 });
 export type ContextReport = z.infer<typeof contextReport>;
 export const run = z.object({
+  artifact: artifactRef.nullish(),
   context: contextReport.nullable().default(null),
   trace: traceRef.nullable().default(null),
   runtimeId: z.uuid().nullable().default(null),
@@ -78,14 +79,18 @@ export const run = z.object({
   started: z.number(),
   finished: z.number().nullable(),
 });
-export const sessionPrompt = prompt.extend({ continueFrom: z.uuid().optional() });
+export const sessionPrompt = prompt.extend({
+  continueFrom: z.uuid().optional(),
+  artifact: artifactRef.optional(),
+});
 export const firstPrompt = prompt.extend({
+  artifact: z.never().optional(),
   continueFrom: z.never().optional(),
   ref: z.string().length(64).nullish(),
 });
 export const submissionReceipt = run.pick({ id: true, sessionId: true });
 export const submissionConflict = z.object({
-  code: z.enum(["KEY_CONFLICT", "SESSION_BUSY", "STALE_CONTINUATION"]),
+  code: z.enum(["KEY_CONFLICT", "SESSION_BUSY", "STALE_CONTINUATION", "STALE_VERSION"]),
 });
 export type Session = z.infer<typeof session>;
 export type Run = z.infer<typeof run>;
@@ -111,6 +116,7 @@ export const recoveryHistory = z.object({
 });
 export type RecoveryHistory = z.infer<typeof recoveryHistory>;
 export const execution = prompt.extend({
+  artifactSource: artifact.extend({ name: fileName.regex(/\.html$/i) }).optional(),
   history: recoveryHistory.optional(),
   runId: z.uuid().optional(),
   runtimeId: z.uuid().optional(),
