@@ -1,6 +1,7 @@
 import { agentEvent, type Step } from "@navi/protocol";
 import type { FastifyBaseLogger } from "fastify";
 import { candidatesFor, headers } from "./registry.ts";
+import { RunTimeout, watchExecution } from "./run-timeouts.ts";
 import {
   append,
   attachTrace,
@@ -37,6 +38,7 @@ export async function execute(lease: Lease, logger: FastifyBaseLogger) {
   let stage = "load";
   const controller = new AbortController();
   running.set(id, controller);
+  let deadlines: ReturnType<typeof watchExecution> | undefined;
   let renewing = false;
   const timer = setInterval(async () => {
     if (renewing) return;
@@ -62,12 +64,13 @@ export async function execute(lease: Lease, logger: FastifyBaseLogger) {
     log = log.child({ runtimeId: node.runtimeId });
     log.info("run.dispatched");
     stage = "connect";
+    deadlines = watchExecution(controller);
     const response = await fetch(`${node.endpoint}/execute`, {
       method: "POST",
       headers,
       redirect: "error",
       body: JSON.stringify({ ...input, runtimeId: node.runtimeId }),
-      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(180000)]),
+      signal: controller.signal,
     });
     if (!response.ok || !response.body) {
       log.warn({ statusCode: response.status }, "agent.rejected");
@@ -78,6 +81,7 @@ export async function execute(lease: Lease, logger: FastifyBaseLogger) {
     const steps = new Map<string, Step>();
     let hasAnswer = false;
     for await (const event of readEvents(response.body)) {
+      deadlines.onEvent();
       if (event.type === "trace") {
         if (!(await attachTrace(lease, event.trace))) return;
         log = log.child({ traceId: event.trace.id });
@@ -91,6 +95,7 @@ export async function execute(lease: Lease, logger: FastifyBaseLogger) {
         continue;
       }
       if (event.type === "error") {
+        deadlines.stop();
         await finish(lease, "FAILED", event.reason);
         log.warn({ reason: event.reason }, "run.failed");
         return;
@@ -102,6 +107,7 @@ export async function execute(lease: Lease, logger: FastifyBaseLogger) {
       if (event.type === "done") {
         if (!hasAnswer || Boolean(event.sdkId) !== Boolean(input.target))
           throw new Error("Invalid completion");
+        deadlines.stop();
         stage = "commit";
         if (await succeed(lease, event.sdkId, event.usage, event.artifacts))
           log.info({ usage: event.usage }, "run.succeeded");
@@ -115,6 +121,17 @@ export async function execute(lease: Lease, logger: FastifyBaseLogger) {
     }
     throw new Error("Incomplete response");
   } catch (err) {
+    deadlines?.stop();
+    const { reason } = controller.signal;
+    if (reason instanceof RunTimeout) {
+      log.warn({ stage, timeout: reason.timeout, timeoutMs: reason.timeoutMs }, "run.timeout");
+      await finish(
+        lease,
+        "INTERRUPTED",
+        reason.timeout === "idle" ? "idle_timeout" : "total_timeout",
+      );
+      return;
+    }
     log.warn({ err, stage, aborted: controller.signal.aborted }, "run.stream_failed");
     await finish(lease, "INTERRUPTED");
   } finally {
