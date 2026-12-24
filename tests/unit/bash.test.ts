@@ -103,3 +103,33 @@ it("executes Python and QuickJS in the virtual workspace without native programs
     await rm(cwd, { force: true, recursive: true });
   }
 }, 15000);
+
+it("persists printf output and reads it through awk and jq under the worker permissions", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "navi-printf-"));
+  try {
+    const signal = new AbortController().signal;
+    const exec = bashSession(cwd, [], signal);
+    expect(
+      await exec(
+        `mkdir result; printf '%s\\n' '{"total":42}' >result/data.json; wc -c <result/data.json`,
+      ),
+    ).toEqual({
+      exitCode: 0,
+      stderr: "",
+      stdout: "13\n",
+    });
+    expect(
+      await bashSession(
+        cwd,
+        [],
+        signal,
+      )(`jq '.total' result/data.json | awk '{printf "%d\\n", $1 + 1}'`),
+    ).toEqual({
+      exitCode: 0,
+      stderr: "",
+      stdout: "43\n",
+    });
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
