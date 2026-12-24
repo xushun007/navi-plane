@@ -1,0 +1,42 @@
+# Agent 注册与版本绑定
+
+[文档导航](README.md) · [模型配置](models.md) · [多实例调度](scheduling.md)
+
+## 注册与使用
+
+在 Agent Server 的运行环境或根目录 `.env` 配置下列变量，重启相关实例。Compose 已将 `NAVI_AGENTS` 传给两个 Agent Server。每个定义共用该实例的模型服务地址与凭证，可以选择不同的模型。
+
+```dotenv
+MODEL_BASE_URL=https://example.org/anthropic
+MODEL_API_KEY=
+MODEL_NAME=default-model
+NAVI_AGENTS='[{"id":"editor","name":"文字编辑","description":"润色草稿并解释修改","model":"default-model","instructions":"保留原意，先给出改写，再列出修改理由。","tools":[]},{"id":"report","name":"报告助手","description":"按需生成报告文件","model":"report-model","instructions":"说明结论与依据，标出缺失数据。","tools":["save_file"]}]'
+```
+
+替换服务地址、模型名和密钥。若进程环境已设置任一模型连接变量，进程环境是整组模型配置和 Agent 定义的来源。避免从另一份配置拼接地址、密钥和内部指令。
+
+打开新会话，在输入框下方的模型选择器中选择 Agent，核对其用途、实际模型和文件生成权限后发送。演示 Agent 仍默认选中。选中模型或自定义 Agent 后，发送会产生真实的模型请求。会话创建后不能更换绑定。
+
+## 配置约束
+
+| 字段 | 含义 |
+| --- | --- |
+| `id` | 同一实例内唯一，1–64 位，以英文字母或数字开头，后续允许字母、数字、点、下划线和连字符 |
+| `name` / `description` | 公开显示名和可选说明，分别最多 64 和 240 字符 |
+| `model` | 该模型服务支持的模型名，1–128 字符。只有与 `MODEL_NAME` 一致时才沿用 `MODEL_PRICING` |
+| `instructions` | 受信任的系统指令，1–16000 字符，在基础规则之后提供给模型 |
+| `tools` | 默认 `[]`，不注册文件 MCP。仅 `["save_file"]` 启用文件工具。两种模式都允许读取上传附件 |
+
+未设置、空字符串或 `[]` 保留原有演示和默认模型行为。单实例最多 64 个定义。重复 ID、未知字段、非法工具或缺少有效的服务地址及凭证会使已配置自定义 Agent 的实例拒绝启动。指令会发送给模型，可能被模型复述，请勿将凭证写入任何 Agent 字段。此选项控制单个 Agent 的可用工具，默认模型仍保留文件工具。
+
+## 版本、路由与排查
+
+- `GET /v1/capabilities` 保留默认模型 `target`，并返回健康实例的 `agents` 列表。每项只包括 `model`、`ref` 和 `agent` 的公开字段 `id/name/description/tools`。内部指令、服务地址和密钥不会写入这些字段。
+- 创建会话或首次发送只需携带对应的 `ref`。控制面从健康节点解析可信配置，把公开目标存为 `session.target`。后续 Run 沿用该目标。客户端无法通过请求覆盖指令或权限。
+- 指纹由版本标记、规范化后的服务地址与完整 Agent 定义生成。调整指令、模型、权限或展示信息都会生成新版本。更换密钥不会改变绑定。旧版默认模型的指纹算法保持不变。
+- 多个实例提供同一版本时按指纹去重和调度。滚动更新时同 ID 的不同版本并列显示，选择器标注版本前缀。Agent Server 会按自身配置再次核对版本，不会自动降级到其他版本或默认模型。
+- 若指定版本已下线，已有历史仍可查看。恢复相同配置的实例可继续原会话，也可选择新版本创建会话。旧版本不会自动归档，部署前请自行保留配置副本。
+
+## 离线验证
+
+`pnpm exec vitest run tests/unit/config.test.ts tests/unit/registry.test.ts` 检查配置和路由。在专用测试库设置 `NAVI_TEST_DATABASE_URL` 后运行 `pnpm exec vitest run tests/integration/agents.test.ts`。该测试启动两个 Agent Server，使用已安装的 Claude Agent SDK 向本地 Messages 服务发送请求，检查实际工具、指令、路由和会话绑定。前端用例位于 [agents.spec.ts](../tests/e2e/agents.spec.ts)。

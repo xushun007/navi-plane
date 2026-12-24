@@ -655,3 +655,20 @@ small.FAILED {
   overflow: auto;
   scrollbar-width: thin;
 }
+
+.agent-info {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin: 0 12px 8px;
+  color: #526482;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.agent-name {
+  min-width: 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}

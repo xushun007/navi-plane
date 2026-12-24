@@ -1,5 +1,5 @@
 import { AssistantRuntimeProvider, ComposerPrimitive, ThreadPrimitive } from "@assistant-ui/react";
-import { type Target, totalTokens } from "@navi/protocol";
+import { type Capabilities, type Target, totalTokens } from "@navi/protocol";
 import {
   ArrowDown,
   ArrowUp,
@@ -44,29 +44,35 @@ const prompts = [
 ];
 interface Props {
   target?: Target;
-  configured: Target;
+  configured: Capabilities;
   id: string;
   pendingId: string;
   details: boolean;
   onSent: (id: string) => void;
 }
 export function Chat({ id, pendingId, details, onSent, target, configured }: Props) {
-  const [useSdk, choose] = useState(false);
-  const selected = id ? target : useSdk ? configured : null;
-  const sdk = id ? Boolean(target) : useSdk;
-  const name = sdk ? (selected?.model ?? "Claude Agent SDK") : "演示 Agent";
+  const [choice, choose] = useState("fake");
+  const { target: defaultModel, agents = [] } = configured;
+  const options = defaultModel ? [defaultModel, ...agents] : agents;
+  const selected = id ? target : options.find((option) => option.ref === choice);
+  const sdk = id ? Boolean(target) : choice !== "fake";
+  const name = sdk
+    ? (selected?.agent?.name ?? selected?.model ?? "Claude Agent SDK")
+    : "演示 Agent";
   const available =
     (!id || target !== undefined) &&
-    (!sdk || Boolean(selected && selected.ref === configured?.ref));
+    (!sdk || options.some((option) => option.ref === selected?.ref));
   const info = !sdk
     ? "本地演示模式 · 上传文件可提取文字并下载"
     : available
       ? id
         ? "AI 生成的内容可能有误，请核实重要信息。"
         : "发送消息将使用已配置的模型 API 额度"
-      : configured
-        ? "模型配置已变更，请新建会话"
-        : "请在根目录 .env 配置 MODEL_BASE_URL、MODEL_API_KEY 和 MODEL_NAME";
+      : choice === "sdk" && !id
+        ? "请在根目录 .env 配置 MODEL_BASE_URL、MODEL_API_KEY 和 MODEL_NAME"
+        : id
+          ? "当前版本不可用，请等待服务恢复或新建会话"
+          : "当前版本不可用，请重新选择";
   const { recover, rate, runtime, runs, latest, running, pending, error } = useChat(
     id,
     pendingId,
@@ -194,6 +200,16 @@ export function Chat({ id, pendingId, details, onSent, target, configured }: Pro
           </div>
         )}
         <div className="column dock">
+          {selected?.agent && (
+            <div className="agent-info">
+              {selected.agent.description && !id && <span>{selected.agent.description}</span>}
+              <span>
+                {selected.model} ·{" "}
+                {selected.agent.tools.includes("save_file") ? "可生成文件" : "仅文本回复"} · 版本{" "}
+                {selected.ref.slice(0, 8)}
+              </span>
+            </div>
+          )}
           {error && <p role="alert">{error}</p>}
           <ComposerPrimitive.AttachmentDropzone>
             <ComposerPrimitive.Root className="composer">
@@ -214,16 +230,39 @@ export function Chat({ id, pendingId, details, onSent, target, configured }: Pro
                 <FilePicker />
                 <Box size={16} />
                 {id ? (
-                  name
+                  <span className="agent-name" title={name}>
+                    {name}
+                  </span>
                 ) : (
                   <select
                     aria-label="选择模型"
-                    value={useSdk ? "sdk" : "fake"}
+                    value={choice}
                     disabled={pending}
-                    onChange={(e) => choose(e.target.value === "sdk")}
+                    onChange={(e) => choose(e.target.value)}
                   >
                     <option value="fake">演示 Agent</option>
-                    <option value="sdk">{configured?.model ?? "Claude Agent SDK"}</option>
+                    {defaultModel ? (
+                      <option value={defaultModel.ref}>{defaultModel.model}</option>
+                    ) : (
+                      !agents.length && <option value="sdk">Claude Agent SDK</option>
+                    )}
+                    {agents.length > 0 && (
+                      <optgroup label="Agent">
+                        {agents.map(({ ref, agent }) => (
+                          <option value={ref} key={ref}>
+                            {agent.name} · {agent.id}
+                            {agents.some((a) => a.agent.id === agent.id && a.ref !== ref)
+                              ? ` · ${ref.slice(0, 8)}`
+                              : ""}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {sdk && !selected && (choice !== "sdk" || options.length > 0) && (
+                      <option value={choice} disabled>
+                        当前版本不可用
+                      </option>
+                    )}
                   </select>
                 )}
                 {running ? (

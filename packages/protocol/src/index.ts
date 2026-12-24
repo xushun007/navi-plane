@@ -12,7 +12,16 @@ export const prompt = z.object({
   files: uploads.optional(),
   text: z.string().trim().min(1).max(1000),
 });
-export const target = z.object({ model: z.string().min(1), ref: z.string().length(64) }).nullable();
+export const agentProfile = z.object({
+  id: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/),
+  name: z.string().trim().min(1).max(64),
+  description: z.string().trim().max(240),
+  tools: z.array(z.literal("save_file")).max(1),
+});
+const modelTarget = z.object({ model: z.string().min(1), ref: z.string().length(64) });
+export const target = modelTarget.extend({ agent: agentProfile.optional() }).nullable();
+const agentTarget = modelTarget.extend({ agent: agentProfile });
+export type AgentTarget = z.infer<typeof agentTarget>;
 export type Target = z.infer<typeof target>;
 export const session = z.object({ id: z.uuid(), title: z.string(), target });
 const timing = z.object({ durationMs: z.number().int().nonnegative().nullable() });
@@ -131,7 +140,8 @@ export const agentEvent = z.discriminatedUnion("type", [
   }),
 ]);
 export type AgentEvent = z.infer<typeof agentEvent>;
-export const capabilities = z.object({ target });
+export const capabilities = z.object({ target, agents: z.array(agentTarget).optional() });
+export type Capabilities = z.infer<typeof capabilities>;
 
 export const runtimeHealth = capabilities.extend({
   project: traceRef.shape.project.optional(),
