@@ -43,6 +43,7 @@ services:
       agent-b:
         condition: service_started
     environment:
+      NAVI_USERS: "${NAVI_USERS:-}"
       DATABASE_URL: postgres://navi:${POSTGRES_PASSWORD:-demo}@db:5432/navi
       AGENT_URLS: http://agent:4312,http://agent-b:4312
       AGENT_TOKEN: ${AGENT_TOKEN:-local-demo}
