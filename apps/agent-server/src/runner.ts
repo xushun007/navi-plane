@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { AgentEvent, Execution, Step } from "@navi/protocol";
 import { claude } from "./claude.ts";
-import { describe, loadProvider } from "./config.ts";
+import { loadRegistry } from "./config.ts";
 import { type DocumentPart, extract, LimitError } from "./extract.ts";
 import { fake } from "./fake.ts";
 import type { ModelObserver } from "./tracing.ts";
@@ -11,8 +11,8 @@ export async function* execute(
   controller: AbortController,
   observer?: ModelObserver,
 ): AsyncGenerator<AgentEvent> {
-  const provider = input.target ? loadProvider() : null;
-  if (input.target && describe(provider)?.ref !== input.target.ref) {
+  const provider = input.target ? loadRegistry().resolve(input.target) : null;
+  if (input.target && !provider) {
     yield { type: "error", reason: "unavailable" };
     return;
   }

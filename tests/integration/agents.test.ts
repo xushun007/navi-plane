@@ -1,0 +1,142 @@
+import { type ChildProcess, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { mkdtemp, rm } from "node:fs/promises";
+import { createServer, type Server } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, it, vi } from "vitest";
+import { capabilities, run, session } from "../../packages/protocol/src/index.ts";
+import { messagesFixture } from "../fixtures/messages.ts";
+
+async function endpoint(server: Server) {
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("No local port");
+  return address.port;
+}
+
+it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
+  "binds two versions of one agent to their matching SDK runtime without exposing instructions",
+  async () => {
+    const database = process.env.NAVI_TEST_DATABASE_URL;
+    if (!database) throw new Error("Use an isolated test database");
+    const root = await mkdtemp(join(tmpdir(), "navi-agents-"));
+    const { server, requests } = messagesFixture();
+    const children: ChildProcess[] = [];
+    const token = randomUUID();
+    const secrets = /private-role-|fixture-only|instructions|baseURL/;
+    const reservations = [createServer(), createServer()];
+    try {
+      const baseURL = `http://127.0.0.1:${await endpoint(server)}`;
+      const ports = await Promise.all(reservations.map(endpoint));
+      for (const [i, port] of ports.entries()) {
+        reservations[i].close();
+        const agent = {
+          id: "writer",
+          name: "Writer",
+          model: "deepseek-flash",
+          instructions: `private-role-${i}`,
+          tools: i === 0 ? [] : ["save_file"],
+        };
+        children.push(
+          spawn(process.execPath, ["--import", "tsx", "apps/agent-server/src/index.ts"], {
+            env: {
+              PATH: process.env.PATH,
+              HOME: root,
+              NAVI_DATA_DIR: root,
+              AGENT_PORT: String(port),
+              AGENT_TOKEN: token,
+              NAVI_AGENTS: JSON.stringify([agent]),
+              MODEL_NAME: "default-model",
+              MODEL_API_KEY: "fixture-only",
+              MODEL_BASE_URL: baseURL,
+              LANGFUSE_BASE_URL: "",
+              LOG_LEVEL: "silent",
+            },
+            stdio: "inherit",
+          }),
+        );
+      }
+      vi.stubEnv("NAVI_USERS", "");
+      vi.stubEnv("DATABASE_URL", database);
+      vi.stubEnv("AGENT_TOKEN", token);
+      vi.stubEnv("AGENT_URLS", ports.map((p) => `http://127.0.0.1:${p}`).join(","));
+      vi.stubEnv("LOG_LEVEL", "silent");
+      const { app } = await import("../../apps/control-plane/src/app.ts");
+      const store = await import("../../apps/control-plane/src/store.ts");
+      const { execute } = await import("../../apps/control-plane/src/execute.ts");
+      const { probe } = await import("../../apps/control-plane/src/registry.ts");
+      try {
+        await expect
+          .poll(async () => (await probe()).filter(Boolean).length, { timeout: 10000 })
+          .toBe(2);
+        const nodes = await probe();
+        const response = await app.inject("/v1/capabilities");
+        expect(response.body).not.toMatch(secrets);
+        const { target, agents } = capabilities.parse(response.json());
+        expect(target?.model).toBe("default-model");
+        if (agents?.length !== 2) throw new Error("Missing agents");
+        expect(agents[0].ref).not.toBe(agents[1].ref);
+        for (const [i, profile] of agents.entries()) {
+          const key = randomUUID();
+          const submit = () =>
+            app.inject({
+              method: "POST",
+              url: "/v1/runs",
+              headers: { "idempotency-key": key },
+              payload: {
+                ref: profile.ref,
+                text: i === 0 ? "text-request" : "file-request",
+                instructions: "browser-override",
+                tools: ["save_file"],
+              },
+            });
+          const first = run.parse((await submit()).json());
+          expect((await submit()).json()).toMatchObject({ id: first.id });
+          const list = await app.inject("/v1/sessions");
+          expect(list.body).not.toMatch(secrets);
+          expect(
+            session
+              .array()
+              .parse(list.json())
+              .find((s) => s.id === first.sessionId)?.target,
+          ).toEqual(profile);
+          const lease = await store.claim(first.id);
+          if (!lease) throw new Error("Missing lease");
+          await execute(lease, app.log);
+          const history = await app.inject(`/v1/sessions/${first.sessionId}/runs`);
+          expect(history.body).not.toMatch(secrets);
+          const [result] = run.array().parse(history.json());
+          expect(result).toMatchObject({ status: "SUCCEEDED", runtimeId: nodes[i]?.runtimeId });
+          expect(result.files).toHaveLength(i);
+          const raw = requests.find((r) => r.includes(first.text));
+          expect(raw).toContain(`private-role-${i}`);
+          expect(raw).not.toContain("browser-override");
+          expect(raw).toContain('"model":"deepseek-flash"');
+          if (i === 0) expect(raw).not.toContain("mcp__navi__save_file");
+          else expect(raw).toContain("mcp__navi__save_file");
+        }
+      } finally {
+        await app.close();
+        await store.closeStore();
+      }
+    } finally {
+      vi.unstubAllEnvs();
+      for (const socket of reservations) if (socket.listening) socket.close();
+      await Promise.all(
+        children.map(async (child) => {
+          if (child.exitCode !== null || child.signalCode !== null) return;
+          const exited = once(child, "exit");
+          child.kill("SIGKILL");
+          await exited;
+        }),
+      );
+      server.closeAllConnections();
+      server.close();
+      await rm(root, { force: true, recursive: true });
+    }
+  },
+  45000,
+);

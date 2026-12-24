@@ -55,12 +55,20 @@ export function probe() {
 export async function agentCapabilities(ref?: string) {
   const nodes = await probe();
   if (!nodes.some(Boolean)) return;
-  return { target: nodes.find((n) => n?.target && (!ref || n.target.ref === ref))?.target ?? null };
+  const profiles = nodes.flatMap((n) => n?.agents ?? []);
+  const agents = Array.from(new Map(profiles.map((agent) => [agent.ref, agent])).values());
+  const defaults = nodes.flatMap((n) => (n?.target ? [n.target] : []));
+  const target = ref ? [...defaults, ...agents].find((t) => t.ref === ref) : defaults[0];
+  return { target: target ?? null, agents };
 }
 let cursor = 0;
 export async function candidatesFor(target: Target) {
   const nodes = (await probe()).filter(
-    (n): n is NodeInfo => !!n && (!target || n.target?.ref === target.ref),
+    (n): n is NodeInfo =>
+      !!n &&
+      (!target ||
+        n.target?.ref === target.ref ||
+        Boolean(n.agents?.some((a) => a.ref === target.ref))),
   );
   if (!nodes.length) return [];
   const index = cursor++ % nodes.length;

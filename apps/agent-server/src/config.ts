@@ -1,9 +1,12 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { parseEnv } from "node:util";
+import { type AgentTarget, agentProfile, type Target } from "@navi/protocol";
+import { z } from "zod";
 import { rates } from "./usage.ts";
 
 export interface Provider {
+  agent?: z.infer<typeof definition>;
   pricing?: ReturnType<typeof rates>;
   key: string;
   model: string;
@@ -30,17 +33,18 @@ export function parseProvider(env: NodeJS.ProcessEnv): Provider | null {
 }
 
 // Never combine an endpoint override with credentials from another source.
-export function loadProvider() {
+function environment(): NodeJS.ProcessEnv {
   if (
     ["MODEL_NAME", "MODEL_API_KEY", "MODEL_BASE_URL"].some(
       (name) => process.env[name] !== undefined,
     )
   )
-    return parseProvider(process.env);
+    return process.env;
   try {
-    return parseProvider(parseEnv(readFileSync(new URL("../../../.env", import.meta.url), "utf8")));
+    const env = parseEnv(readFileSync(new URL("../../../.env", import.meta.url), "utf8"));
+    return { ...env, NAVI_AGENTS: process.env.NAVI_AGENTS ?? env.NAVI_AGENTS };
   } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return process.env;
     throw error;
   }
 }
@@ -52,5 +56,53 @@ export function describe(provider: Provider | null) {
     ref: createHash("sha256")
       .update(JSON.stringify([baseURL, model]))
       .digest("hex"),
+  };
+}
+
+const definition = agentProfile
+  .extend({
+    model: z.string().trim().min(1).max(128),
+    instructions: z.string().trim().min(1).max(16000),
+    description: agentProfile.shape.description.default(""),
+    tools: agentProfile.shape.tools.default([]),
+  })
+  .strict();
+
+function definitions(raw?: string) {
+  if (!raw?.trim()) return [];
+  try {
+    const agents = z.array(definition).max(64).parse(JSON.parse(raw));
+    if (new Set(agents.map((a) => a.id)).size !== agents.length) throw new Error();
+    return agents;
+  } catch {
+    // Neither raw JSON nor validation details are safe for logs.
+    throw new Error("Invalid NAVI_AGENTS configuration");
+  }
+}
+
+export function loadRegistry(env: NodeJS.ProcessEnv = environment()) {
+  const provider = parseProvider(env);
+  const target = describe(provider);
+  const agents: AgentTarget[] = [];
+  const providers = new Map<string, Provider>();
+  if (provider && target) providers.set(target.ref, provider);
+  for (const agent of definitions(env.NAVI_AGENTS)) {
+    const selected = parseProvider({ ...env, MODEL_NAME: agent.model });
+    if (!selected) throw new Error("NAVI_AGENTS requires a valid model endpoint and credential");
+    if (agent.model !== provider?.model) selected.pricing = undefined;
+    const ref = createHash("sha256")
+      .update(JSON.stringify(["agent-v1", selected.baseURL, agent]))
+      .digest("hex");
+    agents.push({ model: agent.model, ref, agent: agentProfile.parse(agent) });
+    providers.set(ref, { ...selected, agent });
+  }
+  return {
+    capabilities: { target, agents },
+    resolve(requested: NonNullable<Target>) {
+      const active = providers.get(requested.ref);
+      return active && active.model === requested.model && active.agent?.id === requested.agent?.id
+        ? active
+        : null;
+    },
   };
 }

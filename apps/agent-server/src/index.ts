@@ -4,11 +4,12 @@ import { bodyLimit, type Execution, execution, traceRef } from "@navi/protocol";
 import { serviceLogger } from "@navi/protocol/logging";
 import Fastify from "fastify";
 import { z } from "zod";
-import { describe, loadProvider } from "./config.ts";
+import { loadRegistry } from "./config.ts";
 import { installDrain } from "./drain.ts";
 import { execute } from "./runner.ts";
 import { initTracing } from "./tracing.ts";
 
+loadRegistry(); // Validate trusted definitions before accepting traffic.
 const runtimeId = randomUUID();
 const capacity = z.coerce
   .number()
@@ -37,7 +38,7 @@ app.addHook("onRequest", async (req, reply) => {
     return reply.code(403).send();
 });
 app.get("/capabilities", async () => ({
-  target: describe(loadProvider()),
+  ...loadRegistry().capabilities,
   runtimeId,
   capacity,
   active: runs.size,

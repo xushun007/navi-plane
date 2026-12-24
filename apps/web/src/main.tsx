@@ -1,4 +1,4 @@
-import { type Identity, type Session, session, type Target } from "@navi/protocol";
+import { type Capabilities, type Identity, type Session, session } from "@navi/protocol";
 import { Activity, MessageSquare, PanelLeft, Plus, Search, UserRound } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -45,12 +45,12 @@ function Workspace({ actor }: { actor: Identity }) {
   const [filter, setFilter] = useState("");
   const [details, toggle] = useState(false);
   const [online, setOnline] = useState<boolean>();
-  const [configured, setConfigured] = useState<Target>(null);
+  const [configured, setConfigured] = useState<Capabilities>({ target: null });
   const refresh = useCallback(() => {
     api
       .capabilities()
-      .then((data) => setConfigured(data.target))
-      .catch(() => setConfigured(null));
+      .then(setConfigured)
+      .catch(() => setConfigured({ target: null }));
     api
       .list()
       .then((data) => {

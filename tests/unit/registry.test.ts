@@ -29,7 +29,37 @@ it("filters by model ref, rotates equal candidates, and drops failed probes", as
   );
   offline = true;
   expect(await candidatesFor(target)).toEqual([]);
-  expect(await agentCapabilities()).toEqual({ target: second.target });
+  expect(await agentCapabilities()).toEqual({ target: second.target, agents: [] });
   expect(() => addresses("http://one,http://one/")).toThrow();
   expect(() => addresses("http://user@one")).toThrow();
+});
+
+it("deduplicates agent versions for selection while retaining all matching replicas", async () => {
+  vi.stubEnv("AGENT_URLS", "http://one:4312,http://two:4312");
+  const { agentCapabilities, candidatesFor } = await import(
+    "../../apps/control-plane/src/registry.ts"
+  );
+  const agent = { id: "writer", name: "Writer", description: "", tools: [] };
+  const version = { model: "fixture", ref: "f".repeat(64), agent };
+  const nodes = ["one", "two"].map(() => ({
+    runtimeId: randomUUID(),
+    active: 0,
+    capacity: 1,
+    target: null,
+    agents: [{ ...version, agent: { ...agent, instructions: "private" }, key: "private" }],
+  }));
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) =>
+      Response.json(url.startsWith("http://one:") ? nodes[0] : nodes[1]),
+    ),
+  );
+  expect(await agentCapabilities()).toEqual({ target: null, agents: [version] });
+  expect((await agentCapabilities(version.ref))?.target).toEqual(version);
+  expect(await candidatesFor(version)).toHaveLength(2);
+  nodes[0].agents = [];
+  expect((await candidatesFor(version)).map((n) => n.runtimeId)).toEqual([nodes[1].runtimeId]);
+  nodes[1].agents = [];
+  expect((await agentCapabilities(version.ref))?.target).toBeNull();
+  expect(await candidatesFor(version)).toHaveLength(0);
 });
