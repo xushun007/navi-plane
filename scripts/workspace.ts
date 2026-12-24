@@ -80,7 +80,7 @@ async function scan(base: string, device: number) {
   }
   const drafts = join(base, "work-checkpoints");
   const draftVersions = [];
-  let draftStamp;
+  let draftStamp: typeof stamp | undefined;
   try {
     draftStamp = await directory(drafts, device);
   } catch (error) {
