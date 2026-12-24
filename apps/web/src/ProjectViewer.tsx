@@ -60,7 +60,7 @@ async function loadProject({ file, href, project }: Project, signal: AbortSignal
   try {
     if (/\.html$/i.test(file.name))
       source = (await import("./projectSource")).projectSource(file.name, files);
-    else warning = "暂时无法运行此项目，请查看源码。";
+    else source = await (await import("./reactProject")).reactProject(files);
   } catch (err) {
     warning = err instanceof Error ? err.message : "无法组合项目文件。";
   }
@@ -139,6 +139,9 @@ export function ProjectViewer({ file, href, project, ...panel }: Project & Panel
         <>
           <div className="artifact-hint">
             本轮生成的 {project.length} 个文件 · 入口 <bdi>{file.name}</bdi> · 不包含后续单文件编辑
+            {loaded.source &&
+              /\.[jt]sx$/.test(file.name) &&
+              " · 请点击「运行交互预览」启动 React 应用"}
           </div>
           {loaded.warning && (
             <div className="artifact-hint" role="alert">
