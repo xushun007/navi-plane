@@ -1,7 +1,7 @@
 import { type ThreadMessageLike, useExternalStoreRuntime } from "@assistant-ui/react";
 import { applyRunEvent, fileError, maxFiles, type Run, runEvent, totalLimit } from "@navi/protocol";
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
-import { api } from "./api";
+import { api, StaleContinuation } from "./api";
 import { attachments, encode } from "./Files";
 import { acknowledge, submissionKey, unconfirmed } from "./submission";
 export const labels = {
@@ -115,20 +115,8 @@ export function useChat(
     sending.current = true;
     setPending(true);
     setError("");
+    let key: string | undefined;
     try {
-      if (continueFrom) {
-        // A different tab may have advanced the conversation since we loaded it.
-        const history = await api.history(id).catch(() => null);
-        if (!history) {
-          setError("无法核对最新消息，未发送“继续”。请稍后再试。");
-          return;
-        }
-        if (history.at(-1)?.id !== continueFrom) {
-          setRuns(history);
-          setError("会话已有新消息，未发送“继续”。请先查看最新回复。");
-          return;
-        }
-      }
       if (files.length > maxFiles || files.reduce((sum, f) => sum + f.size, 0) > totalLimit)
         throw new Error("每次最多 5 个附件，合计不超过 10 MB");
       for (const file of files) {
@@ -137,17 +125,32 @@ export function useChat(
       }
       const payload = await Promise.all(files.map(encode));
       const message = text.trim() || "请分析附件";
-      const key = await submissionKey(pendingId, choice, message, payload);
-      const item = await api.send(id, choice, message, payload, key);
+      key = await submissionKey(pendingId, choice, message, payload, continueFrom);
+      const item = await api.send(id, choice, message, payload, key, continueFrom);
       acknowledge(pendingId, key);
       setRuns((prev) => (prev.some((r) => r.id === item.id) ? prev : [...prev, item]));
       onSent(item.sessionId);
     } catch (e) {
-      runtime.thread.composer.setText(text);
-      for (const file of files) await runtime.thread.composer.addAttachment(file);
+      if (e instanceof StaleContinuation && key) {
+        acknowledge(pendingId, key);
+        const history = await api.history(id).catch(() => null);
+        if (history) setRuns(history);
+        setError(
+          history
+            ? "会话已更新，未发送“继续”。请先查看最新回复。"
+            : "会话已更新，未发送“继续”。无法加载最新消息，请刷新页面。",
+        );
+        return;
+      }
+      if (!continueFrom) {
+        runtime.thread.composer.setText(text);
+        for (const file of files) await runtime.thread.composer.addAttachment(file);
+      }
       setError(
         e instanceof TypeError || e instanceof DOMException
-          ? "未收到提交确认，保留原消息重试可避免重复执行。"
+          ? continueFrom
+            ? "未收到提交确认，重新点击“继续”可使用原请求重试。"
+            : "未收到提交确认，保留原消息重试可避免重复执行。"
           : e instanceof Error
             ? e.message
             : "发送失败",

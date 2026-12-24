@@ -49,6 +49,12 @@ curl -sS "$base/submission" -H "Idempotency-Key: $key"
 - 每个会话和新会话入口各保留最近一次待确认提交。当前标签页的 sessionStorage 只保存键和请求摘要。刷新后先查回执，已提交则加载会话。未提交的正文和文件无法通过摘要还原。禁用浏览器存储时仅在页面内存中保留重试信息。
 - 首条消息按租户、用户和提交键去重，续发还限定会话。相同作用域内的同键同内容请求返回原 Run。HTTP 409 的 KEY_CONFLICT 表示同键内容不一致，SESSION_BUSY 表示会话已有其他任务运行。收到提交确认只表示请求已入库，实际结果以 Run 终态为准。
 
+### 仅续接最新中断轮次
+
+在 `POST /v1/sessions/:id/runs` 中可选传入 `{"text":"继续","continueFrom":"<中断的 Run UUID>"}`。服务端先匹配已提交的幂等回执。若是新提交，在同一事务内持有会话行锁，确认最后一轮的 ID 等于 `continueFrom` 且状态为 `INTERRUPTED` 后才创建 Run。条件失效时返回 HTTP 409 和 `{"code":"STALE_CONTINUATION"}`，不执行新任务。此时应刷新历史并由用户决定下一步。
+
+未确认时使用原请求键和相同的 `continueFrom` 重试。手动输入“继续”按普通消息处理。首发接口不接受 `continueFrom`。
+
 ## SSE 断点续传
 
 将下面的 `RUN_ID` 换成首发响应的 `id`。第一条命令读取全部可用事件。第二条命令示范已处理序号 1 后如何继续。

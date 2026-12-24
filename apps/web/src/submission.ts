@@ -16,8 +16,16 @@ export function unconfirmed(id: string) {
   }
 }
 
-export async function submissionKey(id: string, ref: string | null, text: string, files: Upload[]) {
-  const bytes = new TextEncoder().encode(JSON.stringify([id, ref, text, files]));
+export async function submissionKey(
+  id: string,
+  ref: string | null,
+  text: string,
+  files: Upload[],
+  continueFrom?: string,
+) {
+  const bytes = new TextEncoder().encode(
+    JSON.stringify([id, ref, text, files, ...(continueFrom ? [continueFrom] : [])]),
+  );
   const hash = await crypto.subtle.digest("SHA-256", bytes);
   const digest = Array.from(new Uint8Array(hash), (v) => v.toString(16).padStart(2, "0")).join("");
   const previous = unconfirmed(id);

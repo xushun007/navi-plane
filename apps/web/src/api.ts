@@ -9,10 +9,13 @@ import {
   type Upload,
 } from "@navi/protocol";
 
+export class StaleContinuation extends Error {}
+
 async function request(path: string, init?: RequestInit): Promise<unknown> {
   const response = await fetch(`/v1/${path}`, init);
   if (response.status === 409) {
     const body = submissionConflict.parse(await response.json());
+    if (body.code === "STALE_CONTINUATION") throw new StaleContinuation();
     throw new Error(
       body.code === "KEY_CONFLICT"
         ? "重试内容与原请求不一致，请核对消息和附件。"
@@ -35,9 +38,16 @@ export const api = {
         cache: "no-store",
       }),
     ),
-  send: async (id: string, ref: string | null, text: string, files: Upload[], key: string) => {
+  send: async (
+    id: string,
+    ref: string | null,
+    text: string,
+    files: Upload[],
+    key: string,
+    continueFrom?: string,
+  ) => {
     const path = id ? `sessions/${id}/runs` : "runs";
-    const body = JSON.stringify(id ? { text, files } : { ref, text, files });
+    const body = JSON.stringify(id ? { text, files, continueFrom } : { ref, text, files });
     const post = () =>
       request(path, {
         method: "POST",
