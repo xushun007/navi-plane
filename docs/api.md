@@ -27,6 +27,7 @@ curl -sS "$base/submission" -H "Idempotency-Key: $key"
 
 | 接口 | 用途 |
 | --- | --- |
+| GET /v1/me | 获取当前身份的 tenantId 和 ownerId |
 | GET /v1/runtimes | 查询固定实例池的实时状态 |
 | GET /v1/capabilities | 查询当前模型的名称及 ref，配置缺失时 target 为 null |
 | GET / POST /v1/sessions | 列出或创建会话。提交 `{"ref":"<target.ref>"}` 绑定当前模型，省略 ref 使用离线演示 |
