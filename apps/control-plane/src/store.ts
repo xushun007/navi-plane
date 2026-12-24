@@ -5,6 +5,7 @@ import {
   answerPreview,
   contextWindow,
   execution,
+  fileInfo,
   type Run,
   run,
   runEvent,
@@ -40,6 +41,7 @@ await client.begin(async (tx) => {
     "012.sql",
     "013.sql",
     "014.sql",
+    "015.sql",
   ])
     await tx.unsafe(await readFile(new URL(file, import.meta.url), "utf8"));
 });
@@ -389,3 +391,40 @@ export const eventPage = async (actor: Principal, id: string, after: number) => 
     runEvent.parse({ ...row.payload, runId: row.runId, sequence: row.sequence }),
   );
 };
+
+// Only the original output can anchor a history. Revisions never modify the run
+// transcript or the SDK's view of an earlier tool result.
+export function versions(
+  actor: Principal,
+  sessionId: string,
+  fileId: string,
+  edit?: { baseId: string; content: string },
+) {
+  return db.transaction(async (tx) => {
+    const [root] = await tx.execute(sql`
+      SELECT item AS metadata, f.run_id FROM run_files f
+      JOIN runs r ON r.id=f.run_id JOIN sessions s ON s.id=r."sessionId"
+      CROSS JOIN LATERAL jsonb_array_elements(r.files) item
+      WHERE f.id=${fileId} AND s.id=${sessionId} AND ${visible(actor)}
+        AND item->>'id'=f.id::text AND item->>'kind'='output'
+        AND lower(right(f.name,5))='.html' AND r.status='SUCCEEDED'
+      ${edit ? sql`FOR UPDATE OF f` : sql``}`);
+    if (!root) return null;
+    const original = fileInfo.parse(root.metadata);
+    const rows = await tx.execute(sql`
+      SELECT f.id,f.name,octet_length(f.data) AS bytes,'output' AS kind,v.sha256
+      FROM html_revisions v JOIN run_files f ON f.id=v.file_id
+      WHERE v.original=${fileId} ORDER BY v.version`);
+    const files = [original, ...rows.map((row) => fileInfo.parse(row))];
+    if (!edit) return files;
+    const next = prepareFile(original.name, Buffer.from(edit.content), "output");
+    const latest = files.at(-1);
+    // A retry after a lost acknowledgement can observe its own committed content.
+    if (latest?.sha256 === next.info.sha256) return files;
+    if (latest?.id !== edit.baseId) return "conflict";
+    await insertFiles(tx, String(root.run_id), [next]);
+    await tx.execute(sql`INSERT INTO html_revisions(original,version,file_id,sha256)
+      VALUES (${fileId},${files.length + 1},${next.info.id},${next.info.sha256})`);
+    return [...files, next.info];
+  });
+}

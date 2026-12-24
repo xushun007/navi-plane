@@ -71,3 +71,9 @@ export const step = z.object({
   characters: z.number().int().nonnegative().optional(),
 });
 export type Step = z.infer<typeof step>;
+
+export const htmlEdit = z.strictObject({
+  baseId: z.uuid(),
+  content: artifact.shape.content.refine((value) => !/\p{Cs}/u.test(value) && !!value.trim()),
+});
+export const htmlVersions = z.array(fileInfo).min(1);

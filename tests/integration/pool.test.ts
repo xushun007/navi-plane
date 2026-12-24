@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { gunzipSync } from "node:zlib";
 import { expect, it } from "vitest";
-import { capabilities, run, session } from "../../packages/protocol/src/index.ts";
+import { capabilities, htmlVersions, run, session } from "../../packages/protocol/src/index.ts";
 import { messagesFixture } from "../fixtures/messages.ts";
 
 async function port(server: Server = createServer()) {
@@ -287,6 +287,30 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       expect(file.headers.get("x-content-type-options")).toBe("nosniff");
       expect(await file.text()).toBe("<!doctype html><h1>月报 42</h1>");
       expect((await download(one)).status).toBe(404);
+      const versions = (id: string) => `${base}/sessions/${id}/files/${output.id}/versions`;
+      const edit = (content: string, baseId = output.id, id = two) =>
+        fetch(versions(id), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ baseId, content }),
+        });
+      expect((await fetch(versions(one))).status).toBe(404);
+      expect((await edit("private", output.id, one)).status).toBe(404);
+      expect((await edit(" ")).status).toBe(400);
+      const attempts = await Promise.all([edit("<p>版本甲</p>"), edit("<p>版本乙</p>")]);
+      expect(attempts.map((r) => r.status).sort()).toEqual([200, 409]);
+      const revisions = htmlVersions.parse(await (await fetch(versions(two))).json());
+      expect(revisions).toHaveLength(2);
+      expect(revisions[0]).toEqual(output);
+      const current = revisions[1];
+      if (!current) throw new Error("Missing revision");
+      const revised = await (await fetch(`${base}/sessions/${two}/files/${current.id}`)).text();
+      expect(revised).toBe(attempts[0]?.ok ? "<p>版本甲</p>" : "<p>版本乙</p>");
+      expect(await (await edit(revised)).json()).toEqual(revisions);
+      expect(await (await download(two)).text()).toBe("<!doctype html><h1>月报 42</h1>");
+      expect(await (await edit("<!doctype html><h1>月报 42</h1>", current.id)).json()).toHaveLength(
+        3,
+      );
       for (const secret of [
         env.AGENT_TOKEN,
         env.MODEL_API_KEY,

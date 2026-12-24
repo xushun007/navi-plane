@@ -2,6 +2,7 @@ import {
   bodyLimit,
   feedback,
   firstPrompt,
+  htmlEdit,
   identity,
   sessionPrompt,
   traceLink,
@@ -23,6 +24,7 @@ import {
   receipt,
   saveFeedback,
   submit,
+  versions,
 } from "./store.ts";
 
 export const app = Fastify({
@@ -98,6 +100,22 @@ app.post("/v1/sessions/:id/runs", async (req, reply) => {
   req.log.info({ runId: submitted.data.id, sessionId: submitted.data.sessionId }, "run.accepted");
   return submitted.data;
 });
+const fileParams = params.extend({ fileId: z.uuid() });
+const versionPath = "/v1/sessions/:id/files/:fileId/versions";
+app.get(versionPath, async (req, reply) => {
+  const { id, fileId } = fileParams.parse(req.params);
+  const files = await versions(req.principal, id, fileId);
+  if (!files) return reply.code(404).send();
+  return reply.header("Cache-Control", "no-store").send(files);
+});
+app.post(versionPath, async (req, reply) => {
+  const { id, fileId } = fileParams.parse(req.params);
+  const files = await versions(req.principal, id, fileId, htmlEdit.parse(req.body));
+  if (!files) return reply.code(404).send();
+  if (files === "conflict") return reply.code(409).send({ code: "STALE_VERSION" });
+  return files;
+});
+
 app.get("/v1/sessions/:id/files/:fileId", async (req, reply) => {
   const { id, fileId } = params.extend({ fileId: z.uuid() }).parse(req.params);
   const file = await download(req.principal, id, fileId);
