@@ -6,8 +6,9 @@ import {
 import { extensions, fileError, type Run, type Upload } from "@navi/protocol";
 import { Check, CircleAlert, Download, FileText, LoaderCircle, Paperclip, X } from "lucide-react";
 import { useEffect, useState } from "react";
-import { HtmlArtifact } from "./HtmlArtifact";
+import { PreviewCard } from "./PreviewCard";
 import { ProjectCard } from "./ProjectViewer";
+import { isMarkdown } from "./readSource";
 import "./files.css";
 
 export const attachments: AttachmentAdapter = {
@@ -102,8 +103,8 @@ export function Files({ run, kind }: { run: Run; kind: "input" | "output" }) {
       {kind === "output" && <ProjectCard files={files} sessionId={run.sessionId} />}
       {files.map((file) => {
         const href = `/v1/sessions/${run.sessionId}/files/${file.id}`;
-        if (kind === "output" && /\.html$/i.test(file.name))
-          return <HtmlArtifact key={file.id} file={file} href={href} size={size(file.bytes)} />;
+        if (isMarkdown(file.name) || (kind === "output" && /\.html$/i.test(file.name)))
+          return <PreviewCard key={file.id} file={file} href={href} size={size(file.bytes)} />;
         return (
           <a
             key={file.id}

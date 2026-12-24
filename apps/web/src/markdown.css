@@ -119,3 +119,13 @@
 .markdown > :last-child {
   margin-bottom: 0;
 }
+.artifact-dialog .markdown-document {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  margin: 0;
+  padding: clamp(16px, 4vw, 44px);
+  text-align: left;
+  background: white;
+  color: #202c40;
+}

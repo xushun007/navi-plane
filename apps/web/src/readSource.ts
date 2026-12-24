@@ -13,3 +13,5 @@ export async function readSource(file: FileInfo, href: string, signal: AbortSign
   if (hash !== file.sha256) throw new Error("File integrity check failed");
   return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
 }
+
+export const isMarkdown = (name: string) => /\.(md|markdown)$/i.test(name);

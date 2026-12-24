@@ -1,6 +1,8 @@
 import type { FileInfo } from "@navi/protocol";
 import { createContext, type ReactNode, useCallback, useContext, useState } from "react";
+import { MarkdownViewer } from "./MarkdownViewer";
 import { ProjectViewer } from "./ProjectViewer";
+import { isMarkdown } from "./readSource";
 import { VersionViewer } from "./VersionViewer";
 
 type Document = { file: FileInfo; href: string; project?: FileInfo[] };
@@ -66,7 +68,15 @@ export function ArtifactWorkspace({ children }: { children: ReactNode }) {
       >
         <Selection.Provider value={selection}>{children}</Selection.Provider>
       </Panel.Provider>
-      {document?.project ? (
+      {document && isMarkdown(document.file.name) ? (
+        <MarkdownViewer
+          key={document.file.id}
+          {...document}
+          close={close}
+          minimized={minimized}
+          minimize={() => minimize(true)}
+        />
+      ) : document?.project ? (
         <ProjectViewer
           key={document.file.id}
           file={document.file}

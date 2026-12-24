@@ -4,19 +4,27 @@ import { expect, type Page, test } from "@playwright/test";
 
 test.use({ channel: "chrome", baseURL: process.env.NAVI_E2E_URL ?? "http://127.0.0.1:4173" });
 
-async function openProject(page: Page, sources: Record<string, string>, corrupt = false) {
+async function showFiles(
+  page: Page,
+  sources: Record<string, string>,
+  corrupt = false,
+  kind = "output",
+) {
   const sessionId = crypto.randomUUID();
   const files = Object.entries(sources).map(([name, text]) => ({
     name,
     id: crypto.randomUUID(),
     bytes: Buffer.byteLength(text),
     sha256: createHash("sha256").update(text).digest("hex"),
-    kind: "output",
+    kind,
   }));
   for (const file of files)
     await page.route(`**/v1/sessions/${sessionId}/files/${file.id}`, (route) => {
-      const body = corrupt && file.name === "app.js" ? "invalid" : sources[file.name];
-      if (file.name === "app.js") corrupt = false;
+      const body =
+        corrupt && (file.name === "app.js" || file.name === "readme.md")
+          ? "invalid"
+          : sources[file.name];
+      if (file.name === "app.js" || file.name === "readme.md") corrupt = false;
       return route.fulfill({ body });
     });
   await page.route("**/v1/sessions", (route) =>
@@ -40,6 +48,9 @@ async function openProject(page: Page, sources: Record<string, string>, corrupt 
     }),
   );
   await page.goto(`/#${sessionId}`);
+}
+async function openProject(page: Page, sources: Record<string, string>, corrupt = false) {
+  await showFiles(page, sources, corrupt);
   await page.getByRole("button", { name: /预览项目/ }).click();
   return page.getByRole("dialog", { name: "项目预览" });
 }
@@ -113,3 +124,40 @@ test("keeps unsupported React projects available as source", async ({ page }) =>
   await expect(dialog.getByRole("region", { name: "项目源码" })).toBeVisible();
   await expect(dialog.locator("iframe")).toHaveCount(0);
 });
+
+for (const kind of ["input", "output"])
+  test(`opens ${kind} Markdown safely with original source and download`, async ({ page }) => {
+    if (kind === "input") await page.setViewportSize({ width: 390, height: 844 });
+    const source = [
+      "## 标题预览测试",
+      "",
+      "**加粗**",
+      "",
+      "| 名称 | 数量 |",
+      "| --- | ---: |",
+      "| 苹果 | 12 |",
+      "",
+      "```js",
+      "console.log('hello preview');",
+      "```",
+      "",
+      "![remote](https://example.org/tracker)",
+      "",
+      "<script>alert(1)</script>",
+    ].join("\n");
+    await showFiles(page, { "readme.md": source }, true, kind);
+    await page.getByRole("button", { name: /readme.md.*预览/ }).click();
+    const dialog = page.getByRole("dialog", { name: "readme.md" });
+    await expect(dialog.getByRole("alert")).toBeVisible();
+    await dialog.getByRole("button", { name: "重试" }).click();
+    await expect(dialog.getByRole("heading", { name: "标题预览测试" })).toBeVisible();
+    await expect(dialog.getByRole("cell", { name: "苹果" })).toBeVisible();
+    await expect(dialog.locator("pre code")).toContainText("hello preview");
+    await expect(dialog.locator("script,img")).toHaveCount(0);
+    await dialog.getByRole("button", { name: "源码" }).click();
+    expect(await dialog.locator("pre").textContent()).toBe(source);
+    await dialog.getByRole("button", { name: "返回预览" }).click();
+    const download = page.waitForEvent("download");
+    await dialog.getByRole("link", { name: "下载 readme.md" }).click();
+    expect(await readFile(await (await download).path(), "utf8")).toBe(source);
+  });
