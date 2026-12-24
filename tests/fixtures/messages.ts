@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-export function messagesFixture() {
+export function messagesFixture(beforeReply?: (index: number) => Promise<void>) {
   const requests: string[] = [];
   const server = createServer(async (req, res) => {
     let raw = "";
@@ -25,6 +25,7 @@ export function messagesFixture() {
         usage: { input_tokens: 10, output_tokens: 0 },
       },
     });
+    if (beforeReply) await beforeReply(requests.length - 1);
     if (raw.includes("file-request") && !raw.includes("toolu_001")) {
       event("content_block_start", {
         index: 0,
