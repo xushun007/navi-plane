@@ -40,8 +40,10 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
     const children: ChildProcess[] = [];
     // Hold the first response after message_start so the agent dies during a real model call.
     const gate = new AbortController();
+    const stall = new AbortController();
     const { server, requests } = messagesFixture(async (index) => {
       if (index === 0) await once(gate.signal, "abort");
+      if (index === 3 && !stall.signal.aborted) await once(stall.signal, "abort");
     });
     const reservations = [createServer(), createServer()];
     try {
@@ -92,6 +94,8 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       const original = startAgent();
       start("control-plane", {
         DATABASE_URL: database,
+        RUN_IDLE_TIMEOUT_MS: "5000",
+        RUN_TOTAL_TIMEOUT_MS: "0",
         CONTROL_PORT: String(control),
         AGENT_URL: `http://127.0.0.1:${agent}`,
       });
@@ -132,7 +136,37 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       expect(resumed).toContain("复述项目编号");
       expect.soft(continued.split(prompt).length - 1, "recovered prompt count").toBe(1);
       expect.soft(resumed.split(prompt).length - 1, "native resume prompt count").toBe(1);
+
+      // Stall an intermediate turn to exercise the real HTTP idle timer and resume.
+      const middle = randomUUID();
+      const stalled = run.parse(await api(path, { text: middle }));
+      await status(stalled.id, "INTERRUPTED");
+      stall.abort();
+      const history = run.array().parse(await api(path));
+      expect(history.at(-1)?.failure).toBe("idle_timeout");
+      const next = run.parse(await api(path, { text: "接上刚才的消息" }));
+      await status(next.id, "SUCCEEDED");
+      expect(requests).toHaveLength(5);
+      const context = messages(requests[4]);
+      expect(context.split(middle)).toHaveLength(2);
+      expect(context.split(prompt)).toHaveLength(2);
+      expect(context).toContain("复述项目编号");
+
+      // Remove just the isolated fixture's SDK records to test database-only recovery.
+      await rm(join(root, first.sessionId, ".claude", "projects"), {
+        recursive: true,
+        force: true,
+      });
+      const recovered = run.parse(await api(path, { text: "历史还在吗" }));
+      await status(recovered.id, "SUCCEEDED");
+      expect(requests).toHaveLength(6);
+      const rebuilt = messages(requests[5]);
+      expect(rebuilt.split(prompt)).toHaveLength(2);
+      expect(rebuilt.split(middle)).toHaveLength(2);
+      expect(rebuilt).toContain("hello world");
+      expect(rebuilt).not.toContain("provider-summary");
     } finally {
+      stall.abort();
       gate.abort();
       for (const socket of reservations) if (socket.listening) socket.close();
       await Promise.all(children.map(kill));

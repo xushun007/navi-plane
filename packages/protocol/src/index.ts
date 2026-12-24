@@ -89,6 +89,7 @@ export const execution = prompt.extend({
 });
 export type Execution = z.infer<typeof execution>;
 export const agentEvent = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("tool.progress") }),
   z.object({ type: z.literal("trace"), trace: traceRef }),
   z.object({ type: z.literal("thinking"), timing }),
   z.object({ type: z.literal("thinking.delta"), text: z.string().min(1) }),

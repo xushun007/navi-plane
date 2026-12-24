@@ -114,7 +114,7 @@ it.each(["cancel", "lease"])("keeps %s aborts distinct from timeouts", async (so
   expect(vi.getTimerCount()).toBe(0);
 });
 
-it.each(["0", "1.5", "2147483648", "invalid"])(
+it.each(["-1", "1.5", "2147483648", "invalid"])(
   "rejects invalid timer delay %s at startup",
   async (value) => {
     vi.stubEnv("RUN_TOTAL_TIMEOUT_MS", value);
@@ -137,5 +137,21 @@ it("rejects a buffered completion if idle time expired during persistence", asyn
   await run.task;
   expect(store.succeed).not.toHaveBeenCalled();
   expect(store.finish).toHaveBeenCalledWith(lease, "INTERRUPTED", "idle_timeout");
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("keeps a progressing tool stream alive beyond 180 seconds without a total budget", async () => {
+  vi.stubEnv("RUN_IDLE_TIMEOUT_MS", "300000");
+  vi.stubEnv("RUN_TOTAL_TIMEOUT_MS", "0");
+  const run = await start();
+  for (let i = 0; i < 8; i++) {
+    await vi.advanceTimersByTimeAsync(240000);
+    await run.write('{"type":"tool.progress"}\n');
+  }
+  expect(store.finish).not.toHaveBeenCalled();
+  expect(store.append).not.toHaveBeenCalled();
+  await run.write('{"type":"delta","text":"done"}\n{"type":"done","sdkId":null}\n');
+  await run.task;
+  expect(store.succeed).toHaveBeenCalledOnce();
   expect(vi.getTimerCount()).toBe(0);
 });

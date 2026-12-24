@@ -67,6 +67,10 @@ it("streams through the installed SDK and resumes its transcript against a local
       observer,
     ))
       events.push(event);
+    expect(events.filter((e) => e.type === "tool.progress")).toEqual([{ type: "tool.progress" }]);
+    expect(events.findIndex((event) => event.type === "step")).toBeLessThan(
+      events.findIndex((event) => event.type === "tool.progress"),
+    );
     expect(observer.model).toHaveBeenCalledTimes(2);
     expect(observer.complete).toHaveBeenCalledTimes(2);
     expect(observer.complete).toHaveBeenNthCalledWith(

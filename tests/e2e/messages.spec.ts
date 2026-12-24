@@ -165,3 +165,30 @@ test("resumes from the browser cursor and ignores duplicate deltas", async ({ pa
     server.close();
   }
 });
+
+test("shows the interruption reason and retained output after reload", async ({ page }) => {
+  const sessionId = crypto.randomUUID();
+  const started = Date.now() - 300000;
+  const runs = ["idle_timeout", "total_timeout"].map((failure, index) => ({
+    id: crypto.randomUUID(),
+    sessionId,
+    started: started + index,
+    finished: Date.now(),
+    sequence: 2,
+    status: "INTERRUPTED",
+    failure,
+    text: "继续生成",
+    answer: `保留的第${index + 1}段输出`,
+  }));
+  await page.route("**/v1/sessions", (route) =>
+    route.fulfill({ json: [{ id: sessionId, title: "执行中断", target: null }] }),
+  );
+  await page.route(`**/v1/sessions/${sessionId}/runs`, (route) => route.fulfill({ json: runs }));
+  await page.goto(`/#${sessionId}`);
+  await expect(page.getByText(/长时间未收到新的生成内容/)).toBeVisible();
+  await page.reload();
+  await expect(page.getByText(/本轮已达到配置的执行时限/)).toBeVisible();
+  await expect(page.getByText("保留的第1段输出")).toBeVisible();
+  await expect(page.getByText("保留的第2段输出")).toBeVisible();
+  await expect(page.getByRole("textbox")).toBeEnabled();
+});

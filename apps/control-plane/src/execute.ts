@@ -82,6 +82,7 @@ export async function execute(lease: Lease, logger: FastifyBaseLogger) {
     let hasAnswer = false;
     for await (const event of readEvents(response.body)) {
       deadlines.onEvent();
+      if (event.type === "tool.progress") continue;
       if (event.type === "trace") {
         if (!(await attachTrace(lease, event.trace))) return;
         log = log.child({ traceId: event.trace.id });

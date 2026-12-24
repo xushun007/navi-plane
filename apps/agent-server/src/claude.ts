@@ -81,7 +81,7 @@ export async function* claude(
     for await (const message of stream) {
       if (message.type === "assistant") {
         for (const block of message.message.content) {
-          if (block.type === "tool_use" && block.name === saveName) {
+          if (block.type === "tool_use" && block.name === saveName && !calls.has(block.id)) {
             const id = randomUUID();
             calls.set(block.id, id);
             yield { type: "step", step: { id, tool: "save", status: "running" } };
@@ -106,6 +106,25 @@ export async function* claude(
         if (event.type === "message_start") {
           counts = event.message.usage;
           observer?.model?.(event.message.model || provider.model);
+        }
+        if (
+          event.type === "content_block_start" &&
+          event.content_block.type === "tool_use" &&
+          event.content_block.name === saveName &&
+          !calls.has(event.content_block.id)
+        ) {
+          const id = randomUUID();
+          calls.set(event.content_block.id, id);
+          yield { type: "step", step: { id, tool: "save", status: "running" } };
+        }
+        // A large file may stream as tool input for minutes before tool_use completes.
+        // Forward progress only. Partial arguments must never enter the event log.
+        if (
+          event.type === "content_block_delta" &&
+          event.delta.type === "input_json_delta" &&
+          event.delta.partial_json
+        ) {
+          yield { type: "tool.progress" };
         }
         if (event.type === "message_delta" && counts) {
           const u = event.usage;
