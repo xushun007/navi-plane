@@ -5,6 +5,7 @@ import { serviceLogger } from "@navi/protocol/logging";
 import Fastify from "fastify";
 import { z } from "zod";
 import { describe, loadProvider } from "./config.ts";
+import { installDrain } from "./drain.ts";
 import { execute } from "./runner.ts";
 import { initTracing } from "./tracing.ts";
 
@@ -21,13 +22,12 @@ const port = z.coerce
   .min(1)
   .max(65535)
   .parse(process.env.AGENT_PORT ?? 4312);
-let active = 0;
 const app = Fastify({ bodyLimit, ...serviceLogger("agent-server") });
 const tracing = initTracing(app.log);
 app.addHook("onClose", async () => {
   await tracing?.shutdown();
 });
-for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => void app.close());
+const runs = installDrain(app);
 app.addHook("onRequest", async (req, reply) => {
   if (req.headers.authorization !== `Bearer ${process.env.AGENT_TOKEN || "local-demo"}`)
     return reply.code(403).send();
@@ -36,7 +36,7 @@ app.get("/capabilities", async () => ({
   target: describe(loadProvider()),
   runtimeId,
   capacity,
-  active,
+  active: runs.size,
   project: tracing?.project,
 }));
 
@@ -90,14 +90,11 @@ app.post("/execute", async (req, reply) => {
   if (!parsed.success || !parsed.data.runId) return reply.code(400).send();
 
   if (parsed.data.runtimeId !== runtimeId) return reply.code(409).send();
-  if (active >= capacity) return reply.code(429).send();
+  if (runs.size >= capacity) return reply.code(429).send();
   const controller = new AbortController();
   reply.raw.once("close", () => controller.abort());
   const stream = Readable.from(events(parsed.data, controller));
-  active++;
-  stream.once("close", () => {
-    active--;
-  });
+  runs.track(controller, stream);
   return reply.type("application/x-ndjson").send(stream);
 });
 await app.listen({ host: process.env.HOST || "127.0.0.1", port });

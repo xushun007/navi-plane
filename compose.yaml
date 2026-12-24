@@ -13,9 +13,13 @@ services:
       retries: 20
   agent: &agent
     build: .
-    command: pnpm --filter @navi/agent-server dev
+    init: true
+    working_dir: /app/apps/agent-server
+    command: ["node", "--import", "tsx", "src/index.ts"]
+    stop_grace_period: 195s
     volumes: [sdkdata:/app/apps/agent-server/.local]
     environment:
+      AGENT_DRAIN_MS: ${AGENT_DRAIN_MS:-180000}
       AGENT_CAPACITY: ${AGENT_CAPACITY:-4}
       MODEL_BASE_URL: ${MODEL_BASE_URL:-}
       MODEL_PRICING: ${MODEL_PRICING:-}
