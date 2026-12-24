@@ -13,6 +13,8 @@
     "@codesandbox/sandpack-react": "^2.20.0",
     "@navi/protocol": "workspace:*",
     "@radix-ui/react-slot": "^1.5.4",
+    "acorn": "^8.19.2",
+    "acorn-walk": "^8.3.5",
     "class-variance-authority": "^0.7.1",
     "fflate": "^0.8.4",
     "lucide-react": "^1.95.0",
@@ -21,6 +23,10 @@
     "react-dom": "^19.3.1",
     "remark-breaks": "^4.0.0",
     "remark-gfm": "^4.0.1",
+    "sucrase": "^3.35.1",
     "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
   }
 }
