@@ -30,3 +30,13 @@ Agent Server 启动 SDK 前调用 [prepareWorkspace](../apps/agent-server/src/wo
 ## 验证
 
 运行 `pnpm test` 检查目录复用、权限、路径拒绝与 SDK 续接。使用专用 PostgreSQL 测试库运行 [pnpm test:pool](development.md#运行数据库集成测试)，验证强杀实例后其他实例能恢复正确历史。两组测试使用安装的 Claude Agent SDK 和本地 Messages 模拟服务。
+
+### 跨实例文件验收（T03、T06）
+
+[实例池测试](../tests/integration/pool.test.ts) 在同一台主机上启动两个独立的 Agent Server，共用临时 `NAVI_DATA_DIR`。控制面连接专用测试数据库，模型请求与 Langfuse 上报均指向本地模拟服务。
+
+1. 两个 Session 并发完成第一轮，分别落在不同 Runtime。测试从各自 SDK 历史中找到本轮用户消息，核对记录的 `cwd` 与对应 Session 的工作目录一致。
+2. 测试程序在这两个目录中并发独占创建 `marker.txt`，分别写入各自的 Session ID，再读取并比对内容。
+3. 强杀第一个 Session 所在的 Runtime。另一实例续接时，测试分别检查模型请求中的对话历史和本轮 SDK 记录的工作目录，并确认两个文件都保留了原内容。
+
+文件由测试程序读写，模型仅可调用已授权的制品工具。此用例验证同机共享存储上的目录选择与文件保留，未验证跨主机挂载、恶意进程隔离或模型自由读写文件。检查依赖当前 SDK 的 JSONL 历史格式，升级 SDK 时需复核。
