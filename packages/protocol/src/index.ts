@@ -32,7 +32,23 @@ export const traceRef = z.object({
   project: z.string().regex(/^[0-9a-f]{64}$/),
 });
 export const traceLink = z.object({ url: z.url({ protocol: /^https?$/ }) });
+// Only counts and the recovery method can leave the Agent. No prompt or SDK path.
+export const contextReport = z.strictObject({
+  source: z.enum(["new", "sdk", "sdk+postgres", "postgres"]),
+  priorTurns: count,
+  missingTurns: count,
+  recoveredTurns: count,
+  omittedTurns: count,
+  truncatedAnswers: count,
+  transcriptMissing: z.boolean(),
+  lastInputTokens: count.optional(),
+  compaction: z
+    .strictObject({ trigger: z.enum(["auto", "manual"]), before: count, after: count.optional() })
+    .optional(),
+});
+export type ContextReport = z.infer<typeof contextReport>;
 export const run = z.object({
+  context: contextReport.nullable().default(null),
   trace: traceRef.nullable().default(null),
   runtimeId: z.uuid().nullable().default(null),
   id: z.uuid(),
@@ -89,6 +105,7 @@ export const execution = prompt.extend({
 });
 export type Execution = z.infer<typeof execution>;
 export const agentEvent = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("context"), context: contextReport }),
   z.object({ type: z.literal("tool.progress") }),
   z.object({ type: z.literal("trace"), trace: traceRef }),
   z.object({ type: z.literal("thinking"), timing }),

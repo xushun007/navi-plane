@@ -38,6 +38,7 @@ await client.begin(async (tx) => {
     "010.sql",
     "011.sql",
     "012.sql",
+    "014.sql",
   ])
     await tx.unsafe(await readFile(new URL(file, import.meta.url), "utf8"));
 });
@@ -191,6 +192,12 @@ export const getRun = async (actor: Principal, id: string) => {
   const [row] = await db.execute(sql`SELECT * FROM runs WHERE id=${id} AND ${visibleRun(actor)}`);
   return row ? run.parse(row) : undefined;
 };
+export async function updateContext(lease: Lease, context: NonNullable<Run["context"]>) {
+  const rows = await db.execute(
+    sql`UPDATE runs SET context=${JSON.stringify(context)}::jsonb,sequence=sequence+1 WHERE ${owned(lease)} AND dispatched RETURNING id`,
+  );
+  return rows.length === 1;
+}
 export async function attachTrace(lease: Lease, trace: NonNullable<Run["trace"]>) {
   const rows = await db.execute(
     sql`UPDATE runs SET trace=${JSON.stringify(trace)}::jsonb,sequence=sequence+1 WHERE ${owned(lease)} AND dispatched AND trace IS NULL RETURNING id`,

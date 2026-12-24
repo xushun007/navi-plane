@@ -46,6 +46,17 @@ for (const width of [1360, 390]) {
     };
     const end = {
       ...start,
+      context: {
+        source: "sdk+postgres",
+        priorTurns: 8,
+        missingTurns: 2,
+        recoveredTurns: 2,
+        omittedTurns: 0,
+        truncatedAnswers: 0,
+        transcriptMissing: false,
+        lastInputTokens: 349,
+        compaction: { trigger: "auto", before: 1600, after: 800 },
+      },
       trace: { id: "a".repeat(32), project: "b".repeat(64) },
       usage: { input: 349, output: 578, read: 0, write: 0, cost: null },
       answer,
@@ -103,6 +114,10 @@ for (const width of [1360, 390]) {
     await copy.click();
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(answer);
     await page.locator('[aria-controls="execution-info"]').click();
+    const context = page.getByRole("region", { name: "本轮上下文" });
+    await expect(context).toContainText("历史 8 轮 · 补入 2 轮");
+    await expect(context).toContainText("最近一次调用输入 349 tokens");
+    await expect(context).toContainText("自动压缩前");
     await expect(page.getByRole("link", { name: /Langfuse/ })).toHaveAttribute(
       "href",
       `/v1/runs/${id}/trace`,

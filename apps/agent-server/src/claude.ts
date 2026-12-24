@@ -41,6 +41,8 @@ export async function* claude(
   const { home, cwd, config } = await prepareWorkspace(input.sessionId, abortController.signal);
   const { prompt, resume, stats } = await resolveContext(input, config);
   observer?.context?.(stats);
+  let report = stats;
+  yield { type: "context", context: report };
   const { files, server } = fileTool(abortController.signal);
   const calls = new Map<string, string>();
   const stream = query({
@@ -79,6 +81,11 @@ export async function* claude(
   let thinkingIndex: number | undefined;
   try {
     for await (const message of stream) {
+      if (message.type === "system" && message.subtype === "compact_boundary") {
+        const { trigger, pre_tokens, post_tokens } = message.compact_metadata;
+        report = { ...report, compaction: { trigger, before: pre_tokens, after: post_tokens } };
+        yield { type: "context", context: report };
+      }
       if (message.type === "assistant") {
         for (const block of message.message.content) {
           if (block.type === "tool_use" && block.name === saveName && !calls.has(block.id)) {
@@ -137,7 +144,13 @@ export async function* claude(
           };
         }
         if (event.type === "message_stop" && counts) {
-          observer?.complete?.(summarize(counts, provider.pricing));
+          const usage = summarize(counts, provider.pricing);
+          observer?.complete?.(usage);
+          const lastInputTokens = usage.input + usage.read + usage.write;
+          if (report.lastInputTokens !== lastInputTokens) {
+            report = { ...report, lastInputTokens };
+            yield { type: "context", context: report };
+          }
           counts = undefined;
         }
         if (event.type === "content_block_start" && event.content_block.type === "thinking") {

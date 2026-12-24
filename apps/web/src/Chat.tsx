@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "./Button";
+import { ContextDetails } from "./ContextReport";
 import { FilePicker, PendingFiles } from "./Files";
 import { Message } from "./Message";
 import { Hero } from "./Plane";
@@ -115,6 +116,7 @@ export function Chat({ id, pendingId, details, onSent, target, configured }: Pro
                     tokens
                   </p>
                 )}
+                {latest.context && <ContextDetails report={latest.context} />}
                 Session ID<code>{id}</code>Run ID
                 <code>{latest.id}</code>
                 {latest.trace && (

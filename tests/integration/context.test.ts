@@ -143,6 +143,12 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       await status(stalled.id, "INTERRUPTED");
       stall.abort();
       const history = run.array().parse(await api(path));
+      expect(history[1].context).toMatchObject({
+        source: "postgres",
+        recoveredTurns: 1,
+        lastInputTokens: 10,
+      });
+      expect(history[2].context).toMatchObject({ source: "sdk", recoveredTurns: 0 });
       expect(history.at(-1)?.failure).toBe("idle_timeout");
       const next = run.parse(await api(path, { text: "接上刚才的消息" }));
       await status(next.id, "SUCCEEDED");
@@ -165,6 +171,15 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       expect(rebuilt.split(middle)).toHaveLength(2);
       expect(rebuilt).toContain("hello world");
       expect(rebuilt).not.toContain("provider-summary");
+      const updated = run.array().parse(await api(path));
+      expect(updated[4].context).toMatchObject({ source: "sdk+postgres", missingTurns: 1 });
+      expect(updated[5].context).toMatchObject({
+        source: "postgres",
+        transcriptMissing: true,
+        recoveredTurns: 5,
+      });
+      const replay = await fetch(`${base}/runs/${recovered.id}/events`);
+      expect(await replay.text()).toContain('"transcriptMissing":true');
     } finally {
       stall.abort();
       gate.abort();
