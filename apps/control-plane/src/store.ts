@@ -2,6 +2,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import type { Artifact, FileInfo, Step, Upload } from "@navi/protocol";
 import {
+  answerPreview,
+  contextWindow,
   execution,
   type Run,
   run,
@@ -35,6 +37,7 @@ await client.begin(async (tx) => {
     "009.sql",
     "010.sql",
     "011.sql",
+    "012.sql",
   ])
     await tx.unsafe(await readFile(new URL(file, import.meta.url), "utf8"));
 });
@@ -59,6 +62,27 @@ export async function claim(id?: string): Promise<Lease | undefined> {
  ) UPDATE runs r SET fence=fence+1,lease_until=${deadline}
  FROM candidate WHERE r.id=candidate.id RETURNING r.id,r.fence::text`);
   if (row) return { id: String(row.id), fence: String(row.fence) };
+}
+
+// Keep the first turn and the newest turns in both windows. Gaps in old
+// sessions may precede many successful SDK forks. Never select private reasoning.
+async function contextFor(sessionId: string) {
+  const rows = await client`WITH prior AS (
+    SELECT id,started,status <> 'SUCCEEDED' AND NOT context_handled AS gap
+    FROM runs WHERE "sessionId"=${sessionId} AND status <> 'RUNNING'
+  ), numbered AS (
+    SELECT id,gap,row_number() OVER w AS turn,count(*) FILTER (WHERE gap) OVER w AS gap_number,
+      count(*) OVER () AS total,count(*) FILTER (WHERE gap) OVER () AS gaps
+    FROM prior WINDOW w AS (ORDER BY started,id)
+  )
+  SELECT n.total::int,n.gaps::int,n.turn::int,n.gap,r.status,r.text,
+    CASE WHEN r.status='SUCCEEDED' THEN left(r.answer,${answerPreview}) END AS answer,
+    r.status='SUCCEEDED' AND length(r.answer)>${answerPreview} AS truncated
+  FROM numbered n JOIN runs r ON r.id=n.id
+  WHERE n.turn=1 OR n.turn>n.total-${contextWindow - 1}
+     OR (n.gap AND (n.gap_number=1 OR n.gap_number>n.gaps-${contextWindow - 1}))
+  ORDER BY n.turn`;
+  return { total: rows[0]?.total ?? 0, gaps: rows[0]?.gaps ?? 0, turns: rows };
 }
 
 export async function loadInput(lease: Lease) {
@@ -90,6 +114,7 @@ export async function loadInput(lease: Lease) {
     files,
     target: row.target,
     resume: row.sdk_id,
+    history: row.target ? await contextFor(data.sessionId) : undefined,
   });
 }
 // Serialize only the database reservation. Never hold a lock across network I/O.
@@ -304,8 +329,13 @@ export async function succeed(
       sql`UPDATE runs SET status='SUCCEEDED',files=files || ${JSON.stringify(outputs.map((output) => output.info))}::jsonb,usage=${usage ? JSON.stringify(usage) : null}::jsonb,finished=${now},sequence=sequence+1 WHERE ${owned(lease)} RETURNING "sessionId"`,
     );
     if (completed) await insertFiles(tx, lease.id, outputs);
-    if (completed && sdkId)
+    if (completed && sdkId) {
       await tx.execute(sql`UPDATE sessions SET sdk_id=${sdkId} WHERE id=${completed.sessionId}`);
+      // The unique active Run and transaction fence publication together.
+      await tx.execute(sql`UPDATE runs SET context_handled=true
+        WHERE "sessionId"=${completed.sessionId} AND status IN ('INTERRUPTED','FAILED','CANCELLED')
+        AND NOT context_handled`);
+    }
     return Boolean(completed);
   });
 }

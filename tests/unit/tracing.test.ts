@@ -34,6 +34,15 @@ it.each([false, true])("exports Langfuse observations with capture=%s", async (c
       resume: null,
       text: "private-prompt",
     });
+    run?.context({
+      source: "sdk+postgres",
+      priorTurns: 5,
+      missingTurns: 2,
+      recoveredTurns: 2,
+      omittedTurns: 0,
+      truncatedAnswers: 0,
+      transcriptMissing: false,
+    });
     run?.model("fixture-model");
     for (const status of ["running", "success"] as const)
       run?.record({ type: "step", step: { id, tool: "save", status, name: "private-name.txt" } });
@@ -55,6 +64,8 @@ it.each([false, true])("exports Langfuse observations with capture=%s", async (c
       id,
       "fixture-model",
       "generation",
+      "sdk+postgres",
+      "recoveredTurns",
       "navi.run",
       "usage_details",
       "20",

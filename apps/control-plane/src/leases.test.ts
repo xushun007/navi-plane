@@ -67,6 +67,58 @@ describe.skipIf(!url)("PostgreSQL run leases", () => {
     await store.finish(next, "INTERRUPTED");
     expect((await store.getRun(localPrincipal, id))?.status).toBe("INTERRUPTED");
   });
+  it("publishes missing context only with a fenced SDK success and repairs legacy forks", async () => {
+    const target = { model: "fixture", ref: "e".repeat(64) };
+    const parent = await store.createSession(localPrincipal, target);
+    async function begin(text: string) {
+      const result = await store.submit(localPrincipal, parent.id, text, randomUUID());
+      if (!result || typeof result === "string") throw new Error("Missing run");
+      const lease = await store.claim(result.data.id);
+      if (!lease) throw new Error("Missing lease");
+      return lease;
+    }
+    const original = await begin("first user request");
+    await store.append(original, "partial output", "delta");
+    await store.append(original, "private reasoning", "thinking.delta");
+    await store.finish(original, "INTERRUPTED");
+    const retry = await begin("continue");
+    const input = await store.loadInput(retry);
+    expect(input?.history).toMatchObject({
+      total: 1,
+      gaps: 1,
+      turns: [{ turn: 1, text: "first user request", answer: null, gap: true }],
+    });
+    expect(JSON.stringify(input)).not.toMatch(/partial output|private reasoning/);
+    await expire(retry.id);
+    expect(await store.succeed(retry, randomUUID())).toBe(false);
+    const replacement = await store.claim(retry.id);
+    if (!replacement) throw new Error("Missing replacement");
+    expect((await store.loadInput(replacement))?.history).toEqual(input?.history);
+    const pointer = randomUUID();
+    await store.append(replacement, "published", "delta");
+    expect(await store.succeed(replacement, pointer)).toBe(true);
+    const next = await begin("what did I ask first?");
+    expect(await store.loadInput(next)).toMatchObject({
+      resume: pointer,
+      history: { total: 2, gaps: 0 },
+    });
+    // Before this migration, later SDK successes did not recover a missing first turn.
+    await sql`UPDATE runs SET context_handled=false WHERE id=${original.id}`;
+    expect(await store.loadInput(next)).toMatchObject({
+      resume: pointer,
+      history: {
+        gaps: 1,
+        turns: [
+          { text: "first user request", gap: true },
+          { answer: "published", gap: false },
+        ],
+      },
+    });
+    await store.cancelRun(localPrincipal, next.id);
+    const last = await begin("new task");
+    expect((await store.loadInput(last))?.history).toMatchObject({ gaps: 2, total: 3 });
+    await store.cancelRun(localPrincipal, last.id);
+  });
   it("rejects dispatch after cancellation", async () => {
     const id = await submit();
     const lease = await store.claim(id);

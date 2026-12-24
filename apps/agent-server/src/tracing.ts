@@ -12,6 +12,8 @@ import {
 import type { AgentEvent, Execution, Usage } from "@navi/protocol";
 import { TracerProvider } from "@opentelemetry/sdk-trace";
 
+import type { ContextStats } from "./context.ts";
+
 function config() {
   const keys = ["LANGFUSE_BASE_URL", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY"];
   const env = keys.some((k) => process.env[k] !== undefined)
@@ -122,6 +124,11 @@ function startRun(input: Execution, capture: boolean, log: TraceLogger) {
   }
   return {
     id: root.traceId,
+    context: (stats: ContextStats) =>
+      safe(() => {
+        Object.assign(metadata, stats);
+        root.update({ metadata });
+      }),
     model: (model: string) =>
       safe(() => {
         if (generation) closeGeneration("WARNING", "incomplete");
@@ -202,4 +209,6 @@ function startRun(input: Execution, capture: boolean, log: TraceLogger) {
   };
 }
 
-export type ModelObserver = Pick<ReturnType<typeof startRun>, "model" | "complete">;
+export type ModelObserver = Partial<
+  Pick<ReturnType<typeof startRun>, "model" | "complete" | "context">
+>;

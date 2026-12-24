@@ -59,7 +59,28 @@ export const submissionConflict = z.object({ code: z.enum(["KEY_CONFLICT", "SESS
 export type Session = z.infer<typeof session>;
 export type Run = z.infer<typeof run>;
 
+// Private control-to-agent data. Never include recovery text in public Run snapshots.
+export const contextWindow = 16;
+export const answerPreview = 1500;
+const historyTurn = z.object({
+  turn: z.number().int().positive(),
+  status: z.enum(["SUCCEEDED", "INTERRUPTED", "CANCELLED", "FAILED"]),
+  text: prompt.shape.text,
+  answer: z
+    .string()
+    .max(answerPreview * 2)
+    .nullable(),
+  truncated: z.boolean(),
+  gap: z.boolean(),
+});
+export const recoveryHistory = z.object({
+  total: z.number().int().nonnegative(),
+  gaps: z.number().int().nonnegative(),
+  turns: z.array(historyTurn).max(contextWindow * 2),
+});
+export type RecoveryHistory = z.infer<typeof recoveryHistory>;
 export const execution = prompt.extend({
+  history: recoveryHistory.optional(),
   runId: z.uuid().optional(),
   runtimeId: z.uuid().optional(),
   sessionId: z.uuid(),

@@ -67,7 +67,14 @@ async function* events(input: Execution, controller: AbortController) {
     if (trace && tracing)
       yield JSON.stringify({ type: "trace", trace: { id: trace.id, project: tracing.project } }) +
         "\n";
-    const stream = execute(input, controller, trace);
+    const stream = execute(input, controller, {
+      model: trace?.model,
+      complete: trace?.complete,
+      context(stats) {
+        log.info(stats, "agent.context");
+        trace?.context(stats);
+      },
+    });
     for await (const event of stream) {
       trace?.record(event);
       if (event.type === "error") log.warn({ reason: event.reason }, "agent.failed");

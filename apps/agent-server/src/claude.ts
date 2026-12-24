@@ -4,6 +4,7 @@ import { query } from "@anthropic-ai/claude-agent-sdk";
 import type { AgentEvent, Execution } from "@navi/protocol";
 import { fileTool, saveName } from "./artifacts.ts";
 import type { Provider } from "./config.ts";
+import { resolveContext } from "./context.ts";
 import type { DocumentPart } from "./extract.ts";
 import type { ModelObserver } from "./tracing.ts";
 import { summarize } from "./usage.ts";
@@ -38,10 +39,12 @@ export async function* claude(
   const key = provider.key;
   if (!key) throw new Error("Missing API key");
   const { home, cwd, config } = await prepareWorkspace(input.sessionId, abortController.signal);
+  const { prompt, resume, stats } = await resolveContext(input, config);
+  observer?.context?.(stats);
   const { files, server } = fileTool(abortController.signal);
   const calls = new Map<string, string>();
   const stream = query({
-    prompt: documents.length ? withAttachments(input.text, documents) : input.text,
+    prompt: documents.length ? withAttachments(prompt, documents) : prompt,
     options: {
       abortController,
       cwd,
@@ -66,7 +69,7 @@ export async function* claude(
       includePartialMessages: true,
       persistSession: true,
       // Only publish a new transcript after a successful turn.
-      ...(input.resume ? { resume: input.resume, forkSession: true } : {}),
+      ...(resume ? { resume, forkSession: true } : {}),
     },
   });
   let counts: Parameters<typeof summarize>[0] | undefined;
@@ -102,7 +105,7 @@ export async function* claude(
         const event = message.event;
         if (event.type === "message_start") {
           counts = event.message.usage;
-          observer?.model(event.message.model || provider.model);
+          observer?.model?.(event.message.model || provider.model);
         }
         if (event.type === "message_delta" && counts) {
           const u = event.usage;
@@ -115,7 +118,7 @@ export async function* claude(
           };
         }
         if (event.type === "message_stop" && counts) {
-          observer?.complete(summarize(counts, provider.pricing));
+          observer?.complete?.(summarize(counts, provider.pricing));
           counts = undefined;
         }
         if (event.type === "content_block_start" && event.content_block.type === "thinking") {
