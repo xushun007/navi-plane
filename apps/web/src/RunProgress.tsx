@@ -46,7 +46,7 @@ export function RunProgress({ run, disconnected }: { run: Run; disconnected: boo
   ).length;
   const failed = finished.filter((step) => step.status === "failed").length;
   return (
-    <small className="run-progress">
+    <small className={`run-progress ${run.status}`}>
       <span role="status">
         {!disconnected && <LoaderCircle size={13} className="spin" />}
         {runActivity(run, disconnected)}
