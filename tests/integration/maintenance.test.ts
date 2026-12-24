@@ -1,0 +1,125 @@
+import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  symlink,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import postgres from "postgres";
+import { expect, it, vi } from "vitest";
+import { localPrincipal } from "../../apps/control-plane/src/identity.ts";
+import { maintain } from "../../scripts/workspace.ts";
+
+const url = process.env.NAVI_TEST_DATABASE_URL;
+it.skipIf(!url)(
+  "only prunes verified, idle and superseded workspace snapshots under a session lock",
+  async () => {
+    if (!url) throw new Error("Use an isolated database");
+    const root = await mkdtemp(join(tmpdir(), "navi-maint-"));
+    vi.stubEnv("DATABASE_URL", url);
+    vi.stubEnv("NAVI_USERS", "");
+    const db = postgres(url);
+    const store = await import("../../apps/control-plane/src/store.ts");
+    try {
+      const { id } = await store.createSession(localPrincipal, null);
+      const snapshots = join(root, id, "snapshots");
+      const attempts = join(root, id, "attempts");
+      await mkdir(attempts, { recursive: true, mode: 0o700 });
+      async function version(age: number) {
+        const key = randomUUID();
+        const dir = join(snapshots, key);
+        const project = join(dir, ".claude", "projects", "test");
+        const workspace = join(dir, "workspace");
+        const file = join(project, `${key}.jsonl`);
+        await mkdir(project, { recursive: true, mode: 0o700 });
+        await mkdir(workspace, { mode: 0o700 });
+        await writeFile(file, "{}");
+        const date = new Date(Date.now() - age * 86400000);
+        for (const path of [
+          file,
+          project,
+          join(dir, ".claude", "projects"),
+          join(dir, ".claude"),
+          workspace,
+          dir,
+        ])
+          await utimes(path, date, date);
+        return key;
+      }
+      const pointer = await version(120);
+      const old = await version(90);
+      const recent = await version(2);
+      const keep = [await version(1), await version(0)];
+      const apply = () => maintain(db, root, 30, true);
+      expect((await apply()).deleted).toBe(0);
+      await db`UPDATE sessions SET sdk_id=${pointer},versioned_workspace=true WHERE id=${id}`;
+      const { stdout } = await promisify(execFile)(
+        process.execPath,
+        ["--import", "tsx", "scripts/workspace-cli.ts"],
+        {
+          env: { PATH: process.env.PATH, DATABASE_URL: url, NAVI_DATA_DIR: root },
+        },
+      );
+      expect(JSON.parse(stdout)).toMatchObject({
+        mode: "dry-run",
+        snapshotBytes: 10,
+        eligibleBytes: 2,
+        deleted: 0,
+        sessions: [{ id, eligible: [old] }],
+      });
+      expect(await readdir(snapshots)).toHaveLength(5);
+      await db.begin(async (tx) => {
+        await tx`SELECT id FROM sessions WHERE id=${id} FOR UPDATE`;
+        expect((await apply()).deleted).toBe(0);
+      });
+      const task = await store.submit(localPrincipal, id, "queued", randomUUID());
+      if (!task || typeof task === "string") throw new Error("Missing run");
+      expect((await apply()).sessions[0].reason).toBe("busy");
+      const lease = await store.claim(task.data.id);
+      if (!lease) throw new Error("Missing lease");
+      expect((await apply()).deleted).toBe(0);
+      await store.cancelRun(localPrincipal, lease.id);
+      expect((await apply()).sessions[0].reason).toBe("busy");
+      await db`UPDATE runs SET lease_until=clock_timestamp()-interval '1 second' WHERE id=${lease.id}`;
+      const leftover = join(attempts, "run-scratch");
+      await mkdir(leftover);
+      await writeFile(join(leftover, "state"), "in use");
+      expect(await apply()).toMatchObject({ deleted: 0, attemptBytes: 6 });
+      await rm(leftover, { recursive: true });
+      const link = join(snapshots, old, "workspace", "outside");
+      await symlink(root, link);
+      expect(await apply()).toMatchObject({ deleted: 0, skipped: 1 });
+      await rm(link);
+      const date = new Date(Date.now() - 90 * 86400000);
+      await utimes(join(snapshots, old, "workspace"), date, date);
+      expect(await apply()).toMatchObject({ deleted: 1, deletedBytes: 2 });
+      expect((await readdir(snapshots)).sort()).toEqual([pointer, recent, ...keep].sort());
+      expect(
+        await readFile(
+          join(snapshots, pointer, ".claude", "projects", "test", `${pointer}.jsonl`),
+          "utf8",
+        ),
+      ).toBe("{}");
+      expect((await apply()).deleted).toBe(0);
+      expect((await maintain(db, root, 1)).sessions[0].eligible).toEqual([recent]);
+      await expect(maintain(db, root, 0, true)).rejects.toThrow("Invalid maintenance settings");
+      const alias = join(root, "alias");
+      await symlink(root, alias);
+      await expect(maintain(db, `${alias}/`, 30, true)).rejects.toThrow("Unsafe filesystem entry");
+    } finally {
+      await store.closeStore();
+      await db.end();
+      vi.unstubAllEnvs();
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  15000,
+);

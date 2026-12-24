@@ -4,6 +4,7 @@
   "type": "module",
   "packageManager": "pnpm@11.16.0",
   "scripts": {
+    "workspace:maintain": "tsx scripts/workspace-cli.ts",
     "dev": "pnpm -r --parallel run dev",
     "build": "pnpm typecheck && pnpm --filter @navi/web build",
     "typecheck": "pnpm -r run typecheck && tsc --noEmit",
@@ -20,6 +21,7 @@
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
+    "postgres": "^4.3.0",
     "tsx": "^4.23.16",
     "typescript": "^7.1.2",
     "vite": "^8.4.5",
