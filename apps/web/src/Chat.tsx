@@ -19,6 +19,7 @@ import { ContextDetails } from "./ContextReport";
 import { FilePicker, PendingFiles } from "./Files";
 import { Message } from "./Message";
 import { Hero } from "./Plane";
+import { runActivity } from "./RunProgress";
 import { labels, useChat } from "./useChat";
 
 const examples = [
@@ -75,7 +76,7 @@ export function Chat({ id, pendingId, details, onSent, target, configured }: Pro
           ? "当前版本不可用，请等待服务恢复或新建会话"
           : "当前版本不可用，请重新选择";
   const draft = useArtifactDraft();
-  const { recover, rate, runtime, runs, latest, running, pending, error } = useChat(
+  const { recover, rate, runtime, runs, latest, running, pending, error, disconnected } = useChat(
     id,
     pendingId,
     selected?.ref ?? null,
@@ -109,8 +110,8 @@ export function Chat({ id, pendingId, details, onSent, target, configured }: Pro
             {latest ? (
               <>
                 <p>
-                  {latest.status === "RUNNING" && !latest.runtimeId
-                    ? "等待分配实例"
+                  {latest.status === "RUNNING"
+                    ? runActivity(latest, disconnected)
                     : labels[latest.status]}{" "}
                   · {sdk ? `${name} · Claude Agent SDK` : "Fake Harness"}
                 </p>
@@ -176,6 +177,7 @@ export function Chat({ id, pendingId, details, onSent, target, configured }: Pro
                   {({ message }) => (
                     <Message
                       run={byId.get(message.id)}
+                      disconnected={disconnected && running === message.id}
                       userRun={
                         message.role === "user" ? byId.get(message.id.slice(0, -5)) : undefined
                       }

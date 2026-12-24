@@ -1,0 +1,17 @@
+.assistant .run-progress {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  color: #566886;
+  font-variant-numeric: tabular-nums;
+}
+.run-progress [role="status"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 500;
+  color: #3357a3;
+}
+.assistant[data-disconnected] .spin {
+  animation: none;
+}

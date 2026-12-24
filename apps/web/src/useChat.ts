@@ -215,6 +215,7 @@ export function useChat(
     latest,
     running,
     pending,
+    disconnected,
     error: disconnected && running ? "连接中断，正在重新连接…" : error,
     send,
   };

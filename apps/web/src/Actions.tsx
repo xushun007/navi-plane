@@ -137,6 +137,11 @@ export function Recovery({ run, onRecover }: { run: Run; onRecover: () => void }
             ? "请先核对已执行的操作。点击将发送新消息“继续”。"
             : "仅填回原文，确认后再发送。"}
         {hasFiles && "原附件需重新选择。"}
+        {run.steps.some((step) => step.tool === "save" && step.status === "success") &&
+          !run.files.some((file) => file.kind === "output") &&
+          "暂存的文件未发布。"}
+        {run.steps.some((step) => step.tool === "bash") &&
+          "续作前请先检查 /work 中的文件，避免重复执行命令。"}
       </span>
     </div>
   );

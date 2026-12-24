@@ -3,12 +3,13 @@ import {
   AttachmentPrimitive,
   ComposerPrimitive,
 } from "@assistant-ui/react";
-import { extensions, fileError, type Run, type Upload } from "@navi/protocol";
+import { extensions, fileError, type Run, type Step, type Upload } from "@navi/protocol";
 import { Check, CircleAlert, Download, FileText, LoaderCircle, Paperclip, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { PreviewCard } from "./PreviewCard";
 import { ProjectCard } from "./ProjectViewer";
 import { webProject } from "./projectEntry";
+import { toolLabels } from "./RunProgress";
 import { isMarkdown } from "./readSource";
 import "./files.css";
 
@@ -138,15 +139,8 @@ export function Files({ run, kind }: { run: Run; kind: "input" | "output" }) {
     </div>
   );
 }
-const tools = {
-  extract: "解析附件",
-  save: "生成文件",
-  calculate: "计算",
-  bash: "执行 Bash",
-  review: "复盘执行记录",
-};
 const failures = {
-  turn_limit: "已达到本轮模型调用次数上限。已保留执行记录，本轮工作目录的更改未发布。",
+  turn_limit: "已达到本轮模型调用次数上限。已保留执行记录。",
   event_too_large: "单条响应事件超过传输上限，已保留此前的内容。请尝试分段生成。",
   idle_timeout: "长时间未收到新的生成内容，已保留你的问题和已收到的输出。可以发送“继续”接着处理。",
   total_timeout: "本轮已达到配置的执行时限，已保留你的问题和已收到的输出。可以发送“继续”接着处理。",
@@ -155,6 +149,14 @@ const failures = {
   unavailable: "没有可用的执行实例，请检查服务和模型配置。",
   model: "模型请求失败，请检查模型配置及附件支持情况。",
 };
+function stepLabel(step: Step, status: Run["status"]) {
+  if (step.status === "failed") return "失败";
+  if (step.status === "running") return status === "RUNNING" ? "处理中" : "已中断";
+  if (step.tool === "save" && status !== "SUCCEEDED")
+    return status === "RUNNING" ? "已暂存" : "未发布";
+  return step.characters != null ? `${step.characters.toLocaleString()} 字符` : "已完成";
+}
+
 export function Steps({ run }: { run: Run }) {
   const busy = run.status === "RUNNING";
   return (
@@ -166,7 +168,8 @@ export function Steps({ run }: { run: Run }) {
           open={busy || run.steps.some((step) => step.tool === "bash")}
         >
           <summary>
-            {busy ? "执行中" : "执行过程"} · {run.steps.length} 步
+            {busy && run.steps.some((step) => step.status === "running") ? "执行中" : "执行过程"} ·{" "}
+            {run.steps.length} 步
           </summary>
           {run.steps.map((step) => {
             const active = step.status === "running" && busy;
@@ -206,19 +209,9 @@ export function Steps({ run }: { run: Run }) {
                   <CircleAlert size={14} />
                 )}
                 <span>
-                  {tools[step.tool]} {step.name}
+                  {toolLabels[step.tool]} {step.name}
                 </span>
-                <small>
-                  {active
-                    ? "处理中"
-                    : success
-                      ? step.characters != null
-                        ? `${step.characters.toLocaleString()} 字符`
-                        : "已完成"
-                      : step.status === "failed"
-                        ? "失败"
-                        : "已中断"}
-                </small>
+                <small>{stepLabel(step, run.status)}</small>
               </div>
             );
           })}

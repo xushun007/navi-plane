@@ -87,10 +87,13 @@ for (const width of [1360, 390]) {
     await page.goto(`/#${sessionId}`, { waitUntil: "domcontentloaded" });
     const phase = page.locator(".phase");
     await expect(phase).toHaveText("正在思考");
+    await expect(page.getByRole("timer")).toHaveText(/已用 .*秒/);
+    await expect(page.locator(".run-progress")).toContainText("尚未收到正文");
     await expect(page.locator(".thought-text")).toBeVisible();
     complete = true;
     finish();
     await expect(phase).toHaveText("已思考 2.3 秒");
+    await expect(page.getByRole("timer")).toHaveCount(0);
     await expect(page.locator(".thought-text")).toBeHidden();
     await phase.click();
     await expect(page.locator(".thought-text")).toHaveText(start.thinking.text);
@@ -175,6 +178,8 @@ test("resumes from the browser cursor and ignores duplicate deltas", async ({ pa
     await page.goto(`http://127.0.0.1:${address.port}/#${sessionId}`);
     await expect(page.locator(".assistant .content")).toHaveText("第一段第二段");
     await expect.poll(() => seen.slice(0, 3)).toEqual([undefined, "1", "2"]);
+    await expect(page.locator(".run-progress")).toContainText("等待重新连接");
+    await expect(page.getByRole("timer")).toHaveCount(0);
   } finally {
     server.closeAllConnections();
     server.close();
@@ -252,6 +257,70 @@ test("shows Bash commands, output and exit status after reload", async ({ page }
   await expect(page.getByText("退出码 127")).toBeVisible();
   await expect(page.getByText("git: command not found")).toBeVisible();
   await page.getByText("$ pwd").click();
-  await expect(page.getByText("/work")).toBeVisible();
+  await expect(page.getByText("/work", { exact: true })).toBeVisible();
   await expect(page.getByText(/已达到本轮模型调用/)).toBeVisible();
+});
+
+test("reports staged saves separately from publication and preserves recovery guidance", async ({
+  page,
+}) => {
+  const sessionId = crypto.randomUUID();
+  const id = crypto.randomUUID();
+  const started = Date.now() - 62500;
+  const draft = {
+    id,
+    sessionId,
+    started,
+    finished: null,
+    sequence: 4,
+    status: "RUNNING",
+    text: "保存组件",
+    answer: "",
+    runtimeId: crypto.randomUUID(),
+    steps: [
+      { id: crypto.randomUUID(), tool: "bash", status: "failed" },
+      { id: crypto.randomUUID(), tool: "save", status: "success" },
+      { id: crypto.randomUUID(), tool: "bash", status: "running", command: "wc -c /work/App.tsx" },
+    ],
+  };
+  const end = { ...draft, sequence: 5, status: "INTERRUPTED", finished: started + 63500 };
+  await page.setViewportSize({ width: 390, height: 780 });
+  await page.route("**/v1/sessions", (route) =>
+    route.fulfill({ json: [{ id: sessionId, title: "进度", target: null }] }),
+  );
+  let ended = false;
+  await page.route(`**/v1/sessions/${sessionId}/runs`, (route) =>
+    route.fulfill({ json: [ended ? end : draft] }),
+  );
+  let finish = () => {};
+  const gate = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  await page.route(`**/v1/runs/${id}/events?after=4`, async (route) => {
+    await gate;
+    await route.fulfill({
+      contentType: "text/event-stream",
+      body: `id: 5\ndata: ${JSON.stringify({ type: "run.finished", runId: id, sequence: 5, run: end })}\n\n`,
+    });
+  });
+  await page.goto(`/#${sessionId}`, { waitUntil: "domcontentloaded" });
+  const progress = page.locator(".run-progress");
+  try {
+    await expect(progress.getByRole("status")).toHaveText("执行 Bash");
+    await expect(progress.getByRole("timer")).toContainText("已用 1 分");
+    await expect(progress).toContainText("已结束 2 步，其中 1 步失败");
+    await expect(progress).toContainText("暂存成功 1 次，待发布");
+    await expect(page.locator(".steps")).toContainText("已暂存");
+    await expect(page.locator(".assistant a[download]")).toHaveCount(0);
+    expect(await progress.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  } finally {
+    ended = true;
+    finish();
+  }
+  await expect(page.getByRole("button", { name: "继续", exact: true })).toBeVisible();
+  await expect(progress).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator(".recovery")).toContainText("暂存的文件未发布");
+  await expect(page.locator(".recovery")).toContainText("先检查 /work");
+  await expect(page.locator(".assistant a[download]")).toHaveCount(0);
 });
