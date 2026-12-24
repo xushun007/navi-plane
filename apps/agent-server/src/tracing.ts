@@ -1,6 +1,7 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { parseEnv } from "node:util";
+import { LangfuseClient } from "@langfuse/client";
 import { LangfuseSpanProcessor } from "@langfuse/otel";
 import {
   type LangfuseGeneration,
@@ -8,7 +9,7 @@ import {
   setLangfuseTracerProvider,
   startObservation,
 } from "@langfuse/tracing";
-import type { AgentEvent, Execution } from "@navi/protocol";
+import type { AgentEvent, Execution, Usage } from "@navi/protocol";
 import { TracerProvider } from "@opentelemetry/sdk-trace";
 
 function config() {
@@ -38,33 +39,42 @@ function config() {
   };
 }
 
-export function initTracing() {
+type TraceLogger = { warn(message: string): void };
+
+export function initTracing(log: TraceLogger = console) {
   try {
     const options = config();
     if (!options) return;
     const { capture, ...credentials } = options;
+    const client = new LangfuseClient({ ...credentials, timeout: 2 });
+    const project = createHash("sha256")
+      .update(JSON.stringify([credentials.baseUrl, credentials.publicKey]))
+      .digest("hex");
     const processor = new LangfuseSpanProcessor({ ...credentials, flushInterval: 2, timeout: 5 });
     const provider = new TracerProvider({ spanProcessors: [processor] });
     setLangfuseTracerProvider(provider);
     return {
-      start: (input: Execution) => safe(() => startRun(input, capture)),
-      shutdown: () => provider.shutdown().catch(() => console.warn("Langfuse flush failed")),
+      project,
+      url: (id: string) => client.getTraceUrl(id),
+      start: (input: Execution) => observe(() => startRun(input, capture, log), log),
+      shutdown: () => provider.shutdown().catch(() => log.warn("trace.flush_failed")),
     };
   } catch (error) {
     if (!(error instanceof Error && "code" in error && error.code === "ENOENT"))
-      console.warn("Langfuse disabled. Check Agent Server tracing configuration.");
+      log.warn("trace.configuration_invalid");
   }
 }
 
-function safe<T>(fn: () => T) {
+function observe<T>(fn: () => T, log: TraceLogger) {
   try {
     return fn();
   } catch {
-    console.warn("Langfuse observation failed");
+    log.warn("trace.observation_failed");
   }
 }
 
-function startRun(input: Execution, capture: boolean) {
+function startRun(input: Execution, capture: boolean, log: TraceLogger) {
+  const safe = (fn: () => void) => observe(fn, log);
   const metadata = {
     runtimeId: input.runtimeId,
     runId: input.runId ?? randomUUID(),
@@ -84,15 +94,56 @@ function startRun(input: Execution, capture: boolean) {
   let thinking = "";
   let first = true;
   let status = "interrupted";
+  let calls = 0;
+  let offset = 0;
+  function recordUsage(u: Usage) {
+    generation?.update({
+      usageDetails: {
+        input: u.input,
+        output: u.output,
+        cache_read_input_tokens: u.read,
+        cache_creation_input_tokens: u.write,
+        total: u.input + u.output + u.read + u.write,
+      },
+      ...(u.cost?.currency === "USD" && { costDetails: { total: u.cost.amount } }),
+      metadata: { ...metadata, call: calls, cost: u.cost },
+    });
+  }
+  function closeGeneration(level: "DEFAULT" | "WARNING" | "ERROR", statusMessage: string) {
+    generation
+      ?.update({
+        level,
+        statusMessage,
+        ...(capture && { output: output.slice(offset) }),
+        ...(thinking && { metadata: { thinking } }),
+      })
+      .end();
+    generation = undefined;
+  }
   return {
+    id: root.traceId,
     model: (model: string) =>
       safe(() => {
+        if (generation) closeGeneration("WARNING", "incomplete");
+        first = true;
+        offset = output.length;
+        thinking = "";
+        calls++;
         generation = root.startObservation(
           "claude-agent-sdk",
-          { model, metadata, ...(capture && { input: input.text }) },
+          {
+            model,
+            metadata: { ...metadata, call: calls },
+            ...(capture && calls === 1 && { input: input.text }),
+          },
           { asType: "generation" },
         );
         generation.otelSpan.setAttributes(attributes);
+      }),
+    complete: (usage: Usage) =>
+      safe(() => {
+        recordUsage(usage);
+        closeGeneration("DEFAULT", "success");
       }),
     record: (event: AgentEvent) =>
       safe(() => {
@@ -132,19 +183,7 @@ function startRun(input: Execution, capture: boolean) {
             break;
           case "done": {
             status = "success";
-            const u = event.usage;
-            if (u)
-              generation?.update({
-                usageDetails: {
-                  input: u.input,
-                  output: u.output,
-                  cache_read_input_tokens: u.read,
-                  cache_creation_input_tokens: u.write,
-                  total: u.input + u.output + u.read + u.write,
-                },
-                ...(u.cost?.currency === "USD" && { costDetails: { total: u.cost.amount } }),
-                metadata: { ...metadata, cost: u.cost },
-              });
+            if (generation && calls === 1 && event.usage) recordUsage(event.usage);
             if (event.sdkId) root.update({ metadata: { ...metadata, sdkSessionId: event.sdkId } });
             break;
           }
@@ -157,8 +196,10 @@ function startRun(input: Execution, capture: boolean) {
           status === "success" ? "DEFAULT" : status === "cancelled" ? "WARNING" : "ERROR";
         for (const span of tools.values()) span.update({ level, statusMessage: status }).end();
         const result = { statusMessage: status, ...(capture && { output }) };
-        generation?.update({ ...result, level, ...(thinking && { metadata: { thinking } }) }).end();
+        closeGeneration(level, status);
         root.update({ ...result, level }).end();
       }),
   };
 }
+
+export type ModelObserver = Pick<ReturnType<typeof startRun>, "model" | "complete">;

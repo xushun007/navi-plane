@@ -1,13 +1,15 @@
-import { bodyLimit, feedback, firstPrompt, prompt } from "@navi/protocol";
+import { bodyLimit, feedback, firstPrompt, prompt, traceLink } from "@navi/protocol";
+import { serviceLogger } from "@navi/protocol/logging";
 import Fastify from "fastify";
 import { z } from "zod";
 import { registerEvents } from "./events.ts";
 import { cancel } from "./execute.ts";
-import { agentCapabilities, probe } from "./registry.ts";
+import { agentCapabilities, headers, probe } from "./registry.ts";
 import {
   cancelRun,
   createSession,
   download,
+  getRun,
   history,
   listSessions,
   receipt,
@@ -17,13 +19,13 @@ import {
 
 import { work } from "./worker.ts";
 
-const app = Fastify({ bodyLimit });
+const app = Fastify({ bodyLimit, ...serviceLogger("control-plane") });
 const params = z.object({ id: z.uuid() });
 app.setErrorHandler((error, _req, reply) => {
   if (error instanceof Error && "statusCode" in error && error.statusCode === 413)
     return reply.code(413).send({ message: "文件过大" });
   if (error instanceof z.ZodError) return reply.code(400).send({ message: "请求格式错误" });
-  console.error("Control Plane request failed");
+  _req.log.error({ err: error, route: _req.routeOptions.url }, "request.failed");
   return reply.code(500).send({ message: "服务异常" });
 });
 
@@ -67,6 +69,7 @@ app.post("/v1/runs", async (req, reply) => {
   const result = await submit(target, text, key, files);
   if (!result) throw new Error("Missing session");
   if (typeof result === "string") return reply.code(409).send({ code: result });
+  req.log.info({ runId: result.data.id, sessionId: result.data.sessionId }, "run.accepted");
   return result.data;
 });
 app.post("/v1/sessions/:id/runs", async (req, reply) => {
@@ -76,6 +79,7 @@ app.post("/v1/sessions/:id/runs", async (req, reply) => {
   const submitted = await submit(id, text, key, files);
   if (submitted === null) return reply.code(404).send();
   if (typeof submitted === "string") return reply.code(409).send({ code: submitted });
+  req.log.info({ runId: submitted.data.id, sessionId: submitted.data.sessionId }, "run.accepted");
   return submitted.data;
 });
 app.get("/v1/sessions/:id/files/:fileId", async (req, reply) => {
@@ -99,9 +103,35 @@ app.put("/v1/runs/:id/feedback", async (req, reply) => {
 });
 app.post("/v1/runs/:id/cancel", async (req) => {
   const { id } = params.parse(req.params);
-  await cancelRun(id);
+  const [row] = await cancelRun(id);
+  if (row) req.log.info(row, "run.cancelled");
   cancel(id);
   return { ok: true };
+});
+app.get("/v1/runs/:id/trace", async (req, reply) => {
+  const { id } = params.parse(req.params);
+  const run = await getRun(id);
+  if (!run?.trace) return reply.code(404).send();
+  const trace = run.trace;
+  const nodes = await probe();
+  for (const node of nodes) {
+    if (node?.project !== trace.project) continue;
+    try {
+      const response = await fetch(`${node.endpoint}/traces/${trace.id}`, {
+        headers,
+        signal: AbortSignal.timeout(3500),
+        redirect: "error",
+      });
+      if (response.ok) {
+        const link = traceLink.parse(await response.json());
+        return reply.header("Cache-Control", "no-store").redirect(link.url);
+      }
+      await response.body?.cancel();
+    } catch (err) {
+      req.log.warn({ err, runId: id, traceId: trace.id }, "trace.lookup_failed");
+    }
+  }
+  return reply.code(503).type("text/plain").send("暂时无法连接 Langfuse，请稍后重试。");
 });
 await registerEvents(app);
 const shutdown = new AbortController();
@@ -115,4 +145,4 @@ await app.listen({
     .max(65535)
     .parse(process.env.CONTROL_PORT ?? 4311),
 });
-void work(shutdown.signal);
+void work(shutdown.signal, app.log);

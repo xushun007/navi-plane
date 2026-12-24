@@ -115,6 +115,19 @@ export function Chat({ id, details, onSent, target, configured }: Props) {
                 )}
                 Session ID<code>{id}</code>Run ID
                 <code>{latest.id}</code>
+                {latest.trace && (
+                  <>
+                    Trace ID<code>{latest.trace.id}</code>
+                    <a
+                      className="trace-link"
+                      href={`/v1/runs/${latest.id}/trace`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      在 Langfuse 中查看 ↗
+                    </a>
+                  </>
+                )}
                 {latest.runtimeId && (
                   <>
                     Runtime ID<code>{latest.runtimeId}</code>

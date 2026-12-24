@@ -17,7 +17,13 @@ LANGFUSE_CAPTURE_CONTENT=false
 
 ## 定位一次对话
 
-发送一条消息后，在 Langfuse 的 Sessions 中按页面地址 `#` 后的 UUID 查找会话。每轮执行对应一条 `navi.run`，通过 `metadata.runId` 关联控制面。离线演示会标记为 demo。模型模式每轮 SDK 调用聚合为一条 generation，包含首段正文时间、SDK 返回的 Token 和缓存用量。工具步骤单独记录耗时和状态。配置 [MODEL_PRICING](models.md#费用估算) 后，费用估算随币种写入元数据，仅美元估算写入 `costDetails`。
+发送一条消息后，在 Langfuse 的 Sessions 中按页面地址 `#` 后的 UUID 查找会话。每轮执行对应一条 `navi.run`，通过 `metadata.runId` 关联控制面。离线演示会标记为 demo。每次模型消息流对应一条 generation，按 call 编号记录首段正文时间、Token 和缓存用量。一次工具调用可能触发下一次模型调用。网页和数据库使用 SDK 最终汇总的整轮用量，避免重复计费。工具步骤单独记录耗时和状态。配置 [MODEL_PRICING](models.md#费用估算) 后，费用估算随币种写入元数据，仅美元估算写入 `costDetails`。
+
+在网页的「执行详情」点击「在 Langfuse 中查看」打开最新一轮追踪。浏览器需要有该项目的访问权限。控制面保存 Trace ID 和项目指纹，点击时由同项目的在线实例生成链接。更换项目后不会将旧记录引向新项目。历史 Run 未记录 Trace ID 时仍可通过 Session ID 检索。导出是异步的，刚生成的链接可能需要稍后刷新。
+
+## 关联服务日志
+
+控制面和 Agent Server 将 JSON 日志写到标准输出。按 `runId` 过滤，核对 `sessionId`、`runtimeId` 和 `traceId`。分配实例、开始追踪之前的日志只包含当时已知的字段。设置进程环境变量 `LOG_LEVEL` 可选择 debug、info（默认）、warn、error 或 silent。服务日志仅记录错误类别和允许的诊断码，内容采集开关只影响 Langfuse。
 
 ## 内容采集
 

@@ -52,6 +52,7 @@ it("streams through the installed SDK and resumes its transcript against a local
     expect(second).toContain("remember apple");
     expect(second).toContain("hello world");
     expect(second).toContain("deepseek-flash");
+    const observer = { model: vi.fn(), complete: vi.fn() };
     const events = [];
     for await (const event of claude(
       {
@@ -63,8 +64,19 @@ it("streams through the installed SDK and resumes its transcript against a local
       new AbortController(),
       provider,
       [{ name: "plan.txt", text: "attachment-42" }],
+      observer,
     ))
       events.push(event);
+    expect(observer.model).toHaveBeenCalledTimes(2);
+    expect(observer.complete).toHaveBeenCalledTimes(2);
+    expect(observer.complete).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ input: 10, output: 8 }),
+    );
+    expect(observer.complete).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ input: 10, output: 2 }),
+    );
     expect(
       requests.some((raw) => raw.includes("attachment-42") && raw.includes("mcp__navi__save_file")),
     ).toBe(true);

@@ -423,6 +423,11 @@ small.FAILED {
   font-size: 13px;
   box-shadow: 0 8px 30px #26366512;
 }
+.trace-link {
+  display: block;
+  margin: 6px 0 12px;
+  color: #2452ae;
+}
 .details code {
   display: block;
   background: #f5f7fb;

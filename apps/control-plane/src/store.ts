@@ -16,7 +16,9 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import type { NodeInfo } from "./registry.ts";
 
-const client = postgres(process.env.DATABASE_URL || "postgres://navi@127.0.0.1:55437/postgres");
+const client = postgres(process.env.DATABASE_URL || "postgres://navi@127.0.0.1:55437/postgres", {
+  onnotice: () => {},
+});
 const db = drizzle(client);
 await client.begin(async (tx) => {
   await tx`SELECT pg_advisory_xact_lock(4311006)`;
@@ -30,6 +32,7 @@ await client.begin(async (tx) => {
     "007.sql",
     "008.sql",
     "009.sql",
+    "010.sql",
   ])
     await tx.unsafe(await readFile(new URL(file, import.meta.url), "utf8"));
 });
@@ -120,8 +123,8 @@ export async function renew(lease: Lease) {
   return rows.length === 1;
 }
 export async function cancelRun(id: string) {
-  await db.execute(
-    sql`UPDATE runs SET status='CANCELLED',finished=${now},sequence=sequence+1 WHERE id=${id} AND status='RUNNING'`,
+  return db.execute(
+    sql`UPDATE runs SET status='CANCELLED',finished=${now},sequence=sequence+1 WHERE id=${id} AND status='RUNNING' RETURNING id AS "runId","sessionId","runtimeId",trace->>'id' AS "traceId"`,
   );
 }
 
@@ -145,6 +148,12 @@ export const getRun = async (id: string) => {
   const [row] = await db.execute(sql`SELECT * FROM runs WHERE id=${id}`);
   return row ? run.parse(row) : undefined;
 };
+export async function attachTrace(lease: Lease, trace: NonNullable<Run["trace"]>) {
+  const rows = await db.execute(
+    sql`UPDATE runs SET trace=${JSON.stringify(trace)}::jsonb,sequence=sequence+1 WHERE ${owned(lease)} AND dispatched AND trace IS NULL RETURNING id`,
+  );
+  return rows.length === 1;
+}
 export const markThinking = (lease: Lease, durationMs: number | null) =>
   db.execute(
     sql`UPDATE runs SET thinking=coalesce(thinking,'{}'::jsonb) || ${JSON.stringify({ durationMs })}::jsonb,sequence=sequence+1 WHERE ${owned(lease)}`,
@@ -268,13 +277,14 @@ export async function succeed(
   const outputs = artifacts.map((file) =>
     prepareFile(file.name, Buffer.from(file.content), "output"),
   );
-  await db.transaction(async (tx) => {
+  return db.transaction(async (tx) => {
     const [completed] = await tx.execute(
       sql`UPDATE runs SET status='SUCCEEDED',files=files || ${JSON.stringify(outputs.map((output) => output.info))}::jsonb,usage=${usage ? JSON.stringify(usage) : null}::jsonb,finished=${now},sequence=sequence+1 WHERE ${owned(lease)} RETURNING "sessionId"`,
     );
     if (completed) await insertFiles(tx, lease.id, outputs);
     if (completed && sdkId)
       await tx.execute(sql`UPDATE sessions SET sdk_id=${sdkId} WHERE id=${completed.sessionId}`);
+    return Boolean(completed);
   });
 }
 
@@ -287,11 +297,11 @@ export async function saveFeedback(id: string, value: Run["feedback"]) {
 
 // Once dispatch was authorized we cannot prove that retrying is safe.
 export async function reconcile() {
-  await db.execute(sql`WITH expired AS (
+  return db.execute(sql`WITH expired AS (
     SELECT id FROM runs WHERE status='RUNNING' AND dispatched AND lease_until<=clock_timestamp()
     ORDER BY lease_until LIMIT 100 FOR UPDATE SKIP LOCKED
   ) UPDATE runs r SET status='INTERRUPTED',finished=${now},sequence=sequence+1
-    FROM expired WHERE r.id=expired.id`);
+    FROM expired WHERE r.id=expired.id RETURNING r.id AS "runId",r."sessionId",r."runtimeId",r.trace->>'id' AS "traceId"`);
 }
 
 export const listenRuns = (notify: (id: string) => void) =>

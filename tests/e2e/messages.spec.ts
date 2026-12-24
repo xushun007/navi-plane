@@ -46,6 +46,7 @@ for (const width of [1360, 390]) {
     };
     const end = {
       ...start,
+      trace: { id: "a".repeat(32), project: "b".repeat(64) },
       usage: { input: 349, output: 578, read: 0, write: 0, cost: null },
       answer,
       sequence: 2,
@@ -101,6 +102,11 @@ for (const width of [1360, 390]) {
     await expect(copy).toBeInViewport();
     await copy.click();
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(answer);
+    await page.locator('[aria-controls="execution-info"]').click();
+    await expect(page.getByRole("link", { name: /Langfuse/ })).toHaveAttribute(
+      "href",
+      `/v1/runs/${id}/trace`,
+    );
     const input = page.getByRole("textbox", { name: "输入消息" });
     await input.fill("第一行");
     await input.press("Shift+Enter");

@@ -1,10 +1,12 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
+import { createServer as httpServer } from "node:http";
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
+import { gunzipSync } from "node:zlib";
 import { expect, it } from "vitest";
 import { capabilities, run, session } from "../../packages/protocol/src/index.ts";
 import { messagesFixture } from "../fixtures/messages.ts";
@@ -28,6 +30,21 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
     const { server, requests } = messagesFixture();
     const dir = await mkdtemp(join(tmpdir(), "navi-pool-"));
     const children: ChildProcess[] = [];
+    const exported: string[] = [];
+    let logs = "";
+    const collector = httpServer(async (req, res) => {
+      res.setHeader("content-type", "application/json");
+      if (req.url?.startsWith("/api/public/projects"))
+        return res.end(JSON.stringify({ data: [{ id: "test-project" }] }));
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const body = Buffer.concat(chunks);
+      exported.push(
+        (req.headers["content-encoding"] === "gzip" ? gunzipSync(body) : body).toString(),
+      );
+      res.end("{}");
+    });
+    const langfuseUrl = `http://127.0.0.1:${await port(collector)}`;
     const reservations = [createServer(), createServer(), createServer()];
     const [a, b, c] = await Promise.all(reservations.map(port));
     const base = `http://127.0.0.1:${c}/v1`;
@@ -39,12 +56,21 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       MODEL_NAME: "deepseek-flash",
       MODEL_API_KEY: "fixture-only",
       MODEL_BASE_URL: `http://127.0.0.1:${await port(server)}`,
-      LANGFUSE_BASE_URL: "",
+      LANGFUSE_BASE_URL: langfuseUrl,
+      LANGFUSE_PUBLIC_KEY: "pk-lf-test",
+      LANGFUSE_SECRET_KEY: "sk-lf-test",
+      LANGFUSE_CAPTURE_CONTENT: "false",
     };
     function start(app: string, config: Record<string, string>) {
       const child = spawn(process.execPath, ["--import", "tsx", `apps/${app}/src/index.ts`], {
         env: { ...env, ...config },
-        stdio: "inherit",
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      child.stdout?.on("data", (chunk) => {
+        logs += chunk;
+      });
+      child.stderr?.on("data", (chunk) => {
+        logs += chunk;
       });
       children.push(child);
       return child;
@@ -147,7 +173,60 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         .toMatchObject({ id: first.id, status: "SUCCEEDED" });
       expect(await api(`/sessions/${first.sessionId}/runs`)).toHaveLength(1);
       expect(requests.filter((raw) => raw.includes("same-first-712"))).toHaveLength(1);
+      const withTool = await turn(one, "file-request");
+      const traceId = withTool.trace?.id;
+      if (!traceId) throw new Error("Trace ID missing");
+      const link = await fetch(`${base}/runs/${withTool.id}/trace`, { redirect: "manual" });
+      expect(link.status).toBe(302);
+      expect(link.headers.get("location")).toBe(
+        `${langfuseUrl}/project/test-project/traces/${traceId}`,
+      );
+      type Span = { name: string; traceId: string };
+      type Export = { resourceSpans: { scopeSpans: { spans: Span[] }[] }[] };
+      const forRun = () =>
+        exported
+          .flatMap((body) => {
+            const payload: Export = JSON.parse(body);
+            return payload.resourceSpans.flatMap((resource) =>
+              resource.scopeSpans.flatMap((scope) => scope.spans),
+            );
+          })
+          .filter((span) => span.traceId === traceId);
+      await expect
+        .poll(() => forRun().some((span) => span.name === "navi.run"), { timeout: 8000 })
+        .toBe(true);
+      const spans = forRun();
+      const calls = spans.filter((span) => span.name === "claude-agent-sdk");
+      expect(calls).toHaveLength(2);
+      expect(spans.filter((span) => span.name === "save")).toHaveLength(1);
+      const recorded = logs
+        .split("\n")
+        .filter((line) => line.startsWith("{"))
+        .map((line) => JSON.parse(line))
+        .filter((row) => row.runId === withTool.id);
+      for (const service of ["agent-server", "control-plane"]) {
+        expect(recorded).toContainEqual(
+          expect.objectContaining({
+            service,
+            sessionId: one,
+            runtimeId: withTool.runtimeId,
+            traceId,
+          }),
+        );
+      }
+      for (const secret of [
+        env.AGENT_TOKEN,
+        env.MODEL_API_KEY,
+        env.LANGFUSE_SECRET_KEY,
+        "file-request",
+        "provider-summary",
+        "report.md",
+      ]) {
+        expect((logs + exported.join("")).includes(secret)).toBe(false);
+      }
     } finally {
+      collector.closeAllConnections();
+      collector.close();
       await Promise.all(children.map(stop));
       server.closeAllConnections();
       server.close();

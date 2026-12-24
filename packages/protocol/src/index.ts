@@ -22,7 +22,13 @@ export const usage = z.object({
 export type Usage = z.infer<typeof usage>;
 export const feedback = z.enum(["up", "down"]).nullable();
 export const totalTokens = (value: Usage) => value.input + value.output + value.read + value.write;
+export const traceRef = z.object({
+  id: z.string().regex(/^[0-9a-f]{32}$/),
+  project: z.string().regex(/^[0-9a-f]{64}$/),
+});
+export const traceLink = z.object({ url: z.url({ protocol: /^https?$/ }) });
 export const run = z.object({
+  trace: traceRef.nullable().default(null),
   runtimeId: z.uuid().nullable().default(null),
   id: z.uuid(),
   sessionId: z.uuid(),
@@ -57,6 +63,7 @@ export const execution = prompt.extend({
 });
 export type Execution = z.infer<typeof execution>;
 export const agentEvent = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("trace"), trace: traceRef }),
   z.object({ type: z.literal("thinking"), timing }),
   z.object({ type: z.literal("thinking.delta"), text: z.string().min(1) }),
   z.object({ type: z.literal("delta"), text: z.string().min(1) }),
@@ -76,6 +83,7 @@ export type AgentEvent = z.infer<typeof agentEvent>;
 export const capabilities = z.object({ target });
 
 export const runtimeHealth = capabilities.extend({
+  project: traceRef.shape.project.optional(),
   runtimeId: z.uuid(),
   capacity: z.number().int().min(1).max(64),
   active: z.number().int().nonnegative(),

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
-import { bodyLimit, type Execution, execution } from "@navi/protocol";
+import { bodyLimit, type Execution, execution, traceRef } from "@navi/protocol";
+import { serviceLogger } from "@navi/protocol/logging";
 import Fastify from "fastify";
 import { z } from "zod";
 import { describe, loadProvider } from "./config.ts";
@@ -21,8 +22,8 @@ const port = z.coerce
   .max(65535)
   .parse(process.env.AGENT_PORT ?? 4312);
 let active = 0;
-const tracing = initTracing();
-const app = Fastify({ bodyLimit });
+const app = Fastify({ bodyLimit, ...serviceLogger("agent-server") });
+const tracing = initTracing(app.log);
 app.addHook("onClose", async () => {
   await tracing?.shutdown();
 });
@@ -36,17 +37,46 @@ app.get("/capabilities", async () => ({
   runtimeId,
   capacity,
   active,
+  project: tracing?.project,
 }));
 
+app.get("/traces/:id", async (req, reply) => {
+  const parsed = z.object({ id: traceRef.shape.id }).safeParse(req.params);
+  if (!parsed.success || !tracing) return reply.code(404).send();
+  try {
+    return { url: await tracing.url(parsed.data.id) };
+  } catch (err) {
+    req.log.warn({ err, traceId: parsed.data.id }, "trace.lookup_failed");
+    return reply.code(503).send();
+  }
+});
 async function* events(input: Execution, controller: AbortController) {
   const trace = tracing?.start(input);
+  const log = app.log.child({
+    sessionId: input.sessionId,
+    runId: input.runId,
+    runtimeId,
+    traceId: trace?.id,
+  });
+  log.info("agent.started");
   try {
-    const stream = execute(input, controller, trace?.model);
+    if (trace && tracing)
+      yield JSON.stringify({ type: "trace", trace: { id: trace.id, project: tracing.project } }) +
+        "\n";
+    const stream = execute(input, controller, trace);
     for await (const event of stream) {
       trace?.record(event);
+      if (event.type === "error") log.warn({ reason: event.reason }, "agent.failed");
+      if (event.type === "step")
+        log.info(
+          { tool: event.step.tool, status: event.step.status, stepId: event.step.id },
+          "tool.updated",
+        );
+      if (event.type === "done") log.info({ usage: event.usage }, "agent.completed");
       yield `${JSON.stringify(event)}\n`;
     }
-  } catch {
+  } catch (err) {
+    log.warn({ err, aborted: controller.signal.aborted }, "agent.interrupted");
     if (!controller.signal.aborted) trace?.record({ type: "error", reason: "model" });
     // An incomplete stream fails the Run. Never serialize SDK errors or credentials.
     if (!controller.signal.aborted) yield `${JSON.stringify({ type: "error", reason: "model" })}\n`;
@@ -57,7 +87,7 @@ async function* events(input: Execution, controller: AbortController) {
 
 app.post("/execute", async (req, reply) => {
   const parsed = execution.safeParse(req.body);
-  if (!parsed.success) return reply.code(400).send();
+  if (!parsed.success || !parsed.data.runId) return reply.code(400).send();
 
   if (parsed.data.runtimeId !== runtimeId) return reply.code(409).send();
   if (active >= capacity) return reply.code(429).send();

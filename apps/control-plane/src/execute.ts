@@ -1,7 +1,9 @@
 import { agentEvent, type Step } from "@navi/protocol";
+import type { FastifyBaseLogger } from "fastify";
 import { candidatesFor, headers } from "./registry.ts";
 import {
   append,
+  attachTrace,
   dispatch,
   finish,
   type Lease,
@@ -29,8 +31,10 @@ async function* readEvents(body: NonNullable<Response["body"]>) {
   if (pending || decoder.decode()) throw new Error("Truncated event");
 }
 
-export async function execute(lease: Lease) {
+export async function execute(lease: Lease, logger: FastifyBaseLogger) {
   const { id } = lease;
+  let log = logger.child({ runId: id, fence: lease.fence });
+  let stage = "load";
   const controller = new AbortController();
   running.set(id, controller);
   let renewing = false;
@@ -39,7 +43,8 @@ export async function execute(lease: Lease) {
     renewing = true;
     try {
       if (!(await renew(lease))) controller.abort();
-    } catch {
+    } catch (err) {
+      log.error({ err }, "lease.renew_failed");
       controller.abort();
     } finally {
       renewing = false;
@@ -48,10 +53,15 @@ export async function execute(lease: Lease) {
   try {
     const input = await loadInput(lease);
     if (!input || controller.signal.aborted) return;
+    log = log.child({ sessionId: input.sessionId });
+    stage = "schedule";
     const candidates = await candidatesFor(input.target);
     if (controller.signal.aborted) return;
     const node = await dispatch(lease, candidates);
     if (!node) return;
+    log = log.child({ runtimeId: node.runtimeId });
+    log.info("run.dispatched");
+    stage = "connect";
     const response = await fetch(`${node.endpoint}/execute`, {
       method: "POST",
       headers,
@@ -59,11 +69,21 @@ export async function execute(lease: Lease) {
       body: JSON.stringify({ ...input, runtimeId: node.runtimeId }),
       signal: AbortSignal.any([controller.signal, AbortSignal.timeout(180000)]),
     });
-    if (!response.ok || !response.body) throw new Error("Agent unavailable");
+    if (!response.ok || !response.body) {
+      log.warn({ statusCode: response.status }, "agent.rejected");
+      throw new Error("Agent unavailable");
+    }
+    stage = "stream";
     let length = 0;
     const steps = new Map<string, Step>();
     let hasAnswer = false;
     for await (const event of readEvents(response.body)) {
+      if (event.type === "trace") {
+        if (!(await attachTrace(lease, event.trace))) return;
+        log = log.child({ traceId: event.trace.id });
+        log.info("run.trace");
+        continue;
+      }
       if (event.type === "step") {
         steps.set(event.step.id, event.step);
         if (steps.size > 32) throw new Error("Too many steps");
@@ -72,6 +92,7 @@ export async function execute(lease: Lease) {
       }
       if (event.type === "error") {
         await finish(lease, "FAILED", event.reason);
+        log.warn({ reason: event.reason }, "run.failed");
         return;
       }
       if (event.type === "thinking") {
@@ -81,7 +102,9 @@ export async function execute(lease: Lease) {
       if (event.type === "done") {
         if (!hasAnswer || Boolean(event.sdkId) !== Boolean(input.target))
           throw new Error("Invalid completion");
-        await succeed(lease, event.sdkId, event.usage, event.artifacts);
+        stage = "commit";
+        if (await succeed(lease, event.sdkId, event.usage, event.artifacts))
+          log.info({ usage: event.usage }, "run.succeeded");
         return;
       }
       if (event.type === "delta") hasAnswer = true;
@@ -91,7 +114,8 @@ export async function execute(lease: Lease) {
       if (!rows.length) return;
     }
     throw new Error("Incomplete response");
-  } catch {
+  } catch (err) {
+    log.warn({ err, stage, aborted: controller.signal.aborted }, "run.stream_failed");
     await finish(lease, "INTERRUPTED");
   } finally {
     clearInterval(timer);

@@ -4,11 +4,12 @@ import { claude } from "./claude.ts";
 import { describe, loadProvider } from "./config.ts";
 import { type DocumentPart, extract, LimitError } from "./extract.ts";
 import { fake } from "./fake.ts";
+import type { ModelObserver } from "./tracing.ts";
 
 export async function* execute(
   input: Execution,
   controller: AbortController,
-  onModelStart?: (model: string) => void,
+  observer?: ModelObserver,
 ): AsyncGenerator<AgentEvent> {
   const provider = input.target ? loadProvider() : null;
   if (input.target && describe(provider)?.ref !== input.target.ref) {
@@ -38,7 +39,6 @@ export async function* execute(
   }
   controller.signal.throwIfAborted();
   if (provider) {
-    onModelStart?.(provider.model);
-    yield* claude(input, controller, provider, documents);
+    yield* claude(input, controller, provider, documents, observer);
   } else yield* fake(input.text, controller.signal, documents);
 }

@@ -7,6 +7,7 @@ import type { AgentEvent, Execution } from "@navi/protocol";
 import { fileTool, saveName } from "./artifacts.ts";
 import type { Provider } from "./config.ts";
 import type { DocumentPart } from "./extract.ts";
+import type { ModelObserver } from "./tracing.ts";
 import { summarize } from "./usage.ts";
 
 async function* withAttachments(
@@ -33,6 +34,7 @@ export async function* claude(
   abortController: AbortController,
   provider: Provider,
   documents: DocumentPart[] = [],
+  observer?: ModelObserver,
 ): AsyncGenerator<AgentEvent> {
   const key = provider.key;
   if (!key) throw new Error("Missing API key");
@@ -70,6 +72,7 @@ export async function* claude(
       ...(input.resume ? { resume: input.resume, forkSession: true } : {}),
     },
   });
+  let counts: Parameters<typeof summarize>[0] | undefined;
   let hasOutput = false;
   let thinkingStart: number | undefined;
   let thinkingMs = 0;
@@ -100,6 +103,24 @@ export async function* claude(
       }
       if (message.type === "stream_event") {
         const event = message.event;
+        if (event.type === "message_start") {
+          counts = event.message.usage;
+          observer?.model(event.message.model || provider.model);
+        }
+        if (event.type === "message_delta" && counts) {
+          const u = event.usage;
+          counts = {
+            input_tokens: u.input_tokens ?? counts.input_tokens,
+            output_tokens: u.output_tokens,
+            cache_read_input_tokens: u.cache_read_input_tokens ?? counts.cache_read_input_tokens,
+            cache_creation_input_tokens:
+              u.cache_creation_input_tokens ?? counts.cache_creation_input_tokens,
+          };
+        }
+        if (event.type === "message_stop" && counts) {
+          observer?.complete(summarize(counts, provider.pricing));
+          counts = undefined;
+        }
         if (event.type === "content_block_start" && event.content_block.type === "thinking") {
           thinkingIndex = event.index;
           thinkingStart = performance.now();
