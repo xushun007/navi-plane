@@ -1,5 +1,6 @@
 import { agentEvent, bodyLimit, type Step } from "@navi/protocol";
 import type { FastifyBaseLogger } from "fastify";
+import { deltaBatch } from "./delta-batch.ts";
 import { candidatesFor, headers } from "./registry.ts";
 import { RunTimeout, watchExecution } from "./run-timeouts.ts";
 import {
@@ -54,6 +55,10 @@ export async function execute(lease: Lease, logger: FastifyBaseLogger) {
   let stage = "load";
   const controller = new AbortController();
   running.set(id, controller);
+  const deltas = deltaBatch(controller, async (text, type) => {
+    const rows = await append(lease, text, type);
+    return rows.length > 0;
+  });
   let deadlines: ReturnType<typeof watchExecution> | undefined;
   let renewing = false;
   const timer = setInterval(async () => {
@@ -97,6 +102,13 @@ export async function execute(lease: Lease, logger: FastifyBaseLogger) {
     let hasAnswer = false;
     for await (const event of readEvents(response.body)) {
       deadlines.onEvent();
+      if (event.type === "delta" || event.type === "thinking.delta") {
+        await deltas.feed(event.type, event.text);
+        if (event.type === "delta") hasAnswer = true;
+        continue;
+      }
+      await deltas.boundary();
+      controller.signal.throwIfAborted();
       if (event.type === "tool.progress") continue;
       if (event.type === "context") {
         if (!(await updateContext(lease, event.context))) return;
@@ -138,13 +150,11 @@ export async function execute(lease: Lease, logger: FastifyBaseLogger) {
           log.info({ usage: event.usage }, "run.succeeded");
         return;
       }
-      if (event.type === "delta") hasAnswer = true;
-      const rows = await append(lease, event.text, event.type);
-      if (!rows.length) return;
     }
     throw new Error("Incomplete response");
   } catch (err) {
     deadlines?.stop();
+    await deltas.boundary();
     const { reason } = controller.signal;
     if (reason instanceof RunTimeout) {
       log.warn({ stage, timeout: reason.timeout, timeoutMs: reason.timeoutMs }, "run.timeout");

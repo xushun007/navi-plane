@@ -181,3 +181,72 @@ it("bounds an unterminated transport frame without accumulating it forever", asy
   expect(store.finish).toHaveBeenCalledWith(lease, "INTERRUPTED", "event_too_large");
   expect(store.succeed).not.toHaveBeenCalled();
 });
+
+it("streams first text immediately, then flushes on byte size, age and clean completion", async () => {
+  const run = await start();
+  const delta = (text: string) => `${JSON.stringify({ type: "delta", text })}\n`;
+  await run.write(delta("a") + delta("b") + delta("c"));
+  await vi.advanceTimersByTimeAsync(49);
+  expect(store.append).toHaveBeenCalledTimes(1);
+  expect(store.append).toHaveBeenCalledWith(lease, "a", "delta");
+  await vi.advanceTimersByTimeAsync(1);
+  expect(store.append).toHaveBeenNthCalledWith(2, lease, "bc", "delta");
+  const multibyte = "🛠".repeat(1024);
+  await run.write(delta(multibyte) + delta("pending"));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(store.append).toHaveBeenNthCalledWith(3, lease, multibyte, "delta");
+  await run.write('{"type":"done","sdkId":null}\n');
+  await run.task;
+  expect(store.append).toHaveBeenNthCalledWith(4, lease, "pending", "delta");
+  expect(store.append).toHaveBeenCalledBefore(store.succeed);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it.each(['{"type":"error","reason":"model"}', "invalid"])(
+  "flushes complete events before %s",
+  async (end) => {
+    const run = await start();
+    await run.write(
+      '{"type":"thinking.delta","text":"a"}\n{"type":"thinking.delta","text":"b"}\n{"type":"delta","text":"c"}\n{"type":"delta","text":"d"}\n' +
+        end +
+        "\n",
+    );
+    await run.task;
+    expect(store.append).toHaveBeenNthCalledWith(2, lease, "b", "thinking.delta");
+    expect(store.append).toHaveBeenNthCalledWith(3, lease, "c", "delta");
+    expect(store.append).toHaveBeenNthCalledWith(4, lease, "d", "delta");
+    expect(store.append).toHaveBeenCalledBefore(store.finish);
+    expect(vi.getTimerCount()).toBe(0);
+  },
+);
+
+it.each(["cancel", "renew", "write"])(
+  "stops buffered writes on %s failure or cancellation",
+  async (reason) => {
+    const run = await start();
+    if (reason === "renew") {
+      store.renew.mockResolvedValueOnce(false);
+      await vi.advanceTimersByTimeAsync(1990);
+    }
+    await run.write('{"type":"delta","text":"first"}\n{"type":"delta","text":"pending"}\n');
+    await vi.advanceTimersByTimeAsync(0);
+    if (reason === "cancel") run.cancel();
+    if (reason === "write") store.append.mockRejectedValueOnce(new Error("unavailable"));
+    await vi.advanceTimersByTimeAsync(100);
+    await run.task;
+    expect(store.append).toHaveBeenCalledTimes(reason === "write" ? 2 : 1);
+    expect(store.succeed).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  },
+);
+
+it("persists the last complete deltas before an explicit time budget expires", async () => {
+  vi.stubEnv("RUN_TOTAL_TIMEOUT_MS", "20");
+  const run = await start();
+  await run.write('{"type":"delta","text":"first"}\n{"type":"delta","text":"pending"}\n');
+  await vi.advanceTimersByTimeAsync(20);
+  await run.task;
+  expect(store.append).toHaveBeenNthCalledWith(2, lease, "pending", "delta");
+  expect(store.finish).toHaveBeenCalledWith(lease, "INTERRUPTED", "total_timeout");
+  expect(vi.getTimerCount()).toBe(0);
+});
