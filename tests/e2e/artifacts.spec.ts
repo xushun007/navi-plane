@@ -223,3 +223,46 @@ test("denies host access, storage, subrequests, popups and self-navigation", asy
   await dialog.getByRole("button", { name: "停止运行" }).click();
   await expect(dialog.locator("iframe")).toHaveAttribute("sandbox", "");
 });
+
+test("compares concurrent HTML edits without dropping the draft", async ({ page }) => {
+  const original = "<h1>原文</h1>";
+  const newer = "<h1>其他窗口</h1>";
+  const draft = "<h1>合并结果</h1>";
+  const files = [original, newer, draft].map((text) => ({
+    id: String(crypto.randomUUID()),
+    name: "月报.html",
+    kind: "output",
+    bytes: Buffer.byteLength(text),
+    sha256: createHash("sha256").update(text).digest("hex"),
+  }));
+  let count = 1;
+  await page.route("**/files/*/versions", async (route) => {
+    const req = route.request();
+    files[0].id = req.url().split("/").at(-2) ?? "";
+    if (req.method() === "POST") {
+      if (count === 1) {
+        count++;
+        return route.fulfill({ status: 409 });
+      }
+      expect(req.postDataJSON()).toEqual({ baseId: files[1].id, content: draft });
+      count++;
+    }
+    return route.fulfill({ json: files.slice(0, count) });
+  });
+  await page.route(`**/files/${files[1].id}`, (route) => route.fulfill({ body: newer }));
+  await page.route(`**/files/${files[2].id}`, (route) => route.fulfill({ body: draft }));
+  await openSession(page, original);
+  const dialog = page.getByRole("dialog");
+  await dialog.getByText("编辑", { exact: true }).click();
+  const editor = dialog.getByLabel("编辑 HTML 源码");
+  await editor.fill(draft);
+  const save = dialog.getByRole("button", { name: "保存为新版" });
+  await save.click();
+  await expect(editor).toHaveValue(draft);
+  await expect(dialog.getByLabel(/最新源码/)).toHaveValue(newer);
+  await expect(save).toBeDisabled();
+  await dialog.getByText("已对照，保留草稿").click();
+  await save.click();
+  await expect(dialog.getByLabel("文件版本")).toHaveValue("2");
+  await expect(dialog.frameLocator("iframe").getByRole("heading")).toHaveText("合并结果");
+});

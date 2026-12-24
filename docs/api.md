@@ -35,7 +35,9 @@ curl -sS "$base/submission" -H "Idempotency-Key: $key"
 | POST /v1/runs | 首条消息，携带 Idempotency-Key。正文和附件格式与会话内提交相同，可选 ref 绑定模型 |
 | GET /v1/submission | 请求头携带 Idempotency-Key，首发省略 sessionId，续发用查询参数 sessionId。返回 id、sessionId 或 null |
 | POST /v1/sessions/:id/runs | 发送 `{"text":"计算 24 × 7"}`，可选 files 数组中每项包含 name 和 Base64 编码的 data，请求头 Idempotency-Key 为 UUID |
-| GET /v1/sessions/:id/files/:fileId | 下载该会话的原件或生成文件 |
+| GET /v1/sessions/:id/files/:fileId | 下载该会话的原件、生成文件或指定版本 |
+| GET /v1/sessions/:id/files/:fileId/versions | 使用原始 HTML 输出文件 ID 查询版本，按创建顺序返回文件元数据 |
+| POST /v1/sessions/:id/files/:fileId/versions | 提交 `{"baseId":"当前最新版 UUID","content":"完整 HTML"}`。返回更新后的版本列表，冲突返回 409 STALE_VERSION |
 | GET /v1/runs/:id/trace | 302 打开对应的 Langfuse 追踪。无记录返回 404，同项目实例不可用或链接解析失败返回 503 |
 | GET /v1/runs/:id/events | SSE 依序重放并订阅 Run 事件，可传 after 或 Last-Event-ID |
 | PUT /v1/runs/:id/feedback | 提交 value 为 up、down 或 null 的反馈 |
