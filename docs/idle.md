@@ -6,7 +6,7 @@
 
 每轮 Run 按需启动 Claude Agent SDK 子进程。[Adapter](../apps/agent-server/src/claude.ts) 在迭代结束、抛错或调用方提前停止消费时，通过 `finally` 调用 `stream.close()`。子进程异步退出，空闲 Session 不保留预热进程，因此没有额外的空闲 TTL 配置。Agent Server 本身继续运行，响应其他请求。
 
-Agent Server 在执行流关闭时释放本机并发名额。控制面只认可状态为 `RUNNING` 且未过期、执行代次匹配的写入租约。终态 Run 留存的租约时间和 Runtime ID 不会为 Session 预留容量。下一轮重新调度，使用最近一次成功发布的 SDK 会话 ID 和持久化目录续接。资源回收不会删除工作目录、历史或数据库中的文件。
+Agent Server 在执行流关闭时释放本机并发名额。控制面只认可状态为 `RUNNING` 且未过期、执行代次匹配的写入租约。终态 Run 留存的租约时间和 Runtime ID 不会为 Session 预留容量。下一轮重新调度，从最近一次成功发布的快照复制工作文件和 SDK 记录，在新目录续接。正常退出时清理临时目录，保留已发布的工作文件、历史和数据库中的文件。
 
 ## 验收
 

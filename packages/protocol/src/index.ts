@@ -102,6 +102,7 @@ export const execution = prompt.extend({
   sessionId: z.uuid(),
   target,
   resume: z.uuid().nullable(),
+  versionedWorkspace: z.boolean().optional(),
 });
 export type Execution = z.infer<typeof execution>;
 export const agentEvent = z.discriminatedUnion("type", [

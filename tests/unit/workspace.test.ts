@@ -28,57 +28,100 @@ afterEach(async () => {
   await rm(parent, { recursive: true, force: true });
 });
 
-it("keeps per-session paths stable, private and distinct on shared storage", async () => {
+function legacy(sessionId: string, resume = randomUUID()) {
+  return { sessionId, resume, versionedWorkspace: false };
+}
+
+it("forks private attempt directories and upgrades old workspaces without sharing files", async () => {
   const id = randomUUID();
-  const [one, two] = await Promise.all([prepareWorkspace(id), prepareWorkspace(randomUUID())]);
-  expect(one).toEqual({
-    home: join(root, id),
-    cwd: join(root, id, "workspace"),
-    config: join(root, id, ".claude"),
-  });
-  await writeFile(join(one.cwd, "state"), "apple");
-  await chmod(one.config, 0o755);
-  expect(await prepareWorkspace(id.toUpperCase())).toEqual(one);
-  expect(await readFile(join(one.cwd, "state"), "utf8")).toBe("apple");
-  expect(await readdir(two.cwd)).toEqual([]);
-  for (const path of Object.values(one)) expect((await stat(path)).mode & 0o777).toBe(0o700);
+  const previous = randomUUID();
+  const base = join(root, id);
+  const project = join(base, ".claude", "projects", "legacy");
+  await mkdir(project, { recursive: true, mode: 0o700 });
+  await mkdir(join(base, "workspace"), { mode: 0o700 });
+  await writeFile(join(project, `${previous}.jsonl`), "prior");
+  await writeFile(join(project, "other.jsonl"), "unpublished");
+  await writeFile(join(base, "workspace", "state"), "apple");
+  const one = await prepareWorkspace(legacy(id.toUpperCase(), previous));
+  const two = await prepareWorkspace(legacy(id, previous));
+  expect(one.home).not.toBe(two.home);
+  expect(await readdir(join(one.config, "projects", "legacy"))).toEqual([`${previous}.jsonl`]);
+  for (const path of [one.home, one.cwd, one.config])
+    expect((await stat(path)).mode & 0o777).toBe(0o700);
+  const file = join(one.cwd, "state");
+  await writeFile(file, "pear");
+  expect(await readFile(join(two.cwd, "state"), "utf8")).toBe("apple");
+  expect(await readFile(join(base, "workspace", "state"), "utf8")).toBe("apple");
+  const sdkId = randomUUID();
+  await writeFile(join(one.config, "projects", "legacy", `${sdkId}.jsonl`), "published");
+  await one.snapshot(sdkId);
+  await writeFile(file, "late");
+  await expect(one.snapshot(sdkId)).rejects.toMatchObject({ code: "EEXIST" });
+  const next = await prepareWorkspace({ sessionId: id, resume: sdkId, versionedWorkspace: true });
+  expect(await readFile(join(next.cwd, "state"), "utf8")).toBe("pear");
+  expect(await readdir(join(next.config, "projects", "legacy"))).toEqual([`${sdkId}.jsonl`]);
+  await expect(
+    prepareWorkspace({ sessionId: id, resume: randomUUID(), versionedWorkspace: true }),
+  ).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 it("rejects malformed session IDs and cancelled requests before creating a root", async () => {
   for (const id of ["../outside", "/tmp", "", `${randomUUID()}/..`]) {
-    await expect(prepareWorkspace(id)).rejects.toThrow(WorkspaceError);
+    await expect(prepareWorkspace(legacy(id))).rejects.toThrow(WorkspaceError);
   }
-  await expect(prepareWorkspace(randomUUID(), AbortSignal.abort())).rejects.toMatchObject({
+  await expect(prepareWorkspace(legacy(randomUUID()), AbortSignal.abort())).rejects.toMatchObject({
     name: "AbortError",
   });
   expect(await readdir(parent)).toEqual([]);
 });
 
-it.each(["root", "home", "workspace", ".claude", ".claude/projects", "workspace/nested/file"])(
-  "rejects links at %s without touching the target",
-  async (name) => {
-    const id = randomUUID();
-    const home = join(root, id);
-    const path = name === "root" ? root : name === "home" ? home : join(home, name);
-    const other = join(parent, "outside");
-    await mkdir(other);
-    await mkdir(join(path, ".."), { recursive: true, mode: 0o700 });
-    await symlink(other, path);
-    await expect(prepareWorkspace(id)).rejects.toThrow(WorkspaceError);
-    expect(await readdir(other)).toEqual([]);
-  },
-);
+it.each([
+  "root",
+  "home",
+  "attempts",
+  "snapshots",
+  "workspace",
+  ".claude",
+  ".claude/projects",
+  "workspace/nested/file",
+])("rejects links at %s without touching the target", async (name) => {
+  const id = randomUUID();
+  const home = join(root, id);
+  const path = name === "root" ? root : name === "home" ? home : join(home, name);
+  const other = join(parent, "outside");
+  await mkdir(other);
+  await mkdir(join(path, ".."), { recursive: true, mode: 0o700 });
+  await symlink(other, path);
+  await expect(prepareWorkspace(legacy(id))).rejects.toThrow(WorkspaceError);
+  expect(await readdir(other)).toEqual([]);
+});
 
 it("rejects hard-linked transcripts and writable shared directories", async () => {
   const id = randomUUID();
-  const one = await prepareWorkspace(id);
+  const resume = randomUUID();
+  const input = legacy(id, resume);
+  const project = join(root, id, ".claude", "projects", "example");
+  await mkdir(project, { recursive: true, mode: 0o700 });
   const file = join(parent, "other-session");
   await writeFile(file, "other");
-  const transcript = join(one.config, "session.jsonl");
+  const transcript = join(project, `${resume}.jsonl`);
   await link(file, transcript);
-  await expect(prepareWorkspace(id)).rejects.toThrow(WorkspaceError);
+  await expect(prepareWorkspace(input)).rejects.toThrow(WorkspaceError);
   await rm(transcript);
-  await chmod(one.cwd, 0o777);
-  await expect(prepareWorkspace(id)).rejects.toThrow(WorkspaceError);
+  await chmod(join(root, id, "workspace"), 0o777);
+  await expect(prepareWorkspace(legacy(id))).rejects.toThrow(WorkspaceError);
   expect(await readFile(file, "utf8")).toBe("other");
+});
+
+it("rejects unsafe SDK IDs and links introduced by an attempt before publishing", async () => {
+  const sessionId = randomUUID();
+  await expect(prepareWorkspace({ sessionId, resume: "../escape" })).rejects.toThrow(
+    WorkspaceError,
+  );
+  expect(await readdir(parent)).toEqual([]);
+  const attempt = await prepareWorkspace({ sessionId, resume: null });
+  await expect(attempt.snapshot("../escape")).rejects.toThrow(WorkspaceError);
+  await symlink(parent, join(attempt.cwd, "escape"));
+  await expect(attempt.snapshot(randomUUID())).rejects.toThrow(WorkspaceError);
+  expect(await readdir(join(root, sessionId, "snapshots"))).toEqual([]);
 });
