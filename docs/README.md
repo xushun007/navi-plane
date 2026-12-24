@@ -31,4 +31,4 @@ flowchart LR
 
 运行与安全指南包括 [会话历史与中断恢复](context.md)、[本地多用户认证](identity.md)、[排空与重启](draining.md)、[SDK 会话目录](workspace.md)、[空闲回收](idle.md) 、[Office 附件限制](attachments.md) 和 [HTML 产物](artifacts.md)。
 
-各工作区继承 [TypeScript 严格配置](../tsconfig.base.json)。参与开发前可查阅 [工程约定](../AGENTS.md)、[可靠性红线](../LESSSIONS.md)、[需求与验收标准](../enterprise-agent-infra-requirements.md) 和 [问题清单](../loop/issue.md)。
+各工作区继承 [TypeScript 严格配置](../tsconfig.base.json)。参与开发前可查阅 [工程约定](../AGENTS.md)、[可靠性红线](../LESSIONS.md)、[需求与验收标准](../enterprise-agent-infra-requirements.md) 和 [问题清单](../loop/issue.md)。
