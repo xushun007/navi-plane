@@ -1,0 +1,145 @@
+import { type ChildProcess, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { mkdtemp, rm } from "node:fs/promises";
+import { createServer, type Server } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, it } from "vitest";
+import { capabilities, run } from "../../packages/protocol/src/index.ts";
+import { messagesFixture } from "../fixtures/messages.ts";
+
+async function port(server: Server) {
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("No local port");
+  return address.port;
+}
+
+async function kill(child: ChildProcess) {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const exited = once(child, "exit");
+  child.kill("SIGKILL");
+  await exited;
+}
+
+function messages(raw: string) {
+  const body: unknown = JSON.parse(raw);
+  if (!body || typeof body !== "object" || !("messages" in body) || !Array.isArray(body.messages))
+    throw new Error("Missing Messages payload");
+  return JSON.stringify(body.messages);
+}
+
+it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
+  "restores an interrupted first prompt exactly once and resumes the next successful SDK turn",
+  async () => {
+    const database = process.env.NAVI_TEST_DATABASE_URL;
+    if (!database) throw new Error("Use a dedicated PostgreSQL test database");
+    const root = await mkdtemp(join(tmpdir(), "navi-context-"));
+    const children: ChildProcess[] = [];
+    // Hold the first response after message_start so the agent dies during a real model call.
+    const gate = new AbortController();
+    const { server, requests } = messagesFixture(async (index) => {
+      if (index === 0) await once(gate.signal, "abort");
+    });
+    const reservations = [createServer(), createServer()];
+    try {
+      const [agent, control] = await Promise.all(reservations.map(port));
+      const base = `http://127.0.0.1:${control}/v1`;
+      const env = {
+        PATH: process.env.PATH,
+        HOME: root,
+        NAVI_DATA_DIR: root,
+        NAVI_USERS: "",
+        AGENT_TOKEN: randomUUID(),
+        LANGFUSE_BASE_URL: "",
+        LANGFUSE_PUBLIC_KEY: "",
+        LANGFUSE_SECRET_KEY: "",
+        MODEL_API_KEY: "fixture-only",
+        MODEL_NAME: "deepseek-flash",
+        MODEL_BASE_URL: `http://127.0.0.1:${await port(server)}`,
+        LOG_LEVEL: "silent",
+      };
+      function start(app: "agent-server" | "control-plane", settings: Record<string, string>) {
+        const child = spawn(process.execPath, ["--import", "tsx", `apps/${app}/src/index.ts`], {
+          env: { ...env, ...settings },
+          stdio: "inherit",
+        });
+        children.push(child);
+        return child;
+      }
+      async function api(path: string, data?: object): Promise<unknown> {
+        const res = await fetch(
+          base + path,
+          data
+            ? {
+                method: "POST",
+                headers: { "content-type": "application/json", "idempotency-key": randomUUID() },
+                body: JSON.stringify(data),
+              }
+            : {},
+        );
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      }
+      const ready = () =>
+        expect
+          .poll(() => api("/runtimes").catch(() => null), { timeout: 10000 })
+          .toMatchObject([{ healthy: true }]);
+      for (const socket of reservations) socket.close();
+      const startAgent = () => start("agent-server", { AGENT_PORT: String(agent) });
+      const original = startAgent();
+      start("control-plane", {
+        DATABASE_URL: database,
+        CONTROL_PORT: String(control),
+        AGENT_URL: `http://127.0.0.1:${agent}`,
+      });
+      await ready();
+      const target = capabilities.parse(await api("/capabilities")).target;
+      if (!target) throw new Error("Missing local model");
+      const prompt = `请记住项目编号 ${randomUUID()}`;
+      const first = run.parse(await api("/runs", { ref: target.ref, text: prompt }));
+      const path = `/sessions/${first.sessionId}/runs`;
+      const status = (id: string, expected: "SUCCEEDED" | "INTERRUPTED") =>
+        expect
+          .poll(
+            async () =>
+              run
+                .array()
+                .parse(await api(path))
+                .find((r) => r.id === id)?.status,
+            { timeout: 15000 },
+          )
+          .toBe(expected);
+      await expect.poll(() => requests.length, { timeout: 10000 }).toBe(1);
+      expect(messages(requests[0])).toContain(prompt);
+      await kill(original);
+      gate.abort();
+      await status(first.id, "INTERRUPTED");
+      startAgent();
+      await ready();
+      const second = run.parse(await api(path, { text: "继续" }));
+      await status(second.id, "SUCCEEDED");
+      const third = run.parse(await api(path, { text: "复述项目编号" }));
+      await status(third.id, "SUCCEEDED");
+
+      expect(requests).toHaveLength(3);
+      const continued = messages(requests[1]);
+      const resumed = messages(requests[2]);
+      expect(continued).toContain("继续");
+      expect(resumed).toContain("hello world");
+      expect(resumed).toContain("复述项目编号");
+      expect.soft(continued.split(prompt).length - 1, "recovered prompt count").toBe(1);
+      expect.soft(resumed.split(prompt).length - 1, "native resume prompt count").toBe(1);
+    } finally {
+      gate.abort();
+      for (const socket of reservations) if (socket.listening) socket.close();
+      await Promise.all(children.map(kill));
+      server.close();
+      server.closeAllConnections();
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  60000,
+);
