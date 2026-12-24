@@ -1,0 +1,142 @@
+.artifact-card,
+.artifact-tools,
+.artifact-switch,
+.artifact-card :is(button, a),
+.artifact-tools :is(button, a) {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.artifact-card {
+  width: min(100%, 360px);
+  border: 1px solid #dce4f4;
+  border-radius: 14px;
+  padding: 4px;
+  gap: 2px;
+  background: #fafbff;
+  color: #315fc6;
+}
+.artifact-card :is(button, a),
+.artifact-tools :is(button, a) {
+  justify-content: center;
+  gap: 6px;
+  border-radius: 9px;
+  color: inherit;
+  padding: 9px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.artifact-card a,
+.artifact-tools :is(button, a) {
+  flex: none;
+}
+.artifact-card button {
+  flex: 1;
+  text-align: left;
+}
+.artifact-card span {
+  min-width: 0;
+  flex: 1;
+  margin: 0 6px;
+}
+.artifact-card bdi,
+.artifact-tools strong {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  color: #202c40;
+  font-size: 14px;
+  font-weight: 550;
+}
+.artifact-card :is(button, a):hover,
+.artifact-tools :is(button, a):hover {
+  background: #ebf0fb;
+}
+.artifact-dialog {
+  width: min(1120px, 95vw);
+  height: 90dvh;
+  color: #35415a;
+  padding: 0;
+  border: 0;
+  border-radius: 18px;
+  overflow: hidden;
+  box-shadow: 0 20px 72px #13264b33;
+}
+.artifact-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+.artifact-dialog::backdrop {
+  background: #19243f66;
+}
+.artifact-tools {
+  padding: 12px 16px;
+  gap: 6px;
+  border-bottom: 1px solid var(--line);
+}
+.artifact-tools strong {
+  flex: 1;
+}
+.artifact-switch {
+  background: #eff2f8;
+  padding: 3px;
+  border-radius: 11px;
+  flex: none;
+}
+.artifact-switch button {
+  padding: 6px 12px;
+}
+.artifact-switch button[aria-pressed="true"] {
+  background: white;
+  box-shadow: 0 1px 4px #12295720;
+  color: #315fc6;
+}
+.artifact-hint {
+  background: #f7f9fc;
+  color: #52617b;
+  font-size: 13px;
+  line-height: 1.6;
+  padding: 10px 16px;
+}
+.artifact-dialog iframe,
+.artifact-dialog pre {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  border: 0;
+  margin: 0;
+}
+.artifact-dialog pre {
+  overflow: auto;
+  line-height: 1.65;
+  padding: 20px;
+  background: #f7f9fc;
+  tab-size: 2;
+}
+.artifact-dialog p {
+  margin: auto;
+}
+.artifact-dialog p button {
+  color: var(--blue);
+}
+@media (max-width: 540px) {
+  .artifact-dialog {
+    width: 100vw;
+    max-width: none;
+    height: 100dvh;
+    max-height: none;
+    border-radius: 0;
+  }
+  .artifact-tools {
+    flex-wrap: wrap;
+    padding: 8px 12px;
+  }
+  .artifact-switch {
+    order: 1;
+    width: 100%;
+  }
+  .artifact-switch button {
+    flex: 1;
+  }
+}

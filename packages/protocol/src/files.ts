@@ -59,7 +59,7 @@ export const fileInfo = z.object({
 });
 export type FileInfo = z.infer<typeof fileInfo>;
 export const artifact = z.object({
-  name: fileName.regex(/\.(md|txt|csv|json)$/i),
+  name: fileName.regex(/\.(md|txt|csv|json|html)$/i),
   content: z.string().min(1).max(128000),
 });
 export type Artifact = z.infer<typeof artifact>;

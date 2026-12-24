@@ -6,6 +6,7 @@ import {
 import { extensions, fileError, type Run, type Upload } from "@navi/protocol";
 import { Check, CircleAlert, Download, FileText, LoaderCircle, Paperclip, X } from "lucide-react";
 import { useEffect, useState } from "react";
+import { HtmlArtifact } from "./HtmlArtifact";
 import "./files.css";
 
 export const attachments: AttachmentAdapter = {
@@ -97,24 +98,29 @@ export function Files({ run, kind }: { run: Run; kind: "input" | "output" }) {
   if (!files.length) return null;
   return (
     <div className="files">
-      {files.map((file) => (
-        <a
-          key={file.id}
-          className="file"
-          href={`/v1/sessions/${run.sessionId}/files/${file.id}`}
-          download={file.name}
-          title={`下载 ${file.name}`}
-        >
-          <FileText size={19} />
-          <div>
-            <span>{file.name}</span>
-            <small>
-              {kind === "output" ? "生成文件" : "附件"} · {size(file.bytes)}
-            </small>
-          </div>
-          <Download size={16} />
-        </a>
-      ))}
+      {files.map((file) => {
+        const href = `/v1/sessions/${run.sessionId}/files/${file.id}`;
+        if (kind === "output" && /\.html$/i.test(file.name))
+          return <HtmlArtifact key={file.id} file={file} href={href} size={size(file.bytes)} />;
+        return (
+          <a
+            key={file.id}
+            className="file"
+            href={href}
+            download={file.name}
+            title={`下载 ${file.name}`}
+          >
+            <FileText size={19} />
+            <div>
+              <span>{file.name}</span>
+              <small>
+                {kind === "output" ? "生成文件" : "附件"} · {size(file.bytes)}
+              </small>
+            </div>
+            <Download size={16} />
+          </a>
+        );
+      })}
     </div>
   );
 }
