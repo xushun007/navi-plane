@@ -81,7 +81,12 @@ async function contextFor(sessionId: string) {
       count(*) OVER () AS total,count(*) FILTER (WHERE gap) OVER () AS gaps
     FROM prior WINDOW w AS (ORDER BY started,id)
   )
-  SELECT n.total::int,n.gaps::int,n.turn::int,n.gap,r.status,r.text,
+  SELECT n.total::int,n.gaps::int,n.turn::int,n.gap,r.status,r.text,r.failure,
+    CASE WHEN r.finished IS NOT NULL THEN greatest(0,r.finished-r.started) END AS "durationMs",
+    (SELECT count(*)::int FROM jsonb_array_elements(r.files) f WHERE f->>'kind'='output') AS "publishedFiles",
+    (SELECT coalesce(jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
+       'tool',s->'tool','status',s->'status','exitCode',s->'exitCode')) ORDER BY ord),'[]'::jsonb)
+       FROM jsonb_array_elements(r.steps) WITH ORDINALITY AS entries(s,ord)) AS "executionSteps",
     CASE WHEN r.status='SUCCEEDED' THEN left(r.answer,${answerPreview}) END AS answer,
     r.status='SUCCEEDED' AND length(r.answer)>${answerPreview} AS truncated
   FROM numbered n JOIN runs r ON r.id=n.id

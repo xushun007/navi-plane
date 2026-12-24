@@ -71,7 +71,7 @@ export const artifact = z.object({
 export type Artifact = z.infer<typeof artifact>;
 export const step = z.object({
   id: z.uuid(),
-  tool: z.enum(["extract", "save", "calculate", "bash"]),
+  tool: z.enum(["extract", "save", "calculate", "bash", "review"]),
   status: z.enum(["running", "success", "failed"]),
   name: fileName.optional(),
   command: z.string().max(2100).optional(),

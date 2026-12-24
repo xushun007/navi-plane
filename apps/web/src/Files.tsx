@@ -124,7 +124,13 @@ export function Files({ run, kind }: { run: Run; kind: "input" | "output" }) {
     </div>
   );
 }
-const tools = { extract: "解析附件", save: "生成文件", calculate: "计算", bash: "执行 Bash" };
+const tools = {
+  extract: "解析附件",
+  save: "生成文件",
+  calculate: "计算",
+  bash: "执行 Bash",
+  review: "复盘执行记录",
+};
 const failures = {
   turn_limit: "已达到本轮模型调用次数上限。已保留执行记录，本轮工作目录的更改未发布。",
   event_too_large: "单条响应事件超过传输上限，已保留此前的内容。请尝试分段生成。",

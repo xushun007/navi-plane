@@ -157,6 +157,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       expect(context.split(middle)).toHaveLength(2);
       expect(context.split(prompt)).toHaveLength(2);
       expect(context).toContain("复述项目编号");
+      expect(context).toContain("idle_timeout");
 
       // Remove just the isolated fixture's SDK records to test database-only recovery.
       const snapshots = join(root, first.sessionId, "snapshots");
@@ -190,6 +191,17 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         .at(-1);
       expect(completed?.thinking?.text).toHaveLength(128010);
       expect(completed?.answer).toBe("hello world");
+      const review = run.parse(await api(path, { text: "review-record-request" }));
+      await status(review.id, "SUCCEEDED");
+      const reviewed = run
+        .array()
+        .parse(await api(path))
+        .at(-1);
+      expect(reviewed?.steps).toContainEqual(
+        expect.objectContaining({ tool: "review", status: "success" }),
+      );
+      expect(requests.at(-1)).toContain("publishedFiles");
+      expect(requests.at(-1)).toContain("idle_timeout");
     } finally {
       stall.abort();
       gate.abort();

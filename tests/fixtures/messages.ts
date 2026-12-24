@@ -28,13 +28,24 @@ export function messagesFixture(beforeReply?: (index: number) => Promise<void>) 
     if (beforeReply) await beforeReply(requests.length - 1);
     const revising = raw.includes("html-revision-request");
     const shell = raw.includes("bash-file-request") && !raw.includes("toolu_bash");
-    const toolId = shell ? "toolu_bash" : revising ? "toolu_002" : "toolu_001";
-    if ((revising || raw.includes("file-request")) && !raw.includes(toolId)) {
+    const review = raw.includes("review-record-request");
+    const toolId = review
+      ? "toolu_review"
+      : shell
+        ? "toolu_bash"
+        : revising
+          ? "toolu_002"
+          : "toolu_001";
+    if ((review || revising || raw.includes("file-request")) && !raw.includes(toolId)) {
       event("content_block_start", {
         index: 0,
         content_block: {
           type: "tool_use",
-          name: shell ? "mcp__shell__bash" : "mcp__navi__save_file",
+          name: review
+            ? "mcp__history__review_run"
+            : shell
+              ? "mcp__shell__bash"
+              : "mcp__navi__save_file",
           id: toolId,
           input: {},
         },
@@ -44,13 +55,15 @@ export function messagesFixture(beforeReply?: (index: number) => Promise<void>) 
         delta: {
           type: "input_json_delta",
           partial_json: JSON.stringify(
-            shell
-              ? { command: "seq 1 100 | awk '{s+=$1} END{print s}'" }
-              : revising
-                ? { name: "report.html", content: "<!doctype html><h1>月报 43</h1>" }
-                : raw.includes("html-file-request")
-                  ? { name: "report.html", content: "<!doctype html><h1>月报 42</h1>" }
-                  : { name: "report.md", content: "hello world" },
+            review
+              ? { turn: 4 }
+              : shell
+                ? { command: "seq 1 100 | awk '{s+=$1} END{print s}'" }
+                : revising
+                  ? { name: "report.html", content: "<!doctype html><h1>月报 43</h1>" }
+                  : raw.includes("html-file-request")
+                    ? { name: "report.html", content: "<!doctype html><h1>月报 42</h1>" }
+                    : { name: "report.md", content: "hello world" },
           ),
         },
       });

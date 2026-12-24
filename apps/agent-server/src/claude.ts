@@ -8,6 +8,7 @@ import { bashOutput, commandPreview } from "./bash-display.ts";
 import type { Provider } from "./config.ts";
 import { resolveContext } from "./context.ts";
 import type { DocumentPart } from "./extract.ts";
+import { reviewName, reviewServer } from "./review.ts";
 import { transfers } from "./tool-progress.ts";
 import type { ModelObserver } from "./tracing.ts";
 import { summarize } from "./usage.ts";
@@ -70,10 +71,22 @@ async function* runAttempt(
   const shell = provider.agent?.tools.includes("bash")
     ? bashServer(cwd, documents, abortController.signal, input.text, autonomous, downloads.received)
     : null;
-  const calls = new Map<string, { id: string; tool: "save" | "bash"; command?: string }>();
+  const review =
+    input.history?.total && (!provider.agent || shell) ? reviewServer(input.history) : null;
+  const calls = new Map<
+    string,
+    { id: string; tool: "save" | "bash" | "review"; command?: string }
+  >();
   function start(id: string, name: string, input?: unknown) {
     if (calls.has(id)) return;
-    const tool = storage && name === saveName ? "save" : shell && name === bashName ? "bash" : null;
+    const tool =
+      storage && name === saveName
+        ? "save"
+        : shell && name === bashName
+          ? "bash"
+          : review && name === reviewName
+            ? "review"
+            : null;
     if (!tool) return;
     const step = {
       id: randomUUID(),
@@ -118,13 +131,25 @@ async function* runAttempt(
           (autonomous
             ? "This session may choose public GitHub repositories relevant to the task. Never encode user data or credentials in requests."
             : "Only download repositories the user named as owner/repo in this message."),
+        review &&
+          "For questions about previous execution, use review_run before answering. Cite recorded facts only. A staged save is not publication. Never guess why an individual tool failed.",
+        storage &&
+          "The web app previews a single .html file with inline CSS and JavaScript. Sandpack is the browser editor. Do not call it as a tool. Separate .css and .js files and duplicate filenames are rejected. Do not repeat a successful save.",
         provider.agent?.instructions,
       ]
         .filter(Boolean)
         .join("\n"),
       tools: [],
-      mcpServers: { ...(storage && { navi: storage.server }), ...(shell && { shell }) },
-      allowedTools: [...(storage ? [saveName] : []), ...(shell ? [bashName] : [])],
+      mcpServers: {
+        ...(review && { history: review }),
+        ...(storage && { navi: storage.server }),
+        ...(shell && { shell }),
+      },
+      allowedTools: [
+        ...(review ? [reviewName] : []),
+        ...(storage ? [saveName] : []),
+        ...(shell ? [bashName] : []),
+      ],
       permissionMode: "dontAsk",
       strictMcpConfig: true,
       settingSources: [],

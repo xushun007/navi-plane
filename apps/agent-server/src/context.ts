@@ -58,6 +58,7 @@ export function fitHistory(selected: Turn[]) {
   const entries = priority.map((t) => ({
     turn: t.turn,
     status: t.status,
+    ...(t.failure && { failure: t.failure }),
     user: t.text,
     ...(t.status === "SUCCEEDED" && { assistant: "", truncated: true }),
   }));

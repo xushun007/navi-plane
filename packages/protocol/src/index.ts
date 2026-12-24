@@ -111,6 +111,10 @@ const historyTurn = z.object({
     .nullable(),
   truncated: z.boolean(),
   gap: z.boolean(),
+  failure: z.string().nullable().optional(),
+  durationMs: z.number().nonnegative().nullable().optional(),
+  publishedFiles: z.number().int().nonnegative().optional(),
+  executionSteps: z.array(step.pick({ tool: true, status: true, exitCode: true })).optional(),
 });
 export const recoveryHistory = z.object({
   total: z.number().int().nonnegative(),
