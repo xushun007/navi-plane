@@ -38,7 +38,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
           name: "Writer",
           model: "deepseek-flash",
           instructions: `private-role-${i}`,
-          tools: i === 0 ? [] : ["save_file"],
+          tools: i === 0 ? [] : ["save_file", "bash"],
         };
         children.push(
           spawn(process.execPath, ["--import", "tsx", "apps/agent-server/src/index.ts"], {
@@ -88,7 +88,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
               headers: { "idempotency-key": key },
               payload: {
                 ref: profile.ref,
-                text: i === 0 ? "text-request" : "file-request",
+                text: i === 0 ? "text-request" : "bash-file-request",
                 instructions: "browser-override",
                 tools: ["save_file"],
               },
@@ -115,6 +115,15 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
           expect(raw).toContain(`private-role-${i}`);
           expect(raw).not.toContain("browser-override");
           expect(raw).toContain('"model":"deepseek-flash"');
+          if (i === 0) expect(raw).not.toContain("mcp__shell__bash");
+          else {
+            expect(raw).toContain("mcp__shell__bash");
+            expect(requests.some((r) => r.includes("toolu_bash") && r.includes("5050"))).toBe(true);
+            expect(result.steps).toContainEqual(
+              expect.objectContaining({ tool: "bash", status: "success" }),
+            );
+            expect(history.body).not.toContain("seq 1 100");
+          }
           if (i === 0) expect(raw).not.toContain("mcp__navi__save_file");
           else expect(raw).toContain("mcp__navi__save_file");
         }
