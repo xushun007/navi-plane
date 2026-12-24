@@ -22,3 +22,11 @@
 在[专用测试库](development.md#运行数据库集成测试)运行 `pnpm test:pool`。[故障演练](../tests/integration/context.test.ts) 直接核对实际 SDK 发给本地 Messages 服务的历史。[租约测试](../apps/control-plane/src/leases.test.ts) 核对过期执行者不能提前消耗缺口。
 
 在 Agent Server 的 `agent.context` 日志和 Langfuse 的 Run 元数据中查看 `source`（new、sdk、sdk+postgres 或 postgres）、历史轮数 `priorTurns`、待补轮数 `missingTurns`、实际补入 `recoveredTurns`、省略 `omittedTurns`、截短答复数 `truncatedAnswers` 和记录缺失标记 `transcriptMissing`。这些计数描述平台交给 SDK 的数据，无法证明模型最终保留了多少 Token。
+
+## 恢复预算与执行详情
+
+除轮数上限外，补入历史的 JSON 数组最多占 48 KiB（按 UTF-8 序列化后计）。先保留第一条问题和最近的完整问题，再优先加入最近的成功回复节选。空间不足时省略回复节选并标记截短。当前消息、附件、原生 SDK 上下文另行处理。这个限制只约束平台补充的历史字节数，各模型实际分词不同。
+
+在网页「执行详情」中查看最新一轮的恢复方式、补入与省略轮数、回复截短情况和最近一次已结束模型调用的输入 Token 数（包含读取及写入缓存的输入）。这是一次调用的用量，不等同于剩余窗口或整轮累计用量。当 SDK 报告 `compact_boundary` 时，显示最近一次压缩的触发方式与已报告的前后 Token 数。未报告时不推测。旧记录没有这些字段时不显示面板。
+
+控制面只允许持有有效租约的执行者更新报告，历史与 SSE 回放保留相同的统计字段。报告中不包含恢复的文本、SDK 路径或工具参数。

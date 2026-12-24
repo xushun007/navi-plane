@@ -3,8 +3,12 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { resolveContext } from "../../apps/agent-server/src/context.ts";
-import { execution } from "../../packages/protocol/src/index.ts";
+import {
+  fitHistory,
+  recoveryByteLimit,
+  resolveContext,
+} from "../../apps/agent-server/src/context.ts";
+import { contextReport, execution } from "../../packages/protocol/src/index.ts";
 
 const input = execution.parse({
   sessionId: randomUUID(),
@@ -83,4 +87,41 @@ it("recovers the bounded database window before calling the SDK when a transcrip
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+it("prioritizes complete questions over answer excerpts under the recovery byte cap", () => {
+  const history = Array.from({ length: 16 }, (_, i) => ({
+    turn: i + 1,
+    status: "SUCCEEDED" as const,
+    text: "问".repeat(820),
+    answer: "答".repeat(1500),
+    gap: false,
+    truncated: false,
+  }));
+  const { turns, truncatedAnswers } = fitHistory(history);
+  expect(turns).toHaveLength(16);
+  expect(truncatedAnswers).toBeGreaterThan(0);
+  expect(turns.at(-1)?.assistant).toBe(history[15].answer);
+  expect(Buffer.byteLength(JSON.stringify(turns))).toBeLessThanOrEqual(recoveryByteLimit);
+  const oversized = fitHistory(history.map((t) => ({ ...t, text: `a${"\u0001".repeat(999)}` })));
+  expect(oversized.turns.length).toBeLessThan(16);
+  expect(oversized.turns[0].turn).toBe(1);
+  expect(oversized.turns.at(-1)?.turn).toBe(16);
+  expect(oversized.turns.every((t) => t.user.length === 1000)).toBe(true);
+});
+it("rejects private fields in public context reports", () => {
+  const report = {
+    source: "new",
+    priorTurns: 0,
+    missingTurns: 0,
+    recoveredTurns: 0,
+    omittedTurns: 0,
+    truncatedAnswers: 0,
+    transcriptMissing: false,
+  };
+  expect(contextReport.safeParse({ ...report, history: "never export" }).success).toBe(false);
+  expect(
+    contextReport.parse({ ...report, compaction: { trigger: "auto", before: 8192, after: 2048 } })
+      .compaction?.after,
+  ).toBe(2048);
 });
