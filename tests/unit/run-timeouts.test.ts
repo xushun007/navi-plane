@@ -1,0 +1,141 @@
+import { createRequire } from "node:module";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { execute } from "../../apps/control-plane/src/execute.ts";
+
+const store = vi.hoisted(() => ({
+  loadInput: vi.fn(async () => ({ sessionId: "session", target: null })),
+  dispatch: vi.fn(async () => ({ runtimeId: "node", endpoint: "http://agent" })),
+  append: vi.fn(async () => [{}]),
+  renew: vi.fn(async () => true),
+  succeed: vi.fn(async () => true),
+  finish: vi.fn(),
+}));
+vi.mock("../../apps/control-plane/src/store.ts", () => store);
+vi.mock("../../apps/control-plane/src/registry.ts", () => ({
+  headers: {},
+  candidatesFor: async () => [],
+}));
+
+type Logger = Parameters<typeof execute>[1];
+const Fastify: () => { log: Logger } = createRequire(
+  new URL("../../apps/control-plane/package.json", import.meta.url),
+)("fastify");
+const log = Fastify().log;
+const warn = vi.spyOn(log, "warn");
+const lease = { id: "run", fence: "1" };
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.stubEnv("RUN_IDLE_TIMEOUT_MS", "3000");
+  vi.stubEnv("RUN_TOTAL_TIMEOUT_MS", "7000");
+  vi.clearAllMocks();
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  vi.resetModules();
+});
+
+async function start() {
+  const { execute, cancel } = await import("../../apps/control-plane/src/execute.ts");
+  const stream = new TransformStream<Uint8Array, Uint8Array>();
+  const writer = stream.writable.getWriter();
+  vi.stubGlobal("fetch", async (_url: string, { signal }: RequestInit) => {
+    signal?.addEventListener("abort", () => void writer.abort(signal.reason));
+    return new Response(stream.readable);
+  });
+  const task = execute(lease, log);
+  await vi.advanceTimersByTimeAsync(0);
+  return {
+    task,
+    cancel: () => cancel(lease.id),
+    write: (data: string) => writer.write(new TextEncoder().encode(data)),
+  };
+}
+
+it("resets idle time on valid events only, preserving the total deadline", async () => {
+  const run = await start();
+  for (let i = 0; i < 3; i++) {
+    await vi.advanceTimersByTimeAsync(2000);
+    await run.write('{"type":"thinking.delta","text":"x"}\n');
+  }
+  await vi.advanceTimersByTimeAsync(1000);
+  await run.task;
+  expect(store.append).toHaveBeenCalledTimes(3);
+  expect(store.renew).toHaveBeenCalledTimes(3);
+  expect(warn).toHaveBeenCalledWith(
+    { stage: "stream", timeout: "total", timeoutMs: 7000 },
+    "run.timeout",
+  );
+  expect(store.finish).toHaveBeenCalledWith(lease, "INTERRUPTED", "total_timeout");
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("does not extend the idle deadline for partial bytes", async () => {
+  const run = await start();
+  await vi.advanceTimersByTimeAsync(2500);
+  await run.write('{"type":');
+  await vi.advanceTimersByTimeAsync(500);
+  await run.task;
+  expect(warn).toHaveBeenCalledWith(
+    { stage: "stream", timeout: "idle", timeoutMs: 3000 },
+    "run.timeout",
+  );
+  expect(store.finish).toHaveBeenCalledWith(lease, "INTERRUPTED", "idle_timeout");
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("stops both timers before the terminal database transaction", async () => {
+  store.succeed.mockImplementationOnce(async () => {
+    expect(vi.getTimerCount()).toBe(1); // Only the lease interval remains.
+    return true;
+  });
+  const run = await start();
+  await run.write('{"type":"delta","text":"answer"}\n{"type":"done","sdkId":null}\n');
+  await run.task;
+  expect(store.succeed).toHaveBeenCalledOnce();
+  expect(store.finish).not.toHaveBeenCalled();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it.each(["cancel", "lease"])("keeps %s aborts distinct from timeouts", async (source) => {
+  const run = await start();
+  if (source === "cancel") run.cancel();
+  else {
+    store.renew.mockResolvedValueOnce(false);
+    await vi.advanceTimersByTimeAsync(2000);
+  }
+  await run.task;
+  expect(warn).toHaveBeenCalledWith(
+    expect.objectContaining({ aborted: true }),
+    "run.stream_failed",
+  );
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it.each(["0", "1.5", "2147483648", "invalid"])(
+  "rejects invalid timer delay %s at startup",
+  async (value) => {
+    vi.stubEnv("RUN_TOTAL_TIMEOUT_MS", value);
+    await expect(import("../../apps/control-plane/src/run-timeouts.ts")).rejects.toThrow(
+      /RUN_TOTAL_TIMEOUT_MS/,
+    );
+  },
+);
+
+it("rejects a buffered completion if idle time expired during persistence", async () => {
+  store.append.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        setTimeout(() => resolve([{}]), 3500);
+      }),
+  );
+  const run = await start();
+  await run.write('{"type":"delta","text":"answer"}\n{"type":"done","sdkId":null}\n');
+  await vi.advanceTimersByTimeAsync(3500);
+  await run.task;
+  expect(store.succeed).not.toHaveBeenCalled();
+  expect(store.finish).toHaveBeenCalledWith(lease, "INTERRUPTED", "idle_timeout");
+  expect(vi.getTimerCount()).toBe(0);
+});

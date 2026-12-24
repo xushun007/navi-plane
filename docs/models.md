@@ -35,4 +35,23 @@ MODEL_PRICING='{"currency":"CNY","input":1,"output":2,"read":0.1,"write":1}'
 
 ## 工具与执行限制
 
-SDK 只允许进程内的 `save_file` 工具，关闭内置工具与外部 MCP，每次请求最多 6 个 SDK 回合。单轮上限为 180 秒和 128000 个输出字符。显式停止会中止内部 HTTP 请求并通知 SDK，已经产生的模型用量可能仍会计费。参见 [文件处理](chat.md#附件和文件下载) 和 [SDK 数据备份](development.md#数据与备份)。
+SDK 只允许进程内的 `save_file` 工具，关闭内置工具与外部 MCP，每次请求最多 6 个 SDK 回合。每次 Run 累计最多输出 128000 个字符（含思考文本）。显式停止会中止内部 HTTP 请求并通知 SDK，已经产生的模型用量可能仍会计费。参见 [文件处理](chat.md#附件和文件下载) 和 [SDK 数据备份](development.md#数据与备份)。
+
+## 执行超时
+
+Control Plane 在派发后、向 Agent Server 发出 HTTP 请求前同时开始两项计时，包含建连和等待首条事件的时间。收到终态后停止计时，数据库终态提交仍须通过租约校验。
+
+| 环境变量 | 默认值（毫秒） | 触发条件 |
+| --- | ---: | --- |
+| `RUN_IDLE_TIMEOUT_MS` | 180000 | 3 分钟内没有处理新的有效 Agent 事件。每条通过协议校验的完整事件都会重新计时，包括思考、工具步骤和正文。部分字节、租约续期和网页 SSE 心跳不会重置计时。 |
+| `RUN_TOTAL_TIMEOUT_MS` | 1800000 | 本次执行满 30 分钟，持续输出也不会延长。 |
+
+两个值均为 1 至 2147483647 的整数，先到的时限生效。源码运行时请在启动 Control Plane 的终端设置进程环境变量，例如：
+
+```sh
+RUN_IDLE_TIMEOUT_MS=240000 RUN_TOTAL_TIMEOUT_MS=3600000 pnpm dev:pool
+```
+
+Compose 可在根目录 `.env` 中设置，等待在途任务结束后运行 `docker compose up -d --no-deps --force-recreate control`。这些设置不改变[排队与租约](scheduling.md)或 [Agent Server 排空时限](draining.md)。
+
+超时时，控制面中止请求，记录 `run.timeout`，其中 `timeout` 为 `idle` 或 `total`，`timeoutMs` 为对应的配置值，`stage` 区分连接和读取事件。仍持有有效租约的 Run 会进入 `INTERRUPTED`，`failure` 分别为 `idle_timeout` 或 `total_timeout`，保留已持久化输出，不自动重试。中止请求无法撤回已产生的费用或外部操作。

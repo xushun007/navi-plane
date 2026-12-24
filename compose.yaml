@@ -43,6 +43,8 @@ services:
       agent-b:
         condition: service_started
     environment:
+      RUN_IDLE_TIMEOUT_MS: ${RUN_IDLE_TIMEOUT_MS:-180000}
+      RUN_TOTAL_TIMEOUT_MS: ${RUN_TOTAL_TIMEOUT_MS:-1800000}
       NAVI_USERS: "${NAVI_USERS:-}"
       DATABASE_URL: postgres://navi:${POSTGRES_PASSWORD:-demo}@db:5432/navi
       AGENT_URLS: http://agent:4312,http://agent-b:4312
