@@ -48,6 +48,7 @@ async function showFiles(
     }),
   );
   await page.goto(`/#${sessionId}`);
+  return { sessionId, files };
 }
 async function openProject(page: Page, sources: Record<string, string>, corrupt = false) {
   await showFiles(page, sources, corrupt);
@@ -282,4 +283,60 @@ test("recovers from a broken draft without discarding source or enabling scripts
   await expect(
     dialog.frameLocator("iframe").frameLocator("iframe").getByRole("heading"),
   ).toHaveText("fixed");
+});
+
+test("saves a project, compares verified sources and restores a past version", async ({ page }) => {
+  const { sessionId, files } = await showFiles(page, sources);
+  const versions = [files];
+  const path = `**/v1/sessions/${sessionId}/files/`;
+  let stale = true;
+  await page.route(`${path + files[0].id}/project-versions`, async (route) => {
+    if (route.request().method() === "POST") {
+      if (stale) {
+        stale = false;
+        return route.fulfill({ status: 409, json: { code: "STALE_VERSION" } });
+      }
+      const data = route.request().postDataJSON();
+      expect(data.baseVersion).toBe(versions.length);
+      const next = [];
+      for (const { name, content } of data.files) {
+        const id = crypto.randomUUID();
+        await page.route(path + id, (r) => r.fulfill({ body: content }));
+        next.push({
+          name,
+          id,
+          kind: "output",
+          bytes: Buffer.byteLength(content),
+          sha256: createHash("sha256").update(content).digest("hex"),
+        });
+      }
+      versions.push(next);
+    }
+    await route.fulfill({ json: versions });
+  });
+  await page.getByRole("button", { name: /预览项目/ }).click();
+  const dialog = page.getByRole("dialog", { name: "项目预览" });
+  await dialog.getByRole("button", { name: "编辑项目" }).click();
+  const editor = dialog.locator(".cm-content[contenteditable=true]");
+  await editor.focus();
+  await editor.press("ControlOrMeta+a");
+  await page.keyboard.insertText("<h1>第二版标题</h1>");
+  await dialog.getByRole("button", { name: "保存为新版" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("较新版本");
+  await expect(editor).toContainText("第二版标题");
+  await dialog.getByRole("button", { name: "保存为新版" }).click();
+  const select = dialog.getByRole("combobox", { name: "项目版本" });
+  await expect(select).toHaveValue("1");
+  await expect(dialog.frameLocator("iframe").getByRole("heading")).toHaveText("第二版标题");
+  await dialog.getByRole("button", { name: "对比", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "项目差异" }).locator("pre")).toContainText(
+    "+<h1>第二版标题",
+  );
+  await page.getByRole("button", { name: "关闭对比" }).click();
+  await select.selectOption("0");
+  await expect(dialog.getByRole("button", { name: "编辑项目" })).toHaveCount(0);
+  page.once("dialog", (d) => d.accept());
+  await dialog.getByRole("button", { name: "恢复此版" }).click();
+  await expect(select).toHaveValue("2");
+  await expect(dialog.frameLocator("iframe").getByRole("heading")).toHaveText("本地网页");
 });

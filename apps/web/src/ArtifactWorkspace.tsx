@@ -1,7 +1,8 @@
 import type { FileInfo } from "@navi/protocol";
 import { createContext, type ReactNode, useCallback, useContext, useState } from "react";
 import { MarkdownViewer } from "./MarkdownViewer";
-import { type ProjectStatus, ProjectViewer } from "./ProjectViewer";
+import { ProjectVersions } from "./ProjectVersions";
+import type { ProjectStatus } from "./ProjectViewer";
 import { isMarkdown } from "./readSource";
 import { VersionViewer } from "./VersionViewer";
 
@@ -85,7 +86,8 @@ export function ArtifactWorkspace({ children }: { children: ReactNode }) {
           minimize={() => minimize(true)}
         />
       ) : document?.project ? (
-        <ProjectViewer
+        <ProjectVersions
+          busy={!!(projectStatus?.dirty || projectStatus?.saving)}
           key={document.file.id}
           onStatus={setProjectStatus}
           navigation={navigation}

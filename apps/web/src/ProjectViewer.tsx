@@ -31,6 +31,7 @@ export type ProjectViewerProps = WebProject &
     initialFiles?: Sources;
     onSave?: (files: Sources) => Promise<void>;
     versionControls?: ReactNode;
+    readOnly?: boolean;
   };
 type Preview = { source: string } | { warning: string };
 
@@ -47,14 +48,17 @@ export function ProjectCard({ document }: { document: WebProject }) {
       <FolderCode size={22} />
       <span>
         <strong>{react ? "React" : "网页"}项目</strong>
-        <small>{document.project.length} 个文件 · 本轮快照</small>
+        <small>{document.project.length} 个文件 · 打开项目</small>
       </span>
       预览项目
     </button>
   );
 }
 
-async function loadProject({ href, project }: WebProject, signal: AbortSignal): Promise<Sources> {
+export async function loadProject(
+  { href, project }: WebProject,
+  signal: AbortSignal,
+): Promise<Sources> {
   const base = href.slice(0, href.lastIndexOf("/") + 1);
   const entries = await Promise.all(
     project.map(async (f) => [f.name, await readSource(f, base + f.id, signal)] as const),
@@ -85,6 +89,7 @@ export function ProjectViewer({
   initialFiles,
   onSave,
   versionControls,
+  readOnly,
   ...panel
 }: ProjectViewerProps) {
   const [attempt, retry] = useState({ file, href, project });
@@ -199,7 +204,7 @@ export function ProjectViewer({
               >
                 {code ? (editing ? "预览草稿" : "返回预览") : editing ? "继续编辑" : "项目源码"}
               </button>
-              {!editing && (
+              {!editing && !readOnly && (
                 <button
                   type="button"
                   onClick={() => {

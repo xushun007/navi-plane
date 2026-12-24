@@ -1,0 +1,32 @@
+.artifact-heading select {
+  border: 1px solid var(--line);
+  background: white;
+  color: #304865;
+  border-radius: 8px;
+  padding: 6px;
+  font-size: 13px;
+}
+.project-diff {
+  width: min(90vw, 860px);
+  max-height: 78dvh;
+  margin: auto;
+  border: none;
+  border-radius: 14px;
+  padding: 18px;
+  color: #213048;
+}
+.project-diff::backdrop {
+  background: #17243c66;
+}
+.project-diff > div {
+  display: flex;
+  align-items: center;
+}
+.project-diff pre {
+  text-align: left;
+  overflow: auto;
+  max-height: 58dvh;
+  padding: 14px;
+  background: #f4f7fb;
+  font: 13px / 1.7 monospace;
+}

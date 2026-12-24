@@ -40,4 +40,4 @@
 
 ### 2026-12-24 多文件预览验收
 
-真实 DeepSeek 在会话沙箱生成 HTML、CSS、JS 三个文件，通过 `save_file` 从 `/work` 发布。Chrome 验证样式、点击计数和 ZIP 完整性。另用固定 TSX 样例验证 React 状态更新和缺少依赖时的源码回退。项目级编辑与版本管理仍待实现。
+真实 DeepSeek 在会话沙箱生成 HTML、CSS、JS 三个文件，通过 `save_file` 从 `/work` 发布。Chrome 验证样式、点击计数和 ZIP 完整性。另用固定 TSX 样例验证 React 状态更新和缺少依赖时的源码回退。现支持独立 TSX/JSX、项目文件定位、Sandpack 多文件编辑、ZIP 导出、项目版本保存、差异对比与恢复。已在隔离 PostgreSQL 上验证 TSX 保存、刷新和运行。项目级模型增量修改仍待接入。
