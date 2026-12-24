@@ -1,4 +1,11 @@
-import { bodyLimit, feedback, firstPrompt, identity, prompt, traceLink } from "@navi/protocol";
+import {
+  bodyLimit,
+  feedback,
+  firstPrompt,
+  identity,
+  sessionPrompt,
+  traceLink,
+} from "@navi/protocol";
 import { serviceLogger } from "@navi/protocol/logging";
 import Fastify from "fastify";
 import { z } from "zod";
@@ -83,9 +90,9 @@ app.post("/v1/runs", async (req, reply) => {
 });
 app.post("/v1/sessions/:id/runs", async (req, reply) => {
   const { id } = params.parse(req.params);
-  const { text, files } = prompt.parse(req.body);
+  const { text, files, continueFrom } = sessionPrompt.parse(req.body);
   const key = z.uuid().parse(req.headers["idempotency-key"]);
-  const submitted = await submit(req.principal, id, text, key, files);
+  const submitted = await submit(req.principal, id, text, key, files, continueFrom);
   if (submitted === null) return reply.code(404).send();
   if (typeof submitted === "string") return reply.code(409).send({ code: submitted });
   req.log.info({ runId: submitted.data.id, sessionId: submitted.data.sessionId }, "run.accepted");

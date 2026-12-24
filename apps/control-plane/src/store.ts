@@ -274,6 +274,7 @@ export const submit = (
   text: string,
   key: string,
   files: Upload[] = [],
+  continueFrom?: string,
 ) =>
   db.transaction(async (tx) => {
     let id: string;
@@ -312,6 +313,15 @@ export const submit = (
       )
         return "KEY_CONFLICT" as const;
       return { data };
+    }
+    // The session lock serializes new prompts. A replay above must still return
+    // its original receipt even though the accepted continuation is now newer.
+    if (continueFrom) {
+      const [last] = await tx.execute(
+        sql`SELECT id,status FROM runs WHERE "sessionId"=${id} ORDER BY started DESC,id DESC LIMIT 1`,
+      );
+      if (last?.id !== continueFrom || last.status !== "INTERRUPTED")
+        return "STALE_CONTINUATION" as const;
     }
     const [created] = await tx.execute(
       sql`INSERT INTO runs("sessionId",request_key,text,files) VALUES (${id},${key},${text},${JSON.stringify(metadata)}::jsonb) ON CONFLICT DO NOTHING RETURNING *`,

@@ -69,9 +69,15 @@ export const run = z.object({
   started: z.number(),
   finished: z.number().nullable(),
 });
-export const firstPrompt = prompt.extend({ ref: z.string().length(64).nullish() });
+export const sessionPrompt = prompt.extend({ continueFrom: z.uuid().optional() });
+export const firstPrompt = prompt.extend({
+  continueFrom: z.never().optional(),
+  ref: z.string().length(64).nullish(),
+});
 export const submissionReceipt = run.pick({ id: true, sessionId: true });
-export const submissionConflict = z.object({ code: z.enum(["KEY_CONFLICT", "SESSION_BUSY"]) });
+export const submissionConflict = z.object({
+  code: z.enum(["KEY_CONFLICT", "SESSION_BUSY", "STALE_CONTINUATION"]),
+});
 export type Session = z.infer<typeof session>;
 export type Run = z.infer<typeof run>;
 

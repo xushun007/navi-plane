@@ -46,6 +46,8 @@ async function setup(page: Page, last: ReturnType<typeof turn>) {
     if (request.method() === "POST") {
       const body = request.postDataJSON();
       posts.push(body);
+      if (body.continueFrom && body.continueFrom !== history.at(-1)?.id)
+        return route.fulfill({ status: 409, json: { code: "STALE_CONTINUATION" } });
       await gate;
       const next = turn("SUCCEEDED", body.text, "新回复");
       history.push(next);
@@ -60,7 +62,8 @@ async function setup(page: Page, last: ReturnType<typeof turn>) {
 
 test("continues the latest interrupted turn once and retains partial output", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 780 });
-  const { posts, release, input } = await setup(page, turn("INTERRUPTED", "写作", "未完成的回复"));
+  const last = turn("INTERRUPTED", "写作", "未完成的回复");
+  const { posts, release, input } = await setup(page, last);
   await page.reload();
   const action = page.getByRole("button", { name: "继续", exact: true });
   await expect(action).toHaveCount(1);
@@ -75,7 +78,7 @@ test("continues the latest interrupted turn once and retains partial output", as
   release();
   await expect(page.getByText("新回复")).toBeVisible();
   await expect(action).toHaveCount(0);
-  expect(posts).toEqual([{ text: "继续", files: [] }]);
+  expect(posts).toEqual([{ text: "继续", files: [], continueFrom: last.id }]);
   await page.reload();
   await expect(page.getByText("未完成的回复")).toBeVisible();
   await expect(page.locator(".user .content").last()).toHaveText("继续");
@@ -118,18 +121,42 @@ test("does not continue a stale turn after another tab advances the session", as
   await expect(page.getByText("最新回复", { exact: true })).toBeVisible();
   await expect(page.getByRole("alert")).toContainText("未发送");
   await expect(page.locator(".recovery")).toHaveCount(0);
-  expect(posts).toHaveLength(0);
+  expect(posts).toEqual([{ text: "继续", files: [], continueFrom: history[1].id }]);
+  await expect(page.getByRole("textbox", { name: "输入消息" })).toHaveValue("");
 });
 
-test("does not submit when the latest turn cannot be verified", async ({ page }) => {
-  const { posts, input } = await setup(page, turn("INTERRUPTED", "上轮"));
-  await page.route("**/v1/sessions/*/runs", (route) => route.fulfill({ status: 503 }), {
-    times: 1,
+test("keeps the composer empty if refreshing a rejected continuation fails", async ({ page }) => {
+  const { history, input } = await setup(page, turn("INTERRUPTED", "上轮"));
+  history.push(turn("SUCCEEDED", "更新", "内容"));
+  await page.route("**/v1/sessions/*/runs", (route) =>
+    route.request().method() === "GET" ? route.fulfill({ status: 503 }) : route.fallback(),
+  );
+  const action = page.getByRole("button", { name: "继续", exact: true });
+  await action.click();
+  await expect(page.getByRole("alert")).toContainText("无法加载最新消息");
+  await expect(input).toHaveValue("");
+  await expect(action).toBeEnabled();
+});
+
+test("retries an unconfirmed continuation with the same key and precondition", async ({ page }) => {
+  const last = turn("INTERRUPTED", "上轮");
+  const { input, release } = await setup(page, last);
+  const keys: string[] = [];
+  await page.route("**/v1/sessions/*/runs", (route) => {
+    const request = route.request();
+    if (request.method() !== "POST") return route.fallback();
+    expect(request.postDataJSON()).toEqual({ text: "继续", files: [], continueFrom: last.id });
+    keys.push(request.headers()["idempotency-key"]);
+    return keys.length <= 2 ? route.abort("failed") : route.fallback();
   });
   const action = page.getByRole("button", { name: "继续", exact: true });
   await action.click();
-  await expect(page.getByRole("alert")).toContainText("无法核对最新消息");
+  await expect(page.getByRole("alert")).toContainText("未收到提交确认");
   await expect(input).toHaveValue("");
-  await expect(action).toBeEnabled();
-  expect(posts).toHaveLength(0);
+  release();
+  await action.click();
+  await expect(page.getByText("新回复")).toBeVisible();
+  expect(keys).toHaveLength(3);
+  expect(keys[0]).toBeTruthy();
+  expect(new Set(keys).size).toBe(1);
 });
