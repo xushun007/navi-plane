@@ -1,6 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { mkdir } from "node:fs/promises";
-import { resolve } from "node:path";
 import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import type { AgentEvent, Execution } from "@navi/protocol";
@@ -8,6 +6,7 @@ import { fileTool, saveName } from "./artifacts.ts";
 import type { Provider } from "./config.ts";
 import type { DocumentPart } from "./extract.ts";
 import { summarize } from "./usage.ts";
+import { prepareWorkspace } from "./workspace.ts";
 
 async function* withAttachments(
   text: string,
@@ -36,9 +35,7 @@ export async function* claude(
 ): AsyncGenerator<AgentEvent> {
   const key = provider.key;
   if (!key) throw new Error("Missing API key");
-  const home = resolve(process.env.NAVI_DATA_DIR || ".local/sessions", input.sessionId);
-  const cwd = resolve(home, "workspace");
-  await mkdir(cwd, { recursive: true, mode: 0o700 });
+  const { home, cwd, config } = await prepareWorkspace(input.sessionId, abortController.signal);
   const { files, server } = fileTool(abortController.signal);
   const calls = new Map<string, string>();
   const stream = query({
@@ -49,7 +46,7 @@ export async function* claude(
       env: {
         PATH: process.env.PATH,
         HOME: home,
-        CLAUDE_CONFIG_DIR: resolve(home, ".claude"),
+        CLAUDE_CONFIG_DIR: config,
         ANTHROPIC_API_KEY: key,
         ANTHROPIC_BASE_URL: provider.baseURL,
         CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
