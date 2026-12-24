@@ -120,9 +120,15 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
             expect(raw).toContain("mcp__shell__bash");
             expect(requests.some((r) => r.includes("toolu_bash") && r.includes("5050"))).toBe(true);
             expect(result.steps).toContainEqual(
-              expect.objectContaining({ tool: "bash", status: "success" }),
+              expect.objectContaining({
+                tool: "bash",
+                status: "success",
+                command: expect.stringContaining("seq 1 100"),
+                exitCode: 0,
+                stdout: "5050\n",
+              }),
             );
-            expect(history.body).not.toContain("seq 1 100");
+            expect(history.body).not.toContain("toolu_bash");
           }
           if (i === 0) expect(raw).not.toContain("mcp__navi__save_file");
           else expect(raw).toContain("mcp__navi__save_file");

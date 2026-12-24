@@ -39,3 +39,40 @@ it("keeps host files, node programs and credentials outside Bash and respects ca
     await rm(cwd, { recursive: true, force: true });
   }
 });
+
+it("only mounts explicitly granted reference snapshots and blocks edits", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "navi-check-"));
+  const refs = await mkdtemp(join(tmpdir(), "navi-refs-"));
+  try {
+    await writeFile(join(refs, "README.md"), "reference");
+    const signal = new AbortController().signal;
+    const execute = bashSession(cwd, [], signal, refs);
+    expect((await execute("cat /refs/README.md")).stdout).toBe("reference");
+    expect((await execute("echo test >/refs/README.md")).exitCode).not.toBe(0);
+    expect((await execute("cat /refs/README.md")).stdout).toBe("reference");
+    expect((await bashSession(cwd, [], signal)("cat /refs/README.md")).exitCode).not.toBe(0);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(refs, { recursive: true, force: true });
+  }
+});
+
+it("redacts likely credentials and bounds command and result previews", async () => {
+  const { commandPreview, bashOutput } = await import(
+    "../../apps/agent-server/src/bash-display.ts"
+  );
+  expect(commandPreview({ command: "echo MODEL_API_KEY=unsafe" })).not.toContain("unsafe");
+  const preview = bashOutput([
+    {
+      type: "text",
+      text: JSON.stringify({
+        exitCode: 127,
+        stdout: "Hi ".repeat(1000),
+        stderr: "Authorization: Bearer unsafe",
+      }),
+    },
+  ]);
+  expect(preview.exitCode).toBe(127);
+  expect(preview.stdout).toContain("已截断");
+  expect(preview.stderr).not.toContain("unsafe");
+});

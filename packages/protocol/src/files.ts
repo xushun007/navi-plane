@@ -74,6 +74,10 @@ export const step = z.object({
   tool: z.enum(["extract", "save", "calculate", "bash"]),
   status: z.enum(["running", "success", "failed"]),
   name: fileName.optional(),
+  command: z.string().max(2100).optional(),
+  stdout: z.string().max(2100).optional(),
+  stderr: z.string().max(1100).optional(),
+  exitCode: z.number().int().optional(),
   characters: z.number().int().nonnegative().optional(),
 });
 export type Step = z.infer<typeof step>;

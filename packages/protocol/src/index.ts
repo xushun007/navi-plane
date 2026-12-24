@@ -139,7 +139,7 @@ export const agentEvent = z.discriminatedUnion("type", [
   z.object({ type: z.literal("step"), step }),
   z.object({
     type: z.literal("error"),
-    reason: z.enum(["parse", "limit", "model", "unavailable"]),
+    reason: z.enum(["parse", "limit", "model", "unavailable", "turn_limit"]),
   }),
   z.object({
     type: z.literal("done"),

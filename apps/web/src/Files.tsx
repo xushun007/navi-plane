@@ -126,6 +126,7 @@ export function Files({ run, kind }: { run: Run; kind: "input" | "output" }) {
 }
 const tools = { extract: "解析附件", save: "生成文件", calculate: "计算", bash: "执行 Bash" };
 const failures = {
+  turn_limit: "已达到本轮模型调用次数上限。已保留执行记录，本轮工作目录的更改未发布。",
   event_too_large: "单条响应事件超过传输上限，已保留此前的内容。请尝试分段生成。",
   idle_timeout: "长时间未收到新的生成内容，已保留你的问题和已收到的输出。可以发送“继续”接着处理。",
   total_timeout: "本轮已达到配置的执行时限，已保留你的问题和已收到的输出。可以发送“继续”接着处理。",
@@ -139,13 +140,42 @@ export function Steps({ run }: { run: Run }) {
   return (
     <>
       {run.steps.length > 0 && (
-        <details className="steps" key={busy ? "active" : "done"} open={busy}>
+        <details
+          className="steps"
+          key={busy ? "active" : "done"}
+          open={busy || run.steps.some((step) => step.tool === "bash")}
+        >
           <summary>
             {busy ? "执行中" : "执行过程"} · {run.steps.length} 步
           </summary>
           {run.steps.map((step) => {
             const active = step.status === "running" && busy;
             const success = step.status === "success";
+            if (step.tool === "bash")
+              return (
+                <details className="bash-step" key={step.id} open={active || !success}>
+                  <summary>
+                    <span>
+                      {active
+                        ? "执行中"
+                        : success
+                          ? "已完成"
+                          : step.status === "failed"
+                            ? "失败"
+                            : "已中断"}
+                    </span>
+                    <code>{step.command ? `$ ${step.command}` : "Bash · 未记录命令"}</code>
+                    {step.exitCode != null && <small>退出码 {step.exitCode}</small>}
+                  </summary>
+                  {step.stdout && <pre title="标准输出">{step.stdout}</pre>}
+                  {step.stderr && <pre title="标准错误">{step.stderr}</pre>}
+                  {!step.stdout && !step.stderr && (
+                    <small>
+                      {active ? "等待命令结束…" : step.exitCode != null ? "无输出" : "未记录输出"}
+                    </small>
+                  )}
+                </details>
+              );
             return (
               <div key={step.id}>
                 {active ? (

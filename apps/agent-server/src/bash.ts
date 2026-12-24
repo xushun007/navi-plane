@@ -27,15 +27,21 @@ const result = z.object({
 });
 const command = z.string().trim().min(1).max(16000);
 
-function invoke(input: string, signal: AbortSignal) {
+function invoke(input: string, signal: AbortSignal, references?: string) {
   return new Promise<string>((resolve, reject) => {
     const child = execFile(
       process.execPath,
       [
         "--max-old-space-size=128",
         "--permission",
-        ...[worker, library, realpathSync(library)].map((p) => `--allow-fs-read=${p}`),
+        ...[
+          worker,
+          library,
+          realpathSync(library),
+          ...(references ? [realpathSync(references)] : []),
+        ].map((p) => `--allow-fs-read=${p}`),
         worker,
+        ...(references ? [realpathSync(references)] : []),
       ],
       {
         env: {},
@@ -53,7 +59,12 @@ function invoke(input: string, signal: AbortSignal) {
   });
 }
 
-export function bashSession(cwd: string, docs: DocumentPart[], signal: AbortSignal) {
+export function bashSession(
+  cwd: string,
+  docs: DocumentPart[],
+  signal: AbortSignal,
+  references?: string,
+) {
   const filename = join(cwd, ".navi-shell.json");
   const attachments = docs.filter((d) => !d.image).map((d) => [d.name, d.text]);
   async function run(script: string) {
@@ -67,7 +78,9 @@ export function bashSession(cwd: string, docs: DocumentPart[], signal: AbortSign
       attachments,
       command: command.parse(script),
     });
-    const { state: next, ...output } = result.parse(JSON.parse(await invoke(input, signal)));
+    const { state: next, ...output } = result.parse(
+      JSON.parse(await invoke(input, signal, references)),
+    );
     signal.throwIfAborted();
     if (output.exitCode === 0) {
       const temp = `${filename}.tmp`;
@@ -92,8 +105,13 @@ export function bashSession(cwd: string, docs: DocumentPart[], signal: AbortSign
     return task;
   };
 }
-export function bashServer(cwd: string, docs: DocumentPart[], signal: AbortSignal) {
-  const execute = bashSession(cwd, docs, signal);
+export function bashServer(
+  cwd: string,
+  docs: DocumentPart[],
+  signal: AbortSignal,
+  references?: string,
+) {
+  const execute = bashSession(cwd, docs, signal, references);
   return createSdkMcpServer({
     name: "shell",
     tools: [

@@ -207,3 +207,51 @@ test("shows the interruption reason and retained output after reload", async ({ 
   await expect(page.getByText("保留的第2段输出")).toBeVisible();
   await expect(page.getByRole("textbox")).toBeEnabled();
 });
+
+test("shows Bash commands, output and exit status after reload", async ({ page }) => {
+  const sessionId = crypto.randomUUID();
+  const result = {
+    id: crypto.randomUUID(),
+    sessionId,
+    started: 1000,
+    finished: 2000,
+    sequence: 4,
+    status: "FAILED",
+    failure: "turn_limit",
+    text: "测试命令",
+    answer: "",
+    steps: [
+      {
+        id: crypto.randomUUID(),
+        tool: "bash",
+        command: "pwd",
+        stdout: "/work",
+        exitCode: 0,
+        status: "success",
+      },
+      {
+        id: crypto.randomUUID(),
+        tool: "bash",
+        command: "git status",
+        stderr: "git: command not found",
+        exitCode: 127,
+        status: "failed",
+      },
+    ],
+  };
+  await page.route("**/v1/sessions", (route) =>
+    route.fulfill({ json: [{ id: sessionId, title: "Bash", target: null }] }),
+  );
+  await page.route(`**/v1/sessions/${sessionId}/runs`, (route) =>
+    route.fulfill({ json: [result] }),
+  );
+  await page.goto(`/#${sessionId}`);
+  await expect(page.getByText("$ pwd")).toBeVisible();
+  await page.reload();
+  await expect(page.getByText("$ git status")).toBeVisible();
+  await expect(page.getByText("退出码 127")).toBeVisible();
+  await expect(page.getByText("git: command not found")).toBeVisible();
+  await page.getByText("$ pwd").click();
+  await expect(page.getByText("/work")).toBeVisible();
+  await expect(page.getByText(/已达到本轮模型调用/)).toBeVisible();
+});

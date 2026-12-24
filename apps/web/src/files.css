@@ -105,3 +105,38 @@ a.file:hover {
   background: #f0f4ff;
   color: #2257c8;
 }
+.steps .bash-step {
+  margin: 7px 0;
+  padding: 9px;
+  background: white;
+  border: 1px solid #dee6f0;
+  border-radius: 8px;
+  min-width: 0;
+}
+.bash-step summary {
+  font-weight: 400;
+}
+.bash-step summary span,
+.bash-step summary small {
+  font-size: 12px;
+  margin-right: 8px;
+}
+.bash-step summary code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: #172b49;
+  margin-right: 8px;
+}
+.bash-step pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 220px;
+  overflow: auto;
+  background: #f3f6fa;
+  padding: 8px;
+  border-radius: 5px;
+  font-size: 12px;
+}
+.bash-step pre[title="标准错误"] {
+  color: #9c321c;
+}
