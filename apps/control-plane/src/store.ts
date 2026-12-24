@@ -161,14 +161,14 @@ export async function dispatch(lease: Lease, nodes: NodeInfo[]) {
       })
       .filter((c) => c.ratio < 1)
       .sort((a, b) => a.ratio - b.ratio);
+    // Check after reservation contention. A slot appearing after the deadline
+    // must not revive an expired queue entry or interrupt an authorized run.
+    const expired =
+      await tx.execute(sql`UPDATE runs SET status='FAILED',failure='unavailable',finished=${now},sequence=sequence+1
+      WHERE ${owned(lease)} AND NOT dispatched AND started<=${now}-180000 RETURNING id`);
+    if (expired.length) return;
     const selected = candidates[0]?.node;
     if (!selected) {
-      if (!nodes.length) {
-        const expired =
-          await tx.execute(sql`UPDATE runs SET status='FAILED',failure='unavailable',finished=${now},sequence=sequence+1
-          WHERE ${owned(lease)} AND NOT dispatched AND started<=${now}-180000 RETURNING id`);
-        if (expired.length) return;
-      }
       // No authorization was granted. Yield the slot so unrelated runs can progress.
       await tx.execute(sql`UPDATE runs SET fence=fence+1,lease_until=clock_timestamp()+interval '1 second'
  WHERE ${owned(lease)} AND NOT dispatched`);

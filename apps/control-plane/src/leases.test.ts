@@ -261,17 +261,50 @@ describe.skipIf(!url)("PostgreSQL run leases", () => {
     }
   });
 
-  it("ends an unserviceable run after the queue deadline", async () => {
+  it.each([
+    { name: "offline", nodes: [] },
+    { name: "saturated", nodes: [{ ...node, active: node.capacity }] },
+    { name: "capacity returned too late", nodes: [node] },
+  ])("expires an undispatched run past its queue deadline ($name)", async ({ nodes }) => {
     const id = await submit();
     await sql`UPDATE runs SET started=started-181000 WHERE id=${id}`;
     const lease = await store.claim(id);
     if (!lease) throw new Error("Missing lease");
-    expect(await store.dispatch(lease, [])).toBeUndefined();
+    expect(await store.dispatch(lease, nodes)).toBeUndefined();
     expect(await store.getRun(localPrincipal, id)).toMatchObject({
       status: "FAILED",
       failure: "unavailable",
       runtimeId: null,
     });
+  });
+
+  it("admits a queued run before expiry and never applies the queue deadline after dispatch", async () => {
+    const id = await submit();
+    const full = { ...node, active: node.capacity };
+    const first = await store.claim(id);
+    if (!first) throw new Error("Missing lease");
+    expect(await store.dispatch(first, [full])).toBeUndefined();
+    await expire(id);
+    await sql`UPDATE runs SET started=started-160000 WHERE id=${id}`;
+    const next = await store.claim(id);
+    if (!next) throw new Error("Missing replacement lease");
+    expect(
+      await Promise.all([store.dispatch(first, [node]), store.dispatch(next, [node])]),
+    ).toEqual([undefined, node]);
+    await sql`UPDATE runs SET started=started-30000 WHERE id=${id}`;
+    expect(await store.dispatch(next, [full])).toBeUndefined();
+    expect(await store.renew(next)).toBe(true);
+    await store.finish(next, "INTERRUPTED");
+  });
+
+  it("does not replace cancellation with a queue failure", async () => {
+    const id = await submit();
+    const lease = await store.claim(id);
+    if (!lease) throw new Error("Missing lease");
+    await sql`UPDATE runs SET started=started-181000 WHERE id=${id}`;
+    await store.cancelRun(localPrincipal, id);
+    expect(await store.dispatch(lease, [{ ...node, active: node.capacity }])).toBeUndefined();
+    expect((await store.getRun(localPrincipal, id))?.status).toBe("CANCELLED");
   });
 
   it("rolls back the event together with its Run update", async () => {
