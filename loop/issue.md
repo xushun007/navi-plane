@@ -55,11 +55,11 @@
 - 验证: d077eda，lint、typecheck、build 通过。12 项单测、9 项集成测试、6 项浏览器测试通过。订阅服务重启后从序号 1 连续恢复 2–77，Chrome 实测 Last-Event-ID 与前端去重，14 条历史快照逐条一致。
 
 ### LP-006 zip 解压防护可被伪造绕过
-- 状态: OPEN
+- 状态: FIXED
 - 位置: `apps/agent-server/src/extract.ts`（fflate filter 用声明的 originalSize）
 - 问题: zip 头 originalSize 可伪造，5MB 压缩包可造成解压内存放大。
 - 验收: 按实际解压产出字节计数熔断（流式或等效），构造伪造头样本测试证明被拒绝。
-- 验证: —
+- 验证: 9fc1a02，office.test.ts 新增 7 项回归，覆盖伪造大小、实际解压超限与目录冲突。
 
 ### LP-007 客户端幂等键未复用
 - 状态: FIXED
@@ -76,11 +76,11 @@
 - 验证: —
 
 ### LP-009 日志无关联 ID 且丢弃错误详情
-- 状态: OPEN
+- 状态: FIXED
 - 位置: 两个服务的 `console.error` 固定字符串
 - 问题: 无 runId/sessionId 关联，错误对象被丢弃，无法排障（FR-12）。
 - 验收: 启用结构化日志（Fastify pino），日志携带 runId/sessionId；记录脱敏后的错误详情，不含凭证。
-- 验证: —
+- 验证: 2cfb27c，pool.test.ts 验证两服务日志 ID 关联、追踪跳转与凭据脱敏，logging.test.ts 验证异常字段白名单。
 
 ### LP-010 409 双语义未区分
 - 状态: FIXED
