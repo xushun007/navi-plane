@@ -1,14 +1,15 @@
 import { extension, type Upload } from "@navi/protocol";
 import { XMLParser } from "fast-xml-parser";
-import { unzipSync } from "fflate";
 import { extractText, getDocumentProxy } from "unpdf";
+import { LimitError, officeFiles } from "./office-zip.ts";
 
 export type DocumentPart = {
   name: string;
   text: string;
   image?: { type: "base64"; media_type: "image/png" | "image/jpeg" | "image/webp"; data: string };
 };
-export class LimitError extends Error {}
+export { LimitError };
+
 const decoder = new TextDecoder("utf-8", { fatal: true });
 const xml = new XMLParser({
   preserveOrder: true,
@@ -72,31 +73,22 @@ function sheet(tree: Node[], strings: string[]) {
     })
     .join("\n");
 }
-function office(buffer: Uint8Array, ext: string) {
+async function office(buffer: Buffer, ext: string) {
   const pattern =
     ext === "docx"
       ? /^word\/document\.xml$/
       : ext === "pptx"
         ? /^ppt\/slides\/slide\d+\.xml$/
         : /^xl\/(sharedStrings|worksheets\/sheet\d+)\.xml$/;
-  let size = 0,
-    count = 0;
-  const zip = unzipSync(buffer, {
-    filter: (entry) => {
-      if (!pattern.test(entry.name)) return false;
-      size += entry.originalSize;
-      if (++count > 100 || size > 12 * 1024 * 1024) throw new LimitError();
-      return true;
-    },
-  });
-  const shared = zip["xl/sharedStrings.xml"];
+  const zip = await officeFiles(buffer, pattern);
+  const shared = zip.get("xl/sharedStrings.xml");
   const strings = shared ? contents(parse(shared), "si").map(textOf) : [];
-  const names = Object.keys(zip)
-    .filter((n) => n !== "xl/sharedStrings.xml")
-    .sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
-  return names
-    .map((name, i) => {
-      const tree = parse(zip[name]);
+  const parts = Array.from(zip.entries())
+    .filter(([n]) => n !== "xl/sharedStrings.xml")
+    .sort(([a], [b]) => a.localeCompare(b, "en", { numeric: true }));
+  return parts
+    .map(([, data], i) => {
+      const tree = parse(data);
       if (ext === "xlsx") return `工作表 ${i + 1}\n${sheet(tree, strings)}`;
       const body = contents(tree, "p")
         .map((p) => contents(p, "t").map(textOf).join(""))
@@ -130,7 +122,7 @@ export async function extract(file: Upload): Promise<DocumentPart> {
     } finally {
       await pdf.loadingTask.destroy();
     }
-  } else if (["docx", "pptx", "xlsx"].includes(ext)) text = office(bytes, ext);
+  } else if (["docx", "pptx", "xlsx"].includes(ext)) text = await office(bytes, ext);
   else text = decoder.decode(bytes);
   if (!text.trim() || text.includes("\0")) throw new Error("No readable text");
   if (text.length > 60000) throw new LimitError();
