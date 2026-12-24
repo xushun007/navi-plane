@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { lstat, readdir, rename, rm, statfs } from "node:fs/promises";
+import { lstat, readdir, readFile, rename, rm, statfs } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 import type postgres from "postgres";
+import { shellState } from "../apps/agent-server/src/work-file.ts";
 import { session } from "../packages/protocol/src/index.ts";
 
 const uuid = (value: string) =>
@@ -61,6 +62,13 @@ async function inspect(path: string, version: string, device: number) {
   return { version, ino, ...usage };
 }
 
+async function inspectDraft(path: string, version: string, device: number) {
+  const stat = await check(path, device);
+  if (!stat.isFile() || stat.size > 4194304) throw new Error("Unsafe checkpoint");
+  shellState.strict().parse(JSON.parse(await readFile(path, "utf8")));
+  return { version, ino: stat.ino, bytes: stat.size, newest: stat.mtimeMs };
+}
+
 async function scan(base: string, device: number) {
   await directory(base, device);
   const snapshots = join(base, "snapshots");
@@ -70,10 +78,23 @@ async function scan(base: string, device: number) {
     if (!uuid(version)) throw new Error("Unknown version");
     versions.push(await inspect(join(snapshots, version), version, device));
   }
+  const drafts = join(base, "work-checkpoints");
+  const draftVersions = [];
+  let draftStamp;
+  try {
+    draftStamp = await directory(drafts, device);
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
+  }
+  if (draftStamp)
+    for (const version of await readdir(drafts)) {
+      if (!uuid(version)) throw new Error("Unknown checkpoint");
+      draftVersions.push(await inspectDraft(join(drafts, version), version, device));
+    }
   const attempts = join(base, "attempts");
   await directory(attempts, device);
   const scratch = await measure(attempts, device);
-  return { versions, snapshots, attempts, scratch, stamp };
+  return { versions, snapshots, attempts, scratch, stamp, drafts, draftStamp, draftVersions };
 }
 
 type Inventory = Awaited<ReturnType<typeof scan>>;
@@ -85,13 +106,22 @@ async function plan(
   days: number,
   apply: boolean,
 ) {
-  const { versions, snapshots, attempts } = inventory;
+  const { versions, snapshots, attempts, drafts, draftStamp, draftVersions } = inventory;
   return db.begin("isolation level read committed", async (tx) => {
     // Submission and publication both lock this row. Read active Runs in a
     // separate statement after the lock, using a fresh READ COMMITTED snapshot.
-    const [row] = await tx`SELECT sdk_id FROM sessions WHERE id=${id} AND versioned_workspace
+    const [row] =
+      await tx`SELECT sdk_id,work_checkpoint,versioned_workspace FROM sessions WHERE id=${id}
       ${apply ? tx`FOR UPDATE SKIP LOCKED` : tx``}`;
-    if (!row || !versions.some((v) => v.version === row.sdk_id))
+    const verified = row?.versioned_workspace && versions.some((v) => v.version === row.sdk_id);
+    const hasDraft =
+      row?.work_checkpoint && draftVersions.some((v) => v.version === row.work_checkpoint);
+    if (
+      !row ||
+      (!verified && !hasDraft) ||
+      (row.versioned_workspace && !verified) ||
+      (row.work_checkpoint && !hasDraft)
+    )
       return { reason: "unverified", items: [] };
     const [state] = await tx`SELECT EXISTS(SELECT 1 FROM runs WHERE "sessionId"=${id}
       AND (status='RUNNING' OR lease_until>clock_timestamp())) AS busy,
@@ -102,15 +132,31 @@ async function plan(
     if (current.ino !== inventory.stamp.ino || current.mtimeMs !== inventory.stamp.mtimeMs)
       return { reason: "changed", items: [] };
     const cutoff = Number(state.now) - days * 86400000;
-    const candidates = versions
-      .filter((v) => v.version !== row.sdk_id)
-      .sort((a, b) => b.newest - a.newest)
-      .slice(2)
-      .filter((v) => v.newest < cutoff);
+    if (draftStamp) {
+      const now = await directory(drafts, draftStamp.dev);
+      if (now.ino !== draftStamp.ino || now.mtimeMs !== draftStamp.mtimeMs)
+        return { reason: "changed", items: [] };
+    }
+    const select = (
+      all: typeof versions,
+      pointer: string | null,
+      kind: "checkpoint" | "snapshot",
+    ) =>
+      all
+        .filter((v) => v.version !== pointer)
+        .sort((a, b) => b.newest - a.newest)
+        .slice(2)
+        .filter((v) => v.newest < cutoff)
+        .map((v) => ({ ...v, kind }));
+    const candidates = [
+      ...(verified ? select(versions, row.sdk_id, "snapshot") : []),
+      ...select(draftVersions, row.work_checkpoint, "checkpoint"),
+    ];
     const items = [];
     for (const v of candidates) {
-      const path = join(snapshots, v.version);
-      const trash = join(snapshots, `.prune-${randomUUID()}`);
+      const parent = v.kind === "checkpoint" ? drafts : snapshots;
+      const path = join(parent, v.version);
+      const trash = join(parent, `.prune-${randomUUID()}`);
       if (apply) {
         if ((await lstat(path)).ino !== v.ino) throw new Error("Version changed");
         await rename(path, trash);
@@ -134,6 +180,7 @@ export async function maintain(db: postgres.Sql, path: string, days = 30, apply 
     volumeBytes: volume.blocks * volume.bsize,
     availableBytes: volume.bavail * volume.bsize,
     snapshotBytes: 0,
+    checkpointBytes: 0,
     attemptBytes: 0,
     eligibleBytes: 0,
     deletedBytes: 0,
@@ -154,6 +201,7 @@ export async function maintain(db: postgres.Sql, path: string, days = 30, apply 
       report.sessions.push({ id, reason: "unsafe-or-incomplete", versions: 0, eligible: [] });
       continue;
     }
+    report.checkpointBytes += inventory.draftVersions.reduce((n, v) => n + v.bytes, 0);
     report.snapshotBytes += inventory.versions.reduce((n, v) => n + v.bytes, 0);
     report.attemptBytes += inventory.scratch.bytes;
     const { reason, items } = await plan(db, id, inventory, days, apply);
@@ -162,20 +210,26 @@ export async function maintain(db: postgres.Sql, path: string, days = 30, apply 
       id,
       reason,
       versions: inventory.versions.length,
-      eligible: items.map((v) => v.version),
+      eligible: items.map((v) =>
+        v.kind === "checkpoint" ? `work-checkpoints/${v.version}` : v.version,
+      ),
     });
     for (const item of items) {
       report.eligibleBytes += item.bytes;
       if (!apply) continue;
       // After commit, delete only an isolated tree that still matches the scan.
-      const current = await inspect(item.trash, item.version, dev);
+      const current = await (item.kind === "checkpoint" ? inspectDraft : inspect)(
+        item.trash,
+        item.version,
+        dev,
+      );
       if (
         current.ino !== item.ino ||
         current.newest !== item.newest ||
         current.bytes !== item.bytes
       )
         throw new Error("Quarantined version changed");
-      await rm(item.trash, { recursive: true });
+      await rm(item.trash, { recursive: item.kind === "snapshot" });
       report.deleted++;
       report.deletedBytes += item.bytes;
     }

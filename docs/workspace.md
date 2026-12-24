@@ -24,7 +24,7 @@
 
 ## Bash 工作草稿
 
-Agent Server 在报告成功的 Bash 步骤时，将虚拟 `/work` 状态独立保存到会话的 `work-checkpoints` 目录。控制面以同一条 SQL 校验租约、提交步骤和更新 `sessions.work_checkpoint`。未确认的命令、清理期间的在途写入和外部副作用不保证恢复。工作卷须与数据库配套备份，已有维护命令不清理该目录，须监控磁盘占用。
+Agent Server 在报告成功的 Bash 步骤时，将虚拟 `/work` 状态独立保存到会话的 `work-checkpoints` 目录。控制面以同一条 SQL 校验租约、提交步骤和更新 `sessions.work_checkpoint`。未确认的命令、清理期间的在途写入和外部副作用不保证恢复。工作卷须与数据库配套备份，维护命令按下文保留策略检查并清理旧草稿。
 
 下一轮先加载原有 SDK 快照，再覆盖已确认的虚拟文件状态。缺少指定草稿时终止加载，禁止回退到空目录。成功提交新 SDK 快照后清空草稿指针。取消、失败或中断均不发布半成品，不自动重跑命令。旧版本已清理的文件无法由新机制还原。
 
@@ -44,8 +44,8 @@ Agent Server 在报告成功的 Bash 步骤时，将虚拟 `/work` 状态独立�
 
 使用与 Agent Server 相同的系统用户，在仓库根目录显式设置 `DATABASE_URL` 和绝对路径 `NAVI_DATA_DIR`，确保数据库与挂载卷来自同一个环境。命令不读取 `.env`，不执行迁移，不调用模型。运行 `pnpm workspace:maintain` 默认只读，输出 JSON 清单。
 
-- `volumeBytes`、`availableBytes` 表示扫描开始时整个文件系统的容量和可用空间。`snapshotBytes`、`attemptBytes`、`eligibleBytes` 和 `deletedBytes` 按可验证目录内的文件长度统计，单位为字节。共享数据块、稀疏文件和元数据会影响实际释放空间。统计不含旧布局、未知目录或检查失败的会话。
-- 默认保留当前数据库指针、其余版本中最近的两个，以及最近 30 天内修改过的所有快照。版本时间取目录树的最新修改时间，保留期按数据库时钟计算。可用 `pnpm workspace:maintain --days 60` 指定 1 到 36500 的整数天数。
+- `volumeBytes`、`availableBytes` 表示扫描开始时整个文件系统的容量和可用空间。`snapshotBytes`、`checkpointBytes`、`attemptBytes`、`eligibleBytes` 和 `deletedBytes` 按可验证目录内的文件长度统计，单位为字节。共享数据块、稀疏文件和元数据会影响实际释放空间。统计不含旧布局、未知目录或检查失败的会话。
+- SDK 快照和 Bash 草稿分别计算保留范围。清单中草稿以 `work-checkpoints/` 开头。默认保留当前数据库指针、其余版本中最近的两个，以及最近 30 天内修改过的所有快照。版本时间取目录树的最新修改时间，保留期按数据库时钟计算。可用 `pnpm workspace:maintain --days 60` 指定 1 到 36500 的整数天数。
 - `busy` 表示存在排队中或执行中的 Run、尚未过期的租约或非空的执行目录。`unverified` 表示无法取得会话锁或核实当前指针。`unsafe-or-incomplete` 表示目录不完整、不可读或有不安全条目。`changed` 表示扫描后目录发生变化。这些会话均跳过，命令不会删除执行目录、旧布局或数据库数据。
 
 确认备份完整并核对候选版本后，管理员可以执行 `pnpm workspace:maintain --days 60 --apply`。命令重新扫描，用 `FOR UPDATE SKIP LOCKED` 锁定会话行，重新核对指针与活动状态，再将可清理版本在同一目录内重命名到独立的 `.prune-*` 路径。释放锁后重新核对目录与文件元数据，最后永久删除。命令不自动调度。

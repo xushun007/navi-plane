@@ -111,6 +111,32 @@ it.skipIf(!url)(
       expect((await apply()).deleted).toBe(0);
       expect((await maintain(db, root, 1)).sessions[0].eligible).toEqual([recent]);
       await expect(maintain(db, root, 0, true)).rejects.toThrow("Invalid maintenance settings");
+      const drafts = join(root, id, "work-checkpoints");
+      await mkdir(drafts, { mode: 0o700 });
+      const state = JSON.stringify({ files: [], directories: [] });
+      const keys = Array.from({ length: 4 }, () => randomUUID());
+      for (const [i, key] of keys.entries()) {
+        const path = join(drafts, key);
+        await writeFile(path, state, { mode: 0o600 });
+        const time = new Date(Date.now() - (100 - i) * 86400000);
+        await utimes(path, time, time);
+      }
+      await db`UPDATE sessions SET work_checkpoint=${keys[0]} WHERE id=${id}`;
+      expect(await maintain(db, root)).toMatchObject({
+        checkpointBytes: 4 * state.length,
+        eligibleBytes: state.length,
+        sessions: [{ eligible: [`work-checkpoints/${keys[1]}`] }],
+      });
+      const bad = join(drafts, randomUUID());
+      await symlink(join(drafts, keys[0]), bad);
+      expect(await apply()).toMatchObject({ deleted: 0, skipped: 1 });
+      await rm(bad);
+      await db`UPDATE sessions SET work_checkpoint=${randomUUID()} WHERE id=${id}`;
+      expect(await apply()).toMatchObject({ deleted: 0, skipped: 1 });
+      await db`UPDATE sessions SET work_checkpoint=${keys[0]},versioned_workspace=false,sdk_id=NULL WHERE id=${id}`;
+      expect(await apply()).toMatchObject({ deleted: 1, deletedBytes: state.length });
+      expect((await readdir(drafts)).sort()).toEqual([keys[0], keys[2], keys[3]].sort());
+      expect(await readFile(join(drafts, keys[0]), "utf8")).toBe(state);
       const alias = join(root, "alias");
       await symlink(root, alias);
       await expect(maintain(db, `${alias}/`, 30, true)).rejects.toThrow("Unsafe filesystem entry");
