@@ -3,6 +3,7 @@ packages:
   - packages/*
 allowBuilds:
   '@mongodb-js/zstd': false
+  es5-ext: false
   esbuild: true
   node-liblzma: false
 overrides:

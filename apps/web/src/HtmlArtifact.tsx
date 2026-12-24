@@ -1,16 +1,15 @@
 import type { FileInfo } from "@navi/protocol";
 import { Download, Eye, FileCode2 } from "lucide-react";
-import { useState } from "react";
-import { VersionViewer } from "./VersionViewer";
+import { useArtifactPanel } from "./ArtifactWorkspace";
 import "./artifact.css";
 
 type Props = { file: FileInfo; href: string };
 
 export function HtmlArtifact({ file, href, size }: Props & { size: string }) {
-  const [open, setOpen] = useState(false);
+  const { open } = useArtifactPanel();
   return (
     <div className="artifact-card">
-      <button type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+      <button type="button" aria-haspopup="dialog" onClick={() => open({ file, href })}>
         <FileCode2 size={23} />
         <span>
           <bdi>{file.name}</bdi>
@@ -27,7 +26,6 @@ export function HtmlArtifact({ file, href, size }: Props & { size: string }) {
       >
         <Download size={17} />
       </a>
-      {open && <VersionViewer file={file} href={href} close={() => setOpen(false)} />}
     </div>
   );
 }
