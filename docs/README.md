@@ -1,6 +1,6 @@
 # Navi Plane 架构与模块
 
-[项目首页](../README.md) · [本地开发与测试](development.md)
+[项目首页](../README.md) · [本地开发与测试](development.md) · [里程碑进度](progress.md) · [验收记录](m3-acceptance.md)
 
 ## 一条消息如何执行
 
@@ -28,5 +28,7 @@ flowchart LR
 | [Agent Server](../apps/agent-server/src/runner.ts) | 解析输入，运行 Claude Agent SDK 或离线演示 | [模型配置与费用](models.md) |
 | [追踪](../apps/agent-server/src/tracing.ts) | 通过 OpenTelemetry 导出执行和工具记录 | [Langfuse 配置与排查](langfuse.md) |
 | [共享协议](../packages/protocol/src/index.ts) | Zod 定义请求、Run 和事件结构，前后端共享校验与类型 | [事件格式](api.md#sse-断点续传) |
+
+运行与安全指南包括 [排空与重启](draining.md)、[SDK 会话目录](workspace.md)、[空闲回收](idle.md) 和 [Office 附件限制](attachments.md)。
 
 各工作区继承 [TypeScript 严格配置](../tsconfig.base.json)。参与开发前可查阅 [工程约定](../AGENTS.md)、[可靠性红线](../LESSSIONS.md)、[需求与验收标准](../enterprise-agent-infra-requirements.md) 和 [问题清单](../loop/issue.md)。

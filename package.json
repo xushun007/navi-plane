@@ -11,7 +11,7 @@
     "lint": "biome check .",
     "format": "biome format --write .",
     "e2e": "playwright test tests/e2e",
-    "test:pool": "vitest run --no-file-parallelism apps/control-plane/src/leases.test.ts apps/control-plane/src/events.test.ts tests/integration/pool.test.ts",
+    "test:pool": "vitest run --no-file-parallelism apps/control-plane/src/leases.test.ts apps/control-plane/src/events.test.ts tests/integration",
     "dev:pool": "AGENT_URLS=http://127.0.0.1:4312,http://127.0.0.1:4313 pnpm -r --parallel run '/^dev(:replica)?$/'"
   },
   "devDependencies": {

@@ -38,12 +38,16 @@ T09 的排队任务等待容量时可能经历多次领取和释放，fence 会�
 | T08 | 部分覆盖 | [租约测试](../apps/control-plane/src/leases.test.ts) 验证旧令牌不能更新正文、思考、工具状态、产物和会话指针。数据库保护之外的 Workspace 写入仍需单独验收 |
 | T09 | 通过 | 见上方双控制面重启演练。[租约测试](../apps/control-plane/src/leases.test.ts) 另验证同一有效租约不能被两个领取者同时取得 |
 | T10 | 通过 | [事件测试](../apps/control-plane/src/events.test.ts) 重启订阅服务后按序回放第 2 至 77 号事件。[浏览器测试](../tests/e2e/messages.spec.ts) 核对重连请求头和事件去重 |
-| T11 | 待验收 | 尚需验证空闲 TTL 到期后进程和绑定被释放，会话与文件可恢复 |
+| T11 | 通过 | [进程测试](idle.md) 验证正常结束、提前停止后的 SDK 子进程退出，以及文件保留和历史续接。当前按轮释放资源 |
 | T12 | 部分覆盖 | [文件输入测试](../tests/unit/files.test.ts) 验证不安全路径被拒绝。文件归属校验无法证明不同用户的访问隔离 |
-| T13 | 部分覆盖 | [追踪测试](../tests/unit/tracing.test.ts) 验证本地导出、Run 关联及内容开关。完整日志链路与脱敏需补充验证 |
-| T14 | 待验收 | 已验证强杀后实例被摘除，仍需单独验证主动排空时拒绝新任务和收尾在途任务 |
+| T13 | 通过 | [双实例测试](../tests/integration/pool.test.ts) 验证两个服务日志、追踪链接、两次模型调用、工具记录与敏感内容过滤。使用本地 OTLP 接收端 |
+| T14 | 通过 | [排空测试](../tests/integration/drain.test.ts) 验证拒绝新任务、在途完成、超时中断和重启不重放。见[重启步骤](draining.md) |
 
-## 执行记录
+## 合并后回归
+
+2026-12-24 合并后，Lint、类型检查、构建、29 项单测、13 项串行集成测试和 9 项浏览器测试通过。集成命令 `pnpm test:pool` 已包含整个 tests/integration 目录。未在 Docker 中执行。
+
+## 初次执行记录
 
 环境为 macOS arm64、Node.js 26.12.0、PostgreSQL 17.11 和本机 Chrome。未使用外部模型凭据，未验证跨主机部署。
 
