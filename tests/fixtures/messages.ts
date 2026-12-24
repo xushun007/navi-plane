@@ -58,12 +58,14 @@ export function messagesFixture(beforeReply?: (index: number) => Promise<void>) 
             review
               ? { turn: 4 }
               : shell
-                ? { command: "seq 1 100 | awk '{s+=$1} END{print s}'" }
-                : revising
-                  ? { name: "report.html", content: "<!doctype html><h1>月报 43</h1>" }
-                  : raw.includes("html-file-request")
-                    ? { name: "report.html", content: "<!doctype html><h1>月报 42</h1>" }
-                    : { name: "report.md", content: "hello world" },
+                ? { command: "seq 1 100 | awk '{s+=$1} END{print s}' | tee /work/amount.js" }
+                : raw.includes("bash-file-request")
+                  ? { name: "amount.js", sourcePath: "/work/amount.js" }
+                  : revising
+                    ? { name: "report.html", content: "<!doctype html><h1>月报 43</h1>" }
+                    : raw.includes("html-file-request")
+                      ? { name: "report.html", content: "<!doctype html><h1>月报 42</h1>" }
+                      : { name: "report.md", content: "hello world" },
           ),
         },
       });

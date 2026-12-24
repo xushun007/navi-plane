@@ -65,8 +65,19 @@ export const fileInfo = z.object({
 });
 export type FileInfo = z.infer<typeof fileInfo>;
 export const artifact = z.object({
-  name: fileName.regex(/\.(md|txt|csv|json|html)$/i),
-  content: z.string().min(1).max(128000),
+  name: fileName.refine(
+    (name) =>
+      name === name.trim() &&
+      !name.endsWith(".") &&
+      !/[<>:"|?*\p{Cs}\p{Cf}]/u.test(name) &&
+      !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name) &&
+      new TextEncoder().encode(name).length <= 255,
+  ),
+  content: z
+    .string()
+    .min(1)
+    .max(128000)
+    .refine((value) => !value.includes("\0") && !/\p{Cs}/u.test(value)),
 });
 export type Artifact = z.infer<typeof artifact>;
 export const step = z.object({

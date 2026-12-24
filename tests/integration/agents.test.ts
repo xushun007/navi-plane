@@ -129,6 +129,13 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
               }),
             );
             expect(history.body).not.toContain("toolu_bash");
+            expect(raw).toContain("sourcePath");
+            expect(result.files[0].name).toBe("amount.js");
+            const saved = await app.inject(
+              `/v1/sessions/${first.sessionId}/files/${result.files[0].id}`,
+            );
+            expect(saved.body).toBe("5050\n");
+            expect(saved.headers["content-type"]).toBe("application/octet-stream");
           }
           if (i === 0) expect(raw).not.toContain("mcp__navi__save_file");
           else expect(raw).toContain("mcp__navi__save_file");
