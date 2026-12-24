@@ -1,4 +1,4 @@
-import type { Upload } from "@navi/protocol";
+import type { ArtifactRef, Upload } from "@navi/protocol";
 import { z } from "zod";
 
 const pending = z.object({ key: z.uuid(), digest: z.string().length(64) });
@@ -22,9 +22,17 @@ export async function submissionKey(
   text: string,
   files: Upload[],
   continueFrom?: string,
+  artifact?: ArtifactRef,
 ) {
   const bytes = new TextEncoder().encode(
-    JSON.stringify([id, ref, text, files, ...(continueFrom ? [continueFrom] : [])]),
+    JSON.stringify([
+      id,
+      ref,
+      text,
+      files,
+      ...(continueFrom ? [continueFrom] : []),
+      ...(artifact ? [artifact.fileId, artifact.baseId] : []),
+    ]),
   );
   const hash = await crypto.subtle.digest("SHA-256", bytes);
   const digest = Array.from(new Uint8Array(hash), (v) => v.toString(16).padStart(2, "0")).join("");

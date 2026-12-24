@@ -13,6 +13,7 @@ import {
   Square,
 } from "lucide-react";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ArtifactInput, useArtifactDraft } from "./ArtifactDraft";
 import { Button } from "./Button";
 import { ContextDetails } from "./ContextReport";
 import { FilePicker, PendingFiles } from "./Files";
@@ -73,12 +74,14 @@ export function Chat({ id, pendingId, details, onSent, target, configured }: Pro
         : id
           ? "当前版本不可用，请等待服务恢复或新建会话"
           : "当前版本不可用，请重新选择";
+  const draft = useArtifactDraft();
   const { recover, rate, runtime, runs, latest, running, pending, error } = useChat(
     id,
     pendingId,
     selected?.ref ?? null,
-    available,
+    available && !draft.blocked,
     onSent,
+    draft,
   );
   const empty = !latest;
 
@@ -178,7 +181,7 @@ export function Chat({ id, pendingId, details, onSent, target, configured }: Pro
                       }
                       rate={rate}
                       onRecover={
-                        message.id === latest?.id
+                        !draft.reference && message.id === latest?.id
                           ? () => {
                               recover();
                               if (latest.status !== "INTERRUPTED") input.current?.focus();
@@ -210,6 +213,7 @@ export function Chat({ id, pendingId, details, onSent, target, configured }: Pro
               </span>
             </div>
           )}
+          {id && <ArtifactInput draft={draft} busy={pending || Boolean(running) || !available} />}
           {error && <p role="alert">{error}</p>}
           <ComposerPrimitive.AttachmentDropzone>
             <ComposerPrimitive.Root className="composer">
