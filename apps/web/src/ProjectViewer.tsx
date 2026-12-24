@@ -1,5 +1,14 @@
-import { Download, FolderCode, LoaderCircle } from "lucide-react";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { artifact } from "@navi/protocol";
+import { FolderCode, LoaderCircle } from "lucide-react";
+import {
+  lazy,
+  type ReactNode,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useState,
+} from "react";
 import { ArtifactPanel, type PanelProps } from "./ArtifactPanel";
 import { ArtifactPreview } from "./ArtifactPreview";
 import { useArtifactPanel } from "./ArtifactWorkspace";
@@ -12,7 +21,18 @@ const SourceTabs = lazy(async () => ({
 }));
 type Sources = Record<string, string>;
 
-type Loaded = { files: Sources; archive: string; source?: string; warning?: string };
+const Archive = lazy(() => import("./ProjectArchive"));
+export type ProjectStatus = { dirty: boolean; saving: boolean };
+export type ProjectViewerProps = WebProject &
+  PanelProps & {
+    sourceFile?: string;
+    navigation?: number;
+    onStatus?: (value: ProjectStatus) => void;
+    initialFiles?: Sources;
+    onSave?: (files: Sources) => Promise<void>;
+    versionControls?: ReactNode;
+  };
+type Preview = { source: string } | { warning: string };
 
 export function ProjectCard({ document }: { document: WebProject }) {
   const { open } = useArtifactPanel();
@@ -34,31 +54,25 @@ export function ProjectCard({ document }: { document: WebProject }) {
   );
 }
 
-async function loadProject(
-  { file, href, project }: WebProject,
-  signal: AbortSignal,
-): Promise<Loaded> {
+async function loadProject({ href, project }: WebProject, signal: AbortSignal): Promise<Sources> {
   const base = href.slice(0, href.lastIndexOf("/") + 1);
   const entries = await Promise.all(
     project.map(async (f) => [f.name, await readSource(f, base + f.id, signal)] as const),
   );
   const files = Object.fromEntries(entries);
   if (Object.keys(files).length !== entries.length) throw new Error("Duplicate file");
-  const { zipSync, strToU8 } = await import("fflate");
-  const zip = zipSync(Object.fromEntries(entries.map(([name, text]) => [name, strToU8(text)])), {
-    level: 1,
-  });
-  let source: string | undefined;
-  let warning: string | undefined;
+  return files;
+}
+
+async function compile(entry: string, files: Sources): Promise<Preview> {
   try {
-    if (/\.html$/i.test(file.name))
-      source = (await import("./projectSource")).projectSource(file.name, files);
-    else source = await (await import("./reactProject")).reactProject(files);
+    if (/\.html$/i.test(entry))
+      return { source: (await import("./projectSource")).projectSource(entry, files) };
+    const { reactProject } = await import("./reactProject");
+    return { source: await reactProject(files) };
   } catch (err) {
-    warning = err instanceof Error ? err.message : "无法组合项目文件。";
+    return { warning: err instanceof Error ? err.message : "无法组合项目文件。" };
   }
-  const archive = URL.createObjectURL(new Blob([new Uint8Array(zip)], { type: "application/zip" }));
-  return { files, archive, source, warning };
 }
 
 export function ProjectViewer({
@@ -66,68 +80,155 @@ export function ProjectViewer({
   href,
   project,
   sourceFile,
+  navigation = 0,
+  onStatus,
+  initialFiles,
+  onSave,
+  versionControls,
   ...panel
-}: WebProject & PanelProps & { sourceFile?: string }) {
-  const [loaded, setLoaded] = useState<Loaded | null>();
-  const [code, showCode] = useState(!!sourceFile);
+}: ProjectViewerProps) {
   const [attempt, retry] = useState({ file, href, project });
+  const [saved, setSaved] = useState<Sources | null | undefined>(initialFiles);
+  const [draft, setDraft] = useState<Sources>();
+  const [active, setActive] = useState(sourceFile);
+  const [code, showCode] = useState(!!sourceFile);
+  const [editing, edit] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [preview, setPreview] = useState<Preview>();
+  const [location, move] = useState(navigation);
+  const files = draft ?? saved;
+  const dirty = !!draft && Object.keys(draft).some((name) => draft[name] !== saved?.[name]);
+  const compiling = code ? undefined : files;
+  if (location !== navigation) {
+    move(navigation);
+    setActive(sourceFile);
+    showCode(!!sourceFile);
+    if (code || sourceFile) setPreview(undefined);
+  }
+  useLayoutEffect(() => {
+    onStatus?.({ dirty, saving });
+  }, [dirty, saving, onStatus]);
   useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+  useEffect(() => {
+    if (saved !== undefined) return;
     const controller = new AbortController();
-    let archive: string | undefined;
     loadProject(attempt, controller.signal).then(
       (result) => {
-        if (controller.signal.aborted) {
-          URL.revokeObjectURL(result.archive);
-          return;
-        }
-        archive = result.archive;
-        setLoaded(result);
+        if (!controller.signal.aborted) setSaved(result);
       },
       () => {
-        if (!controller.signal.aborted) setLoaded(null);
+        if (!controller.signal.aborted) setSaved(null);
       },
     );
+    return () => controller.abort();
+  }, [attempt, saved]);
+  useEffect(() => {
+    if (!compiling) return;
+    let current = true;
+    compile(file.name, compiling).then((result) => {
+      if (!current) return;
+      setPreview(result);
+      if ("warning" in result) showCode(true);
+    });
     return () => {
-      controller.abort();
-      if (archive) URL.revokeObjectURL(archive);
+      current = false;
     };
-  }, [attempt]);
-  const source = loaded?.source;
+  }, [compiling, file.name]);
+  const change = useCallback(
+    (name: string, content: string) => {
+      setDraft((previous) => {
+        const current = previous ?? saved;
+        if (!current || !Object.hasOwn(current, name) || current[name] === content) return previous;
+        return { ...current, [name]: content };
+      });
+    },
+    [saved],
+  );
+  async function save() {
+    if (!files || !onSave || saving || !dirty) return;
+    const invalid = Object.entries(files).find(
+      ([name, content]) => !artifact.safeParse({ name, content }).success,
+    );
+    if (invalid) {
+      setError(`${invalid[0]} 无法保存，请检查文本是否有效、非空且不超过 128000 个字符。`);
+      return;
+    }
+    setSaving(true);
+    setError("");
+    try {
+      await onSave(files);
+      setSaved(files);
+      setDraft(undefined);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "保存失败，请重试。");
+    } finally {
+      setSaving(false);
+    }
+  }
+  function leave() {
+    if (dirty && !window.confirm("放弃未保存的修改？")) return;
+    setDraft(undefined);
+    setPreview(undefined);
+    setError("");
+    edit(false);
+    showCode(true);
+  }
+
   return (
     <ArtifactPanel
       {...panel}
       title="项目预览"
       controls={
-        loaded && (
-          <>
-            {source && (
-              <button type="button" onClick={() => showCode(!code)}>
-                {code ? "返回预览" : "项目源码"}
+        <>
+          {versionControls}
+          {files && (
+            <>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => {
+                  setPreview(undefined);
+                  showCode(!code);
+                }}
+              >
+                {code ? (editing ? "预览草稿" : "返回预览") : editing ? "继续编辑" : "项目源码"}
               </button>
-            )}
-            <a
-              href={loaded.archive}
-              download="project.zip"
-              title="下载项目 ZIP"
-              aria-label="下载项目 ZIP"
-            >
-              <Download size={17} />
-            </a>
-          </>
-        )
+              {!editing && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    edit(true);
+                    showCode(true);
+                  }}
+                >
+                  编辑项目
+                </button>
+              )}
+              <Suspense fallback={null}>
+                <Archive files={files} />
+              </Suspense>
+            </>
+          )}
+        </>
       }
     >
-      {loaded === undefined ? (
+      {files === undefined ? (
         <p role="status">
           <LoaderCircle className="spin" size={16} /> 正在校验 {project.length} 个文件…
         </p>
-      ) : loaded === null ? (
+      ) : files === null ? (
         <p role="alert">
           项目文件读取或校验失败。
           <button
             type="button"
             onClick={() => {
-              setLoaded(undefined);
+              setSaved(undefined);
               retry({ file, href, project });
             }}
           >
@@ -137,24 +238,50 @@ export function ProjectViewer({
       ) : (
         <>
           <div className="artifact-hint">
-            本轮生成的 {project.length} 个文件 · 入口 <bdi>{file.name}</bdi> · 不包含后续单文件编辑
-            {!code &&
-              loaded.source &&
-              /\.[jt]sx$/i.test(file.name) &&
-              " · 请点击「运行交互预览」启动 React 应用"}
+            {project.length} 个文件 · 入口 <bdi>{file.name}</bdi>
+            {code
+              ? " · 本地源码不执行脚本"
+              : /\.[jt]sx$/i.test(file.name) && " · 请点击「运行交互预览」启动 React 应用"}
           </div>
-          {loaded.warning && (
+          {editing && (
+            <div className="artifact-tools project-draft">
+              <span>{dirty ? "草稿未保存" : "无未保存的修改"}</span>
+              {onSave && (
+                <button type="button" disabled={saving || !dirty} onClick={save}>
+                  {saving ? "保存中…" : "保存为新版"}
+                </button>
+              )}
+              <button type="button" disabled={saving} onClick={leave}>
+                {dirty ? "放弃修改" : "结束编辑"}
+              </button>
+            </div>
+          )}
+          {error && (
             <div className="artifact-hint" role="alert">
-              {loaded.warning}
+              {error}
+            </div>
+          )}
+          {preview && "warning" in preview && (
+            <div className="artifact-hint" role="alert">
+              {preview.warning}
             </div>
           )}
           {!panel.minimized &&
-            (code || !source ? (
+            (code ? (
               <Suspense fallback={<p role="status">正在加载项目源码…</p>}>
-                <SourceTabs files={loaded.files} sourceFile={sourceFile} />
+                <SourceTabs
+                  key={`${navigation}-${editing}`}
+                  files={files}
+                  sourceFile={active}
+                  onActive={setActive}
+                  saving={saving}
+                  onChange={editing ? change : undefined}
+                />
               </Suspense>
+            ) : preview && "source" in preview ? (
+              <ArtifactPreview source={preview.source} />
             ) : (
-              <ArtifactPreview source={source} />
+              <p role="status">正在生成预览…</p>
             ))}
         </>
       )}

@@ -1,7 +1,7 @@
 import type { FileInfo } from "@navi/protocol";
 import { createContext, type ReactNode, useCallback, useContext, useState } from "react";
 import { MarkdownViewer } from "./MarkdownViewer";
-import { ProjectViewer } from "./ProjectViewer";
+import { type ProjectStatus, ProjectViewer } from "./ProjectViewer";
 import { isMarkdown } from "./readSource";
 import { VersionViewer } from "./VersionViewer";
 
@@ -38,17 +38,25 @@ export function ArtifactWorkspace({ children }: { children: ReactNode }) {
   const [document, setDocument] = useState<Document>();
   const [minimized, minimize] = useState(false);
   const [selection, select] = useState<ArtifactSelection | null>(null);
+  const [projectStatus, setProjectStatus] = useState<ProjectStatus>();
+  const [navigation, navigate] = useState(0);
+  const dirty = selection?.dirty || projectStatus?.dirty;
+  const saving = selection?.saving || projectStatus?.saving;
   const close = useCallback(() => {
-    if (selection?.saving || (selection?.dirty && !window.confirm("放弃未保存的修改？")))
-      return false;
+    if (saving || (dirty && !window.confirm("放弃未保存的修改？"))) return false;
+    setProjectStatus(undefined);
     select(null);
     setDocument(undefined);
     minimize(false);
     return true;
-  }, [selection?.dirty, selection?.saving]);
+  }, [dirty, saving]);
 
   function open(doc: Document) {
-    if (!doc.project && document?.file.id === doc.file.id && !document.project) {
+    if (document?.file.id === doc.file.id && !!document.project === !!doc.project) {
+      if (doc.project && !saving) {
+        setDocument(doc);
+        navigate((n) => n + 1);
+      }
       minimize(false);
       return;
     }
@@ -78,7 +86,9 @@ export function ArtifactWorkspace({ children }: { children: ReactNode }) {
         />
       ) : document?.project ? (
         <ProjectViewer
-          key={`${document.file.id}/${document.sourceFile ?? ""}`}
+          key={document.file.id}
+          onStatus={setProjectStatus}
+          navigation={navigation}
           sourceFile={document.sourceFile}
           file={document.file}
           href={document.href}
