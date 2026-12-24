@@ -7,6 +7,8 @@ import {
   contextWindow,
   execution,
   fileInfo,
+  type ProjectEdit,
+  projectHistory,
   type Run,
   run,
   runEvent,
@@ -14,6 +16,7 @@ import {
   submissionReceipt,
   type Target,
   type Usage,
+  webProject,
 } from "@navi/protocol";
 import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
@@ -45,6 +48,7 @@ await client.begin(async (tx) => {
     "015.sql",
     "016.sql",
     "017.sql",
+    "018.sql",
   ])
     await tx.unsafe(await readFile(new URL(file, import.meta.url), "utf8"));
 });
@@ -505,5 +509,43 @@ export function versions(
     await insertFiles(tx, runId, [next]);
     await insertRevision(tx, fileId, files.length + 1, next.info);
     return [...files, next.info];
+  });
+}
+
+// Resolve the immutable original from the session, never from client-supplied file IDs.
+// Each manual revision stores a manifest, sharing untouched file data with earlier versions.
+export function projectVersions(
+  actor: Principal,
+  sessionId: string,
+  fileId: string,
+  edit?: ProjectEdit,
+) {
+  return db.transaction(async (tx) => {
+    const [original] = await tx.execute(sql`SELECT r.files,r.id FROM sessions s
+      JOIN runs r ON r."sessionId"=s.id JOIN run_files f ON f.run_id=r.id
+      WHERE ${visible(actor)} AND s.id=${sessionId} AND f.id=${fileId} AND r.status='SUCCEEDED'
+      ${edit ? sql`FOR UPDATE OF s` : sql``}`);
+    if (!original) return null;
+    const source = webProject(fileInfo.array().parse(original.files), sessionId);
+    if (source?.file.id !== fileId) return null;
+    const revisions = await tx.execute(
+      sql`SELECT files FROM project_revisions WHERE original=${fileId} ORDER BY version`,
+    );
+    const history = projectHistory.parse([source.project, ...revisions.map((r) => r.files)]);
+    if (!edit) return history;
+    const head = history[history.length - 1];
+    const changes = new Map(edit.files.map((f) => [f.name, f.content]));
+    if ([...changes.keys()].some((name) => !head.some((f) => f.name === name)))
+      return "invalid" as const;
+    const updates = edit.files
+      .map((f) => prepareFile(f.name, Buffer.from(f.content), "output"))
+      .filter(({ info }) => head.find((f) => f.name === info.name)?.sha256 !== info.sha256);
+    if (!updates.length) return history;
+    if (edit.baseVersion !== history.length) return "conflict" as const;
+    const next = head.map((file) => updates.find((u) => u.info.name === file.name)?.info ?? file);
+    await insertFiles(tx, String(original.id), updates);
+    await tx.execute(sql`INSERT INTO project_revisions(original,version,files)
+      VALUES (${fileId},${history.length + 1},${JSON.stringify(next)}::jsonb)`);
+    return [...history, next];
   });
 }

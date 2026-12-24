@@ -4,6 +4,7 @@ import {
   firstPrompt,
   htmlEdit,
   identity,
+  projectEdit,
   sessionPrompt,
   traceLink,
 } from "@navi/protocol";
@@ -21,6 +22,7 @@ import {
   getRun,
   history,
   listSessions,
+  projectVersions,
   receipt,
   saveFeedback,
   submit,
@@ -101,6 +103,23 @@ app.post("/v1/sessions/:id/runs", async (req, reply) => {
   return submitted.data;
 });
 const fileParams = params.extend({ fileId: z.uuid() });
+app.route({
+  method: ["GET", "POST"],
+  url: "/v1/sessions/:id/files/:fileId/project-versions",
+  async handler(req, reply) {
+    const { id, fileId } = fileParams.parse(req.params);
+    const history = await projectVersions(
+      req.principal,
+      id,
+      fileId,
+      req.method === "POST" ? projectEdit.parse(req.body) : undefined,
+    );
+    if (!history) return reply.code(404).send();
+    if (history === "conflict") return reply.code(409).send({ code: "STALE_VERSION" });
+    if (history === "invalid") return reply.code(400).send({ code: "UNKNOWN_FILE" });
+    return reply.header("Cache-Control", "no-store").send(history);
+  },
+});
 const versionPath = "/v1/sessions/:id/files/:fileId/versions";
 app.get(versionPath, async (req, reply) => {
   const { id, fileId } = fileParams.parse(req.params);
