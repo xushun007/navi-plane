@@ -182,6 +182,14 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       });
       const replay = await fetch(`${base}/runs/${recovered.id}/events`);
       expect(await replay.text()).toContain('"transcriptMissing":true');
+      const long = run.parse(await api(path, { text: "long-stream-regression" }));
+      await status(long.id, "SUCCEEDED");
+      const completed = run
+        .array()
+        .parse(await api(path))
+        .at(-1);
+      expect(completed?.thinking?.text).toHaveLength(128010);
+      expect(completed?.answer).toBe("hello world");
     } finally {
       stall.abort();
       gate.abort();

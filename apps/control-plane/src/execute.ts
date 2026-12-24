@@ -1,4 +1,4 @@
-import { agentEvent, type Step } from "@navi/protocol";
+import { agentEvent, bodyLimit, type Step } from "@navi/protocol";
 import type { FastifyBaseLogger } from "fastify";
 import { candidatesFor, headers } from "./registry.ts";
 import { RunTimeout, watchExecution } from "./run-timeouts.ts";
@@ -22,15 +22,30 @@ export function cancel(id: string) {
   running.get(id)?.abort();
 }
 
+class OversizedEvent extends Error {}
+
+// Bound each NDJSON frame before parsing. Transport framing is independent
+// of the accumulated answer, reasoning and model token budget.
 async function* readEvents(body: NonNullable<Response["body"]>) {
-  const decoder = new TextDecoder();
+  const decoder = new TextDecoder("utf-8", { fatal: true });
   let pending = "";
+  let bytesInFrame = 0;
   for await (const bytes of body) {
-    const lines = (pending + decoder.decode(bytes, { stream: true })).split("\n");
-    pending = lines.pop() ?? "";
-    for (const line of lines) yield agentEvent.parse(JSON.parse(line));
+    let offset = 0;
+    while (offset < bytes.length) {
+      const newline = bytes.indexOf(10, offset);
+      const end = newline === -1 ? bytes.length : newline;
+      bytesInFrame += end - offset;
+      if (bytesInFrame > bodyLimit) throw new OversizedEvent();
+      pending += decoder.decode(bytes.subarray(offset, end), { stream: newline === -1 });
+      if (newline === -1) break;
+      yield agentEvent.parse(JSON.parse(pending));
+      pending = "";
+      bytesInFrame = 0;
+      offset = end + 1;
+    }
   }
-  if (pending || decoder.decode()) throw new Error("Truncated event");
+  if (bytesInFrame) throw new Error("Truncated event");
 }
 
 export async function execute(lease: Lease, logger: FastifyBaseLogger) {
@@ -78,7 +93,6 @@ export async function execute(lease: Lease, logger: FastifyBaseLogger) {
       throw new Error("Agent unavailable");
     }
     stage = "stream";
-    let length = 0;
     const steps = new Map<string, Step>();
     let hasAnswer = false;
     for await (const event of readEvents(response.body)) {
@@ -120,8 +134,6 @@ export async function execute(lease: Lease, logger: FastifyBaseLogger) {
         return;
       }
       if (event.type === "delta") hasAnswer = true;
-      length += event.text.length;
-      if (length > 128000) throw new Error("Response too large");
       const rows = await append(lease, event.text, event.type);
       if (!rows.length) return;
     }
@@ -136,6 +148,11 @@ export async function execute(lease: Lease, logger: FastifyBaseLogger) {
         "INTERRUPTED",
         reason.timeout === "idle" ? "idle_timeout" : "total_timeout",
       );
+      return;
+    }
+    if (err instanceof OversizedEvent) {
+      log.warn({ stage, limitBytes: bodyLimit }, "run.event_too_large");
+      await finish(lease, "INTERRUPTED", "event_too_large");
       return;
     }
     log.warn({ err, stage, aborted: controller.signal.aborted }, "run.stream_failed");

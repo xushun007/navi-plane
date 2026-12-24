@@ -126,6 +126,7 @@ export function Files({ run, kind }: { run: Run; kind: "input" | "output" }) {
 }
 const tools = { extract: "解析附件", save: "生成文件", calculate: "计算" };
 const failures = {
+  event_too_large: "单条响应事件超过传输上限，已保留此前的内容。请尝试分段生成。",
   idle_timeout: "长时间未收到新的生成内容，已保留你的问题和已收到的输出。可以发送“继续”接着处理。",
   total_timeout: "本轮已达到配置的执行时限，已保留你的问题和已收到的输出。可以发送“继续”接着处理。",
   parse: "无法解析附件，请检查格式、加密状态及可提取的文字。",

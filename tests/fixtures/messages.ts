@@ -59,7 +59,10 @@ export function messagesFixture(beforeReply?: (index: number) => Promise<void>) 
     event("content_block_start", { index: 0, content_block: { type: "thinking", thinking: "" } });
     event("content_block_delta", {
       index: 0,
-      delta: { type: "thinking_delta", thinking: "provider-summary" },
+      delta: {
+        type: "thinking_delta",
+        thinking: raw.includes("long-stream-regression") ? "测".repeat(128010) : "provider-summary",
+      },
     });
     event("content_block_delta", {
       index: 0,

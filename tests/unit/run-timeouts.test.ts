@@ -1,6 +1,7 @@
 import { createRequire } from "node:module";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { execute } from "../../apps/control-plane/src/execute.ts";
+import { bodyLimit } from "../../packages/protocol/src/index.ts";
 
 const store = vi.hoisted(() => ({
   loadInput: vi.fn(async () => ({ sessionId: "session", target: null })),
@@ -154,4 +155,29 @@ it("keeps a progressing tool stream alive beyond 180 seconds without a total bud
   await run.task;
   expect(store.succeed).toHaveBeenCalledOnce();
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it("preserves long thinking streams and accepts the answer after the old 128000 boundary", async () => {
+  const run = await start();
+  const events = [
+    { type: "thinking.delta", text: "甲".repeat(127995) },
+    { type: "thinking.delta", text: "乙".repeat(15) },
+    { type: "delta", text: "正文".repeat(64001) },
+    { type: "done", sdkId: null },
+  ];
+  await run.write(`${events.map((event) => JSON.stringify(event)).join("\n")}\n`);
+  await run.task;
+  expect(store.append).toHaveBeenCalledTimes(3);
+  expect(store.succeed).toHaveBeenCalledOnce();
+  expect(store.finish).not.toHaveBeenCalled();
+});
+
+it("bounds an unterminated transport frame without accumulating it forever", async () => {
+  const run = await start();
+  const chunk = "x".repeat(1024 * 1024);
+  for (let i = 0; i < bodyLimit / chunk.length; i++) await run.write(chunk);
+  await run.write("x");
+  await run.task;
+  expect(store.finish).toHaveBeenCalledWith(lease, "INTERRUPTED", "event_too_large");
+  expect(store.succeed).not.toHaveBeenCalled();
 });

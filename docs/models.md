@@ -35,7 +35,7 @@ MODEL_PRICING='{"currency":"CNY","input":1,"output":2,"read":0.1,"write":1}'
 
 ## 工具与执行限制
 
-SDK 只允许进程内的 `save_file` 工具，关闭内置工具与外部 MCP，每次请求最多 6 个 SDK 回合。每次 Run 累计最多输出 128000 个字符（含思考文本）。显式停止会中止内部 HTTP 请求并通知 SDK，已经产生的模型用量可能仍会计费。参见 [文件处理](chat.md#附件和文件下载) 和 [SDK 数据备份](development.md#数据与备份)。
+SDK 只允许进程内的 `save_file` 工具，关闭内置工具与外部 MCP，每次请求最多 6 个 SDK 回合。正文和公开思考内容独立保存，不按累计字符数中断执行。内部 NDJSON 每条事件最多 15 MiB，超出时记录 `event_too_large`。模型自身的 Token 上限与文件产物大小限制仍然适用。显式停止会中止内部 HTTP 请求并通知 SDK，已经产生的模型用量可能仍会计费。参见 [文件处理](chat.md#附件和文件下载) 和 [SDK 数据备份](development.md#数据与备份)。
 
 ## 执行超时
 
