@@ -57,6 +57,25 @@ curl -sS "$base/submission" -H "Idempotency-Key: $key"
 
 未确认时使用原请求键和相同的 `continueFrom` 重试。手动输入“继续”按普通消息处理。首发接口不接受 `continueFrom`。
 
+### 引用已保存的 HTML
+
+仅在会话内发送时，可显式绑定一个 HTML 输出的最新保存版本。先用原始文件 ID 获取版本列表，取最后一项的 ID 作为基准，再提交到 `POST /v1/sessions/:id/runs`。
+
+```json
+{
+  "text": "把页脚改为本季度数据",
+  "artifact": {
+    "fileId": "8a9dbf3d-d1c2-4396-aa78-84ef0035cfdf",
+    "baseId": "4d441075-35cb-40aa-b140-e7f0ac506ad7"
+  }
+}
+```
+
+- 只有原版时两个 ID 相同。不同会话、无权限或不是 HTML 原始输出时返回 404。基准过期返回 409 `STALE_VERSION`，请先重新读取版本。首发接口不接受引用。
+- `artifact` 只接受这两个 ID。重试保留原引用和请求键，即使版本已经推进也会返回原 Run。相同请求键改动或移除引用返回 409 `KEY_CONFLICT`。
+- 服务端读取保存的源码并校验 SHA-256，作为不可信资料提供给当前模型。源码会进入模型请求和 SDK 会话历史。Run 和 SSE 的引用字段只包含 ID。绑定的 Run 未结束前，手动新增该文件版本会收到 409 `SESSION_BUSY`。
+- 成功调用 `save_file` 且文件名完全匹配时，控制面在 Run 成功事务中追加版本。返回的输出文件通过 `originalId` 指向原始 HTML，读取版本列表时使用 `originalId ?? id`，下载该次结果仍使用 `id`。不同名输出或未绑定时各自建立独立历史。只回复文字不会新增版本。
+
 ## SSE 断点续传
 
 将下面的 `RUN_ID` 换成首发响应的 `id`。第一条命令读取全部可用事件。第二条命令示范已处理序号 1 后如何继续。
