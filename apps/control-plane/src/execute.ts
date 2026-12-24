@@ -110,7 +110,6 @@ export async function execute(lease: Lease, logger: FastifyBaseLogger) {
       }
       if (event.type === "step") {
         steps.set(event.step.id, event.step);
-        if (steps.size > 32) throw new Error("Too many steps");
         await updateSteps(lease, [...steps.values()]);
         continue;
       }

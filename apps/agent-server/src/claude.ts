@@ -165,7 +165,6 @@ async function* runAttempt(
       permissionMode: "dontAsk",
       strictMcpConfig: true,
       settingSources: [],
-      maxTurns: shell ? 16 : 6,
       includePartialMessages: true,
       persistSession: true,
       // Only publish a new transcript after a successful turn.
