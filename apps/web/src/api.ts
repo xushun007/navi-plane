@@ -1,5 +1,6 @@
 import {
   capabilities,
+  identity,
   type Run,
   run,
   session,
@@ -22,6 +23,7 @@ async function request(path: string, init?: RequestInit): Promise<unknown> {
   return response.json();
 }
 export const api = {
+  me: async () => identity.parse(await request("me")),
   list: async () => session.array().parse(await request("sessions")),
   capabilities: async () => capabilities.parse(await request("capabilities")),
   history: async (id: string) => run.array().parse(await request(`sessions/${id}/runs`)),

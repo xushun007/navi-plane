@@ -1,4 +1,4 @@
-import { type Session, session, type Target } from "@navi/protocol";
+import { type Identity, type Session, session, type Target } from "@navi/protocol";
 import { Activity, MessageSquare, PanelLeft, Plus, Search, UserRound } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -12,6 +12,33 @@ function activeSession() {
   return session.shape.id.safeParse(location.hash.slice(1)).data ?? "";
 }
 function App() {
+  const [actor, setActor] = useState<Identity | null>();
+  useEffect(() => {
+    api
+      .me()
+      .then(setActor)
+      .catch(() => setActor(null));
+  }, []);
+  if (actor === undefined)
+    return (
+      <div className="loading" role="status">
+        正在连接…
+      </div>
+    );
+  if (!actor)
+    return (
+      <div className="loading" role="alert">
+        无法确认身份，请检查服务或登录信息。{" "}
+        <Button variant="outline" onClick={() => location.reload()}>
+          重新连接
+        </Button>
+      </div>
+    );
+  return <Workspace actor={actor} />;
+}
+
+function Workspace({ actor }: { actor: Identity }) {
+  const local = actor.tenantId === "local";
   const [sessions, setSessions] = useState<Session[]>([]);
   const [active, setActive] = useState(activeSession());
   const [sidebar, showSidebar] = useState(innerWidth > 760);
@@ -123,7 +150,10 @@ function App() {
             </nav>
             <div className="profile">
               <UserRound size={17} />
-              本地用户<small>Local</small>
+              <span className="owner" title={actor.ownerId}>
+                {local ? "本地用户" : actor.ownerId}
+              </span>
+              <small title={actor.tenantId}>{local ? "Local" : actor.tenantId}</small>
             </div>
           </aside>
         </>
@@ -149,6 +179,7 @@ function App() {
         </header>
         <Chat
           key={active}
+          pendingId={local ? active : JSON.stringify([actor.tenantId, actor.ownerId, active])}
           target={current?.target}
           configured={configured}
           id={active}

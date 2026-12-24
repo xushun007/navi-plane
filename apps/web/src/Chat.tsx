@@ -45,10 +45,11 @@ interface Props {
   target?: Target;
   configured: Target;
   id: string;
+  pendingId: string;
   details: boolean;
   onSent: (id: string) => void;
 }
-export function Chat({ id, details, onSent, target, configured }: Props) {
+export function Chat({ id, pendingId, details, onSent, target, configured }: Props) {
   const [useSdk, choose] = useState(false);
   const selected = id ? target : useSdk ? configured : null;
   const sdk = id ? Boolean(target) : useSdk;
@@ -67,6 +68,7 @@ export function Chat({ id, details, onSent, target, configured }: Props) {
         : "请在根目录 .env 配置 MODEL_BASE_URL、MODEL_API_KEY 和 MODEL_NAME";
   const { rate, runtime, runs, latest, running, pending, error } = useChat(
     id,
+    pendingId,
     selected?.ref ?? null,
     available,
     onSent,

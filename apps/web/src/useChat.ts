@@ -27,13 +27,14 @@ function messagesFor(item: Run): ThreadMessageLike[] {
 
 export function useChat(
   id: string,
+  pendingId: string,
   choice: string | null,
   available: boolean,
   onSent: (id: string) => void,
 ) {
   const [runs, setRuns] = useState<Run[]>([]);
   const sending = useRef(false);
-  const [pending, setPending] = useState(() => Boolean(id || unconfirmed(id)));
+  const [pending, setPending] = useState(() => Boolean(id || unconfirmed(pendingId)));
   const selectSent = useEffectEvent(onSent);
   const [disconnected, setDisconnected] = useState(false);
   const [error, setError] = useState("");
@@ -42,7 +43,7 @@ export function useChat(
   useEffect(() => {
     let disposed = false;
     async function restore() {
-      const previous = unconfirmed(id);
+      const previous = unconfirmed(pendingId);
       const receipt = previous ? await api.receipt(id, previous.key).catch(() => null) : null;
       if (disposed) return;
       if (id) {
@@ -50,10 +51,10 @@ export function useChat(
         if (disposed) return;
         setRuns(items);
         if (previous && receipt && items.some((item) => item.id === receipt.id))
-          acknowledge(id, previous.key);
+          acknowledge(pendingId, previous.key);
       } else if (previous && receipt) {
         selectSent(receipt.sessionId);
-        acknowledge(id, previous.key);
+        acknowledge(pendingId, previous.key);
       }
     }
     restore()
@@ -66,7 +67,7 @@ export function useChat(
     return () => {
       disposed = true;
     };
-  }, [id]);
+  }, [id, pendingId]);
   const currentRun = useEffectEvent(() => latest);
   useEffect(() => {
     const initial = currentRun();
@@ -123,9 +124,9 @@ export function useChat(
       }
       const payload = await Promise.all(files.map(encode));
       const message = text.trim() || "请分析附件";
-      const key = await submissionKey(id, choice, message, payload);
+      const key = await submissionKey(pendingId, choice, message, payload);
       const item = await api.send(id, choice, message, payload, key);
-      acknowledge(id, key);
+      acknowledge(pendingId, key);
       setRuns((prev) => (prev.some((r) => r.id === item.id) ? prev : [...prev, item]));
       onSent(item.sessionId);
     } catch (e) {
