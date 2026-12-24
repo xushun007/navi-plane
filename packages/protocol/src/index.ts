@@ -21,7 +21,11 @@ export const agentProfile = z.object({
     .max(2)
     .refine((items) => new Set(items).size === items.length),
 });
-const modelTarget = z.object({ model: z.string().min(1), ref: z.string().length(64) });
+const modelTarget = z.object({
+  sandbox: z.boolean().optional(),
+  model: z.string().min(1),
+  ref: z.string().length(64),
+});
 export const target = modelTarget.extend({ agent: agentProfile.optional() }).nullable();
 const agentTarget = modelTarget.extend({ agent: agentProfile });
 export type AgentTarget = z.infer<typeof agentTarget>;

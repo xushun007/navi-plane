@@ -81,3 +81,13 @@ it("rejects malformed or unsafe agent configuration without logging its contents
   );
   expect(() => registry([agent], { MODEL_API_KEY: "" })).toThrow(/requires/);
 });
+
+it("only enables the general sandbox from server policy and respects restricted profiles", () => {
+  const restricted = registry([{ ...agent, tools: [] }], { NAVI_DEFAULT_SANDBOX: "true" });
+  const target = restricted.capabilities.target;
+  if (!target) throw Error("No target");
+  expect(target.sandbox).toBe(true);
+  expect(restricted.resolve(target)?.sandbox).toBe(true);
+  expect(restricted.resolve(restricted.capabilities.agents[0])?.sandbox).toBeUndefined();
+  expect(loadRegistry(env).resolve(target)?.sandbox).toBeUndefined();
+});

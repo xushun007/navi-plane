@@ -28,10 +28,18 @@ it("keeps host files, node programs and credentials outside Bash and respects ca
     const controller = new AbortController();
     const bash = bashSession(cwd, [], controller.signal);
     const result = await bash(
-      `cat ${cwd}/private; which node; which curl; echo "$MODEL_API_KEY"; false`,
+      `cat ${cwd}/private; which sudo; which curl; echo "$MODEL_API_KEY"; false`,
     );
     expect(result.stdout.trim()).toBe("");
     expect(result.stderr).toContain("No such file");
+    expect(
+      (
+        await bash(`js-exec -c 'console.log(require("fs").existsSync("${cwd}/private"))'`)
+      ).stdout.trim(),
+    ).toBe("false");
+    expect(
+      (await bash(`python3 -c 'import os;print(os.path.exists("${cwd}/private"))'`)).stdout.trim(),
+    ).toBe("False");
     const running = bash("while true; do :; done");
     controller.abort();
     await expect(running).rejects.toThrow();
@@ -76,3 +84,22 @@ it("redacts likely credentials and bounds command and result previews", async ()
   expect(preview.stdout).toContain("已截断");
   expect(preview.stderr).not.toContain("unsafe");
 });
+
+it("executes Python and QuickJS in the virtual workspace without native programs", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "navi-language-"));
+  try {
+    const exec = bashSession(cwd, [], new AbortController().signal);
+    expect(await exec("python3 -c 'print(sum(range(101)))'")).toMatchObject({
+      exitCode: 0,
+      stdout: "5050\n",
+    });
+    expect(await exec("js-exec -c 'console.log(7 * 6)'")).toMatchObject({
+      exitCode: 0,
+      stdout: "42\n",
+    });
+    for (const command of ["which sudo", "which curl", "which rm", "node -e 1"])
+      expect((await exec(command)).exitCode).not.toBe(0);
+  } finally {
+    await rm(cwd, { force: true, recursive: true });
+  }
+}, 15000);

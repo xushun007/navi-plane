@@ -28,6 +28,8 @@ if (root)
 await memory.mkdir("/work", { recursive: true });
 const shell = new Bash({
   fs,
+  python: true,
+  javascript: true,
   cwd: "/work",
   commands: [
     "echo",
@@ -37,7 +39,6 @@ const shell = new Bash({
     "mkdir",
     "rmdir",
     "touch",
-    "rm",
     "cp",
     "mv",
     "pwd",
@@ -81,6 +82,8 @@ const shell = new Bash({
   ],
   executionLimits: {
     maxExecutionTimeMs: 8000,
+    maxPythonTimeoutMs: 6000,
+    maxJsTimeoutMs: 6000,
     maxCommandCount: 5000,
     maxLoopIterations: 5000,
     maxOutputSize: 65536,

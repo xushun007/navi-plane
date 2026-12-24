@@ -41,9 +41,17 @@ NAVI_AGENTS='[{"id":"editor","name":"文字编辑","description":"润色草稿�
 
 `pnpm exec vitest run tests/unit/config.test.ts tests/unit/registry.test.ts` 检查配置和路由。在专用测试库设置 `NAVI_TEST_DATABASE_URL` 后运行 `pnpm exec vitest run tests/integration/agents.test.ts`。该测试启动两个 Agent Server，使用已安装的 Claude Agent SDK 向本地 Messages 服务发送请求，检查实际工具、指令、路由和会话绑定。前端用例位于 [agents.spec.ts](../tests/e2e/agents.spec.ts)。
 
+## 通用会话沙箱
+
+在根目录 `.env` 设置 `NAVI_DEFAULT_SANDBOX=true` 并重启 Agent Server 即可为默认模型开放沙箱，已有默认模型会话也受该开关控制。各实例应保持配置一致。示例配置默认关闭。浏览器在输入框上方显示「会话沙箱」。自定义 Agent 的权限仍由其 `tools` 决定，演示 Agent 无沙箱。
+
+- Bash 工具提供 just-bash 的命令子集、WebAssembly Python 和 QuickJS，使用 `python3 -c 'print(6*7)'` 或 `js-exec -c 'console.log(6*7)'`。解释器各自的执行预算为 6 秒。沙箱启用了执行这些解释器所需的 Node worker 权限。
+- 工具只提供虚拟命令和文件系统。没有宿主机 shell、sudo、原生 Node、任意联网和软件安装。命令列表不开放 rm。脚本仍可以修改或删除虚拟工作区内的数据，请保留重要文件的独立副本。公开源码挂载为只读。
+- 打开「执行过程」可查看命令及退出码。询问“请复盘上轮为什么失败”可以触发 [review_run](context.md#执行复盘)，只读取本会话的执行摘要。
+
 ## Bash 工作台
 
-在 `NAVI_AGENTS` 数组内加入以下定义并替换模型名。保存后新建会话选择「Bash 工作台」。默认模型与已有会话不会自动获得 Bash 权限。
+在 `NAVI_AGENTS` 数组内加入以下定义并替换模型名。保存后新建会话选择「Bash 工作台」。注册自定义 Agent 不会改变默认模型的沙箱开关。
 
 ```json
 {"id":"bash-workspace","name":"Bash 工作台","description":"在虚拟文件系统处理附件和数据","model":"default-model","instructions":"调用 bash 执行计算并核实结果。","tools":["bash","save_file"]}
@@ -51,7 +59,7 @@ NAVI_AGENTS='[{"id":"editor","name":"文字编辑","description":"润色草稿�
 
 试着发送「用 Bash 计算 1 到 100 的和，保存在 total.txt」，下一轮发送「读取 total.txt 并加 7」。可以上传 CSV，用 `awk` 处理 `/input` 内的提取文本。要下载文件，需让模型另外调用 `save_file`。
 
-- 使用 [just-bash](https://github.com/vercel-labs/just-bash) 的内存文件系统。每条命令在独立的 Node 权限受限子进程执行，默认从 `/work` 开始。支持管道、重定向、grep、rg、awk、jq 等。不提供宿主文件、任意联网、任意程序、Python 或包管理器。
+- 使用 [just-bash](https://github.com/vercel-labs/just-bash) 的内存文件系统。每条命令在独立的 Node 权限受限子进程执行，默认从 `/work` 开始。支持管道、重定向、grep、rg、awk、jq 等。不提供宿主文件、任意联网、任意宿主程序或包管理器。
 - 当前命令退出码为零才保留 `/work` 的文件内容和目录，整个 Run 成功后随会话快照发布。环境变量、当前目录、权限元数据与 `/input` 不跨命令保存。附件按当前轮重新载入。工具调用和输出会进入模型上下文与 SDK 会话，避免提交凭证。
 - 每条命令限 16000 字符，解释器预算 8 秒，子进程上限 12 秒。标准输出和错误各保留前 8192 个字符。累计持久化最多 256 个文件及目录，文件总计 2 MiB。解释器和 Node 权限限制不能代替面向不可信租户的容器隔离。
 
@@ -71,4 +79,4 @@ head /repos/nousresearch/hermes-agent/agent/trajectory.py
 
 首次下载固定默认分支提交，保存到会话快照。成功后可跨轮读取。每个会话限 3 个仓库，每仓选整包或按文件下载一种模式。按文件下载限 32 个路径项（含目录），每文件 2 MiB。归档限 96 MiB、解压后 320 MiB 和 30000 个条目，仅提取不超过 2 MiB 的普通文件，跳过链接。只读挂载在 `/repos`，不含 Git 历史，下载的代码不会自动运行。大型仓库优先使用目录和单文件。受 GitHub 匿名请求配额限制。
 
-网页「执行过程」显示完整工具输入到达后的命令摘要，点击展开输出与错误。命令与标准输出各保留前 2048 个字符，标准错误 1024 个。命中敏感内容规则的字段隐藏，规则无法识别所有凭据。Bash Agent 每轮最多 16 次模型调用，默认模型 6 次。命令摘要仅对启用记录后的新请求可用。
+网页「执行过程」显示完整工具输入到达后的命令摘要，点击展开输出与错误。命令与标准输出各保留前 2048 个字符，标准错误 1024 个。命中敏感内容规则的字段隐藏，规则无法识别所有凭据。启用沙箱时每轮最多 16 次模型调用，其他情况 6 次。命令摘要仅对启用记录后的新请求可用。

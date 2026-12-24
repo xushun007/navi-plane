@@ -203,6 +203,11 @@ export function Chat({ id, pendingId, details, onSent, target, configured }: Pro
           </div>
         )}
         <div className="column dock">
+          {selected && !selected.agent && options.find((o) => o.ref === selected.ref)?.sandbox && (
+            <div className="agent-info">
+              <span>会话沙箱 · Bash · Python · JavaScript · 文件生成</span>
+            </div>
+          )}
           {selected?.agent && (
             <div className="agent-info">
               {selected.agent.description && !id && <span>{selected.agent.description}</span>}

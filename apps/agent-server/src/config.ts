@@ -6,6 +6,7 @@ import { z } from "zod";
 import { rates } from "./usage.ts";
 
 export interface Provider {
+  sandbox?: boolean;
   githubSessions?: string[];
   agent?: z.infer<typeof definition>;
   pricing?: ReturnType<typeof rates>;
@@ -45,6 +46,7 @@ function environment(): NodeJS.ProcessEnv {
     const env = parseEnv(readFileSync(new URL("../../../.env", import.meta.url), "utf8"));
     return {
       ...env,
+      NAVI_DEFAULT_SANDBOX: process.env.NAVI_DEFAULT_SANDBOX ?? env.NAVI_DEFAULT_SANDBOX,
       NAVI_GITHUB_SESSIONS: process.env.NAVI_GITHUB_SESSIONS ?? env.NAVI_GITHUB_SESSIONS,
       NAVI_AGENTS: process.env.NAVI_AGENTS ?? env.NAVI_AGENTS,
     };
@@ -58,6 +60,7 @@ export function describe(provider: Provider | null) {
   const { model, baseURL } = provider;
   return {
     model,
+    ...(provider.sandbox ? { sandbox: true } : {}),
     ref: createHash("sha256")
       .update(JSON.stringify([baseURL, model]))
       .digest("hex"),
@@ -87,6 +90,14 @@ function definitions(raw?: string) {
 
 export function loadRegistry(env: NodeJS.ProcessEnv = environment()) {
   const provider = parseProvider(env);
+  const githubSessions = (env.NAVI_GITHUB_SESSIONS ?? "")
+    .split(",")
+    .map((v) => v.trim())
+    .filter((v) => z.uuid().safeParse(v).success);
+  if (provider && env.NAVI_DEFAULT_SANDBOX === "true") {
+    provider.sandbox = true;
+    provider.githubSessions = githubSessions;
+  }
   const target = describe(provider);
   const agents: AgentTarget[] = [];
   const providers = new Map<string, Provider>();
@@ -99,10 +110,6 @@ export function loadRegistry(env: NodeJS.ProcessEnv = environment()) {
       .update(JSON.stringify(["agent-v1", selected.baseURL, agent]))
       .digest("hex");
     agents.push({ model: agent.model, ref, agent: agentProfile.parse(agent) });
-    const githubSessions = (env.NAVI_GITHUB_SESSIONS ?? "")
-      .split(",")
-      .map((v) => v.trim())
-      .filter((v) => z.uuid().safeParse(v).success);
     providers.set(ref, { ...selected, agent, githubSessions });
   }
   return {
