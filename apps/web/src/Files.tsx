@@ -8,6 +8,7 @@ import { Check, CircleAlert, Download, FileText, LoaderCircle, Paperclip, X } fr
 import { useEffect, useState } from "react";
 import { PreviewCard } from "./PreviewCard";
 import { ProjectCard } from "./ProjectViewer";
+import { webProject } from "./projectEntry";
 import { isMarkdown } from "./readSource";
 import "./files.css";
 
@@ -98,13 +99,23 @@ export function PendingFiles() {
 export function Files({ run, kind }: { run: Run; kind: "input" | "output" }) {
   const files = run.files.filter((file) => file.kind === kind);
   if (!files.length) return null;
+  const document = webProject(files, run.sessionId);
   return (
     <div className="files">
-      {kind === "output" && <ProjectCard files={files} sessionId={run.sessionId} />}
+      {document && <ProjectCard document={document} />}
       {files.map((file) => {
         const href = `/v1/sessions/${run.sessionId}/files/${file.id}`;
-        if (isMarkdown(file.name) || (kind === "output" && /\.html$/i.test(file.name)))
-          return <PreviewCard key={file.id} file={file} href={href} size={size(file.bytes)} />;
+        const project = document?.project.includes(file) ? document : undefined;
+        if (project || isMarkdown(file.name) || (kind === "output" && /\.html$/i.test(file.name)))
+          return (
+            <PreviewCard
+              project={project}
+              key={file.id}
+              file={file}
+              href={href}
+              size={size(file.bytes)}
+            />
+          );
         return (
           <a
             key={file.id}

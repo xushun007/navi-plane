@@ -18,7 +18,9 @@
 发送「请在同一轮生成并保存 index.html、style.css、app.js，做一个点击后数字加一的计数器」。成功后点击「预览项目」。浏览器会读取本轮项目文件并逐个校验 SHA-256。校验失败时可重试。
 
 - **HTML** 以 `index.html` 为首选入口。用 `./style.css` 和 `./app.js` 引用同目录样式表和普通脚本。打开时先显示静态页面。
-- **React** 使用 `main.tsx` 或 `main.jsx` 入口，从 `react-dom/client` 导入 `createRoot` 并挂载到预置的 `#root`。可静态导入同目录组件和 CSS。浏览器用 Sucrase 转换源码，使用随应用打包的 React 和 React DOM。暂不支持任意 npm 包和动态导入。
+- **单文件 React 组件** 可直接保存为 `Counter.tsx` 或 `Counter.jsx`。默认导出组件，或只导出一个名称以大写字母开头的函数组件。预览会在沙箱里挂载它，不传入 props。
+- **多文件 React** 优先查找 `main.tsx` 或 `main.jsx`，其次查找 `App.tsx` 或 `App.jsx`，最后尝试唯一的 TSX 或 JSX 文件。同级有多个候选时请明确入口。自行挂载时使用 `main.tsx` 或 `main.jsx` 入口，从 `react-dom/client` 导入 `createRoot` 并挂载到预置的 `#root`。可静态导入同目录组件和 CSS。浏览器用 Sucrase 转换源码，使用随应用打包的 React 和 React DOM。暂不支持任意 npm 包和动态导入。
+- **直接查看源码** 点击项目下方的文件名，面板直接打开对应的源码标签。下载图标保留原始单文件下载。HTML 文件旁的眼睛图标可单独预览、编辑和恢复 HTML 版本。
 - **运行和下载** 点击「运行交互预览」并确认后才会执行脚本。React 需要这一步才能显示界面。点击「项目源码」用 Sandpack 只读查看文件，或下载包含原始项目文件的 ZIP。缺少引用文件或转换失败时仍可查看源码和下载。预览不使用远程打包服务。
 
 项目只展示同一次成功回复发布的网页源码快照。后续单独编辑 HTML 不会更新该快照。目前编辑、保存版本与恢复仅适用于单个 HTML 文件。

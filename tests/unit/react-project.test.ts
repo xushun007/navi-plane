@@ -64,3 +64,17 @@ it("requires one unambiguous entry", async () => {
   await expect(reactProject({})).rejects.toThrow(/入口/);
   await expect(reactProject({ "main.tsx": "", "main.jsx": "" })).rejects.toThrow(/入口/);
 });
+
+it("selects App among sibling components and resolves their static imports", async () => {
+  const html = await reactProject({
+    "Button.tsx": "export function Button(){ return <button>component-label</button> }",
+    "App.tsx":
+      "import {Button} from './Button'; export default function App() { return <Button/> }",
+  });
+  expect(html).toContain("component-label");
+  expect(staticPreview(html).html).not.toContain("component-label");
+});
+
+it("rejects ambiguous component collections without executing a component", async () => {
+  await expect(reactProject({ "One.tsx": "", "Two.jsx": "" })).rejects.toThrow(/入口/);
+});

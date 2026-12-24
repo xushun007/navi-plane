@@ -5,7 +5,7 @@ import { ProjectViewer } from "./ProjectViewer";
 import { isMarkdown } from "./readSource";
 import { VersionViewer } from "./VersionViewer";
 
-type Document = { file: FileInfo; href: string; project?: FileInfo[] };
+type Document = { file: FileInfo; href: string; project?: FileInfo[]; sourceFile?: string };
 export type ArtifactSelection = Document & {
   fileId: string;
   baseId: string;
@@ -48,7 +48,7 @@ export function ArtifactWorkspace({ children }: { children: ReactNode }) {
   }, [selection?.dirty, selection?.saving]);
 
   function open(doc: Document) {
-    if (document?.file.id === doc.file.id && Boolean(document.project) === Boolean(doc.project)) {
+    if (!doc.project && document?.file.id === doc.file.id && !document.project) {
       minimize(false);
       return;
     }
@@ -78,7 +78,8 @@ export function ArtifactWorkspace({ children }: { children: ReactNode }) {
         />
       ) : document?.project ? (
         <ProjectViewer
-          key={document.file.id}
+          key={`${document.file.id}/${document.sourceFile ?? ""}`}
+          sourceFile={document.sourceFile}
           file={document.file}
           href={document.href}
           project={document.project}

@@ -161,3 +161,59 @@ for (const kind of ["input", "output"])
     await dialog.getByRole("link", { name: "下载 readme.md" }).click();
     expect(await readFile(await (await download).path(), "utf8")).toBe(source);
   });
+
+test("previews a standalone TSX default export after confirmation and opens its source card", async ({
+  page,
+}) => {
+  const source =
+    "import {useState} from 'react';export default function Counter(){const [n,set]=useState<number>(7); return <button onClick={()=>set(n+1)}>{n}</button>}";
+  await showFiles(page, { "Counter.tsx": source });
+  await expect(page.getByRole("link", { name: "下载 Counter.tsx" })).toHaveAttribute(
+    "download",
+    "Counter.tsx",
+  );
+  await page.getByRole("button", { name: /Counter\.tsx.*源码/ }).click();
+  const dialog = page.getByRole("dialog", { name: "项目预览" });
+  await expect(dialog.locator("code")).toHaveText(source);
+  await expect(dialog.locator("iframe")).toHaveCount(0);
+  await dialog.getByText("返回预览").click();
+  await expect(dialog.locator("iframe")).toHaveAttribute("sandbox", "");
+  await dialog.getByText("运行交互预览", { exact: true }).click();
+  await dialog.getByText("确认运行").click();
+  const button = dialog.frameLocator("iframe").frameLocator("iframe").getByRole("button");
+  await expect(button).toHaveText("7");
+  await button.click();
+  await expect(button).toHaveText("8");
+});
+
+test("opens the requested source tab and mounts a named JSX export with local imports", async ({
+  page,
+}) => {
+  const styles = "button {color:rgb(1,2,3)}";
+  const component = "export const Label = () => <button>label</button>;";
+  await showFiles(page, {
+    "App.jsx":
+      "import './style.css';import {Label} from './Label';export function App(){return <Label/>}",
+    "Label.jsx": component,
+    "style.css": styles,
+  });
+  const dialog = page.getByRole("dialog", { name: "项目预览" });
+  await page.getByRole("button", { name: /style\.css.*源码/ }).click();
+  await expect(dialog.locator("code")).toHaveText(styles);
+  await page.getByRole("button", { name: /Label\.jsx.*源码/ }).click();
+  await expect(dialog.locator("code")).toHaveText(component);
+  await page.getByRole("button", { name: /预览项目/ }).click();
+  await dialog.getByText("运行交互预览", { exact: true }).click();
+  await dialog.getByText("确认运行").click();
+  await expect(
+    dialog.frameLocator("iframe").frameLocator("iframe").getByRole("button", { name: "label" }),
+  ).toHaveCSS("color", "rgb(1, 2, 3)");
+});
+
+test("keeps standalone TSX source available when its imports are unsupported", async ({ page }) => {
+  const source = "import Foo from 'external'; export default function App(){return <Foo/>}";
+  const dialog = await openProject(page, { "App.tsx": source });
+  await expect(dialog.getByRole("alert")).toContainText("不支持");
+  await expect(dialog.locator("code")).toHaveText(source);
+  await expect(dialog.locator("iframe")).toHaveCount(0);
+});

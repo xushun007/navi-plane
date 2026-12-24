@@ -3,6 +3,7 @@ import { fileName } from "@navi/protocol";
 import { parse } from "acorn";
 import { simple } from "acorn-walk";
 import { transform } from "sucrase";
+import { reactEntries } from "./projectEntry";
 
 const shared = new Set(["react", "react-dom", "react-dom/client", "react/jsx-runtime"]);
 const extensions = [".tsx", ".jsx", ".ts", ".js"];
@@ -44,15 +45,19 @@ function compile(file: string, source: string) {
 }
 
 export async function reactProject(files: Record<string, string>): Promise<string> {
-  const entries = ["main.tsx", "main.jsx"].filter((file) => Object.hasOwn(files, file));
-  if (entries.length !== 1) throw new Error("React 项目需要唯一入口 main.tsx 或 main.jsx。");
+  const entries = reactEntries(Object.keys(files));
+  if (entries.length !== 1)
+    throw new Error("无法确定 React 入口。请提供唯一的 main.tsx、main.jsx 或 App 组件。");
+  const [entry] = entries;
   const modules = new Map<string, string>();
+  let selfMounting = false;
   const aliases = new Map<string, string>();
 
   function add(file: string) {
     if (modules.has(file)) return;
     const { code, imports } = compile(file, files[file]);
     modules.set(file, code);
+    if (file === entry && Array.from(imports).includes("react-dom/client")) selfMounting = true;
     for (const spec of imports) {
       if (shared.has(spec)) continue;
       const name = spec.slice(2);
@@ -67,7 +72,7 @@ export async function reactProject(files: Record<string, string>): Promise<strin
       add(path);
     }
   }
-  add(entries[0]);
+  add(entry);
   const factories = Array.from(
     modules,
     ([name, code]) => `[${JSON.stringify(name)},function(module,exports,require){\n${code}\n}]`,
@@ -87,7 +92,17 @@ export async function reactProject(files: Record<string, string>): Promise<strin
       });
       return module.exports;
     }
-    load(${JSON.stringify(entries[0])});`;
+    const entry = load(${JSON.stringify(entry)});
+    if (!${selfMounting}) {
+      const named = Object.keys(entry).filter(key => /^[A-Z]/.test(key) && typeof entry[key] === "function");
+      const Component = entry.default ?? (named.length === 1 ? entry[named[0]] : undefined);
+      const root = document.getElementById("root");
+      if (Component) {
+        naviModules.get("react-dom/client").createRoot(root).render(naviModules.get("react").createElement(Component));
+      } else {
+        root.textContent = "请默认导出一个 React 组件，或仅导出一个以大写字母开头的组件。";
+      }
+    }`;
   // Keep every '<' out of the inline string literal. Script and style text is
   // installed via textContent only inside the explicitly approved sandbox.
   const literal = JSON.stringify(program).replaceAll("<", "\\u003c");

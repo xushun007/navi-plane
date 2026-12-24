@@ -1,26 +1,62 @@
 import type { FileInfo } from "@navi/protocol";
-import { Download, Eye, FileCode2 } from "lucide-react";
+import { CodeXml, Download, Eye, FileCode2 } from "lucide-react";
 import { useArtifactPanel } from "./ArtifactWorkspace";
+import type { WebProject } from "./projectEntry";
 import { isMarkdown } from "./readSource";
 import "./artifact.css";
 
 type Props = { file: FileInfo; href: string };
 
-export function PreviewCard({ file, href, size }: Props & { size: string }) {
+export function PreviewCard({
+  file,
+  href,
+  size,
+  project,
+}: Props & { size: string; project?: WebProject }) {
   const { open } = useArtifactPanel();
   return (
     <div className="artifact-card">
-      <button type="button" aria-haspopup="dialog" onClick={() => open({ file, href })}>
+      <button
+        type="button"
+        aria-haspopup="dialog"
+        onClick={() => open(project ? { ...project, sourceFile: file.name } : { file, href })}
+      >
         <FileCode2 size={23} />
         <span>
           <bdi>{file.name}</bdi>
           <small>
-            {isMarkdown(file.name) ? "Markdown" : "HTML"} · {size}
+            {project
+              ? file.name.split(".").at(-1)?.toUpperCase()
+              : isMarkdown(file.name)
+                ? "Markdown"
+                : "HTML"}{" "}
+            · {size}
           </small>
         </span>
-        <Eye size={16} />
-        预览
+        {project ? (
+          <>
+            <CodeXml size={16} />
+            源码
+          </>
+        ) : (
+          <>
+            <Eye size={16} />
+            预览
+          </>
+        )}
       </button>
+      {project && /\.html$/i.test(file.name) && (
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          className="html-original"
+          title="单独预览与编辑 HTML"
+          aria-label={`单独预览与编辑 ${file.name}`}
+          onClick={() => open({ file, href })}
+        >
+          <Eye size={16} />
+        </button>
+      )}
       <a
         href={href}
         download={file.name}

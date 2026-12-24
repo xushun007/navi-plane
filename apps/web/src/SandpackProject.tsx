@@ -8,7 +8,13 @@ import { fileName } from "@navi/protocol";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import "./panel.css";
 
-export function SandpackProject({ files }: { files: Record<string, string> }) {
+export function SandpackProject({
+  files,
+  sourceFile,
+}: {
+  files: Record<string, string>;
+  sourceFile?: string;
+}) {
   const project = useMemo(() => {
     const entries = Object.entries(files);
     if (!entries.length || entries.some(([name]) => !fileName.safeParse(name).success)) return;
@@ -20,11 +26,12 @@ export function SandpackProject({ files }: { files: Record<string, string> }) {
       ),
       paths,
       active:
+        paths.find((path) => path === `/project/${sourceFile}`) ??
         paths.find((path) => /\/(App|main)\.[jt]sx$/i.test(path)) ??
         paths.find((path) => path.endsWith("/index.html")) ??
         paths[0],
     };
-  }, [files]);
+  }, [files, sourceFile]);
 
   if (!project) return <p role="alert">项目为空或文件名无效，无法查看源码。</p>;
   return (
