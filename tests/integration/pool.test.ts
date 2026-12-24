@@ -1,6 +1,6 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { glob, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { createServer as httpServer } from "node:http";
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
@@ -24,8 +24,28 @@ async function stop(child: ChildProcess) {
   child.kill("SIGKILL");
   await closed;
 }
+// Bind the probe to the cwd recorded by the actual SDK for this turn.
+// Resolve symlinked temp roots (e.g. /tmp on macOS) before comparing.
+async function markerPath(root: string, id: string, prompt: string) {
+  const home = join(root, id);
+  const expected = await realpath(join(home, "workspace"));
+  for await (const file of glob(".claude/projects/*/*.jsonl", { cwd: home })) {
+    const transcript = await readFile(join(home, file), "utf8");
+    for (const line of transcript.split("\n")) {
+      if (!line.includes(prompt)) continue;
+      const entry: unknown = JSON.parse(line);
+      if (!entry || typeof entry !== "object" || !("type" in entry) || entry.type !== "user")
+        continue;
+      if (!("cwd" in entry) || typeof entry.cwd !== "string") throw new Error("Missing SDK cwd");
+      expect(await realpath(entry.cwd)).toBe(expected);
+      return join(expected, "marker.txt");
+    }
+  }
+  throw new Error("Missing SDK turn in session transcripts");
+}
+
 it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
-  "balances sessions and resumes SDK history on a survivor",
+  "isolates concurrent workspaces and resumes SDK history and files on a survivor",
   async () => {
     const { server, requests } = messagesFixture();
     const dir = await mkdtemp(join(tmpdir(), "navi-pool-"));
@@ -53,6 +73,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       HOME: dir,
       AGENT_TOKEN: crypto.randomUUID(),
       NAVI_DATA_DIR: dir,
+      NAVI_USERS: "",
       MODEL_NAME: "deepseek-flash",
       MODEL_API_KEY: "fixture-only",
       MODEL_BASE_URL: `http://127.0.0.1:${await port(server)}`,
@@ -129,6 +150,17 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       const [left, right] = await Promise.all([turn(one, "alpha-731"), turn(two, "bravo-429")]);
       expect(left.runtimeId).toBeTruthy();
       expect(right.runtimeId).not.toBe(left.runtimeId);
+      const [leftFile, rightFile] = await Promise.all([
+        markerPath(dir, one, "alpha-731"),
+        markerPath(dir, two, "bravo-429"),
+      ]);
+      // The fixture writes the files. The model has no arbitrary filesystem tool.
+      await Promise.all([
+        writeFile(leftFile, one, { flag: "wx" }),
+        writeFile(rightFile, two, { flag: "wx" }),
+      ]);
+      expect(await readFile(leftFile, "utf8")).toBe(one);
+      expect(await readFile(rightFile, "utf8")).toBe(two);
       const lost = Array.isArray(nodes)
         ? nodes.findIndex((n) => n.runtimeId === left.runtimeId)
         : -1;
@@ -142,6 +174,10 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       const body = requests.find((raw) => raw.includes("continue-932"));
       expect(body).toContain("alpha-731");
       expect(body).not.toContain("bravo-429");
+      const resumedFile = await markerPath(dir, one, "continue-932");
+      expect(resumedFile).toBe(leftFile);
+      expect(await readFile(resumedFile, "utf8")).toBe(one);
+      expect(await readFile(rightFile, "utf8")).toBe(two);
 
       await stop(agents[1 - lost]);
       const path = `/sessions/${one}/runs`;
