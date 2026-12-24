@@ -1,6 +1,6 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
-import { glob, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { glob, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { createServer as httpServer } from "node:http";
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
@@ -28,8 +28,8 @@ async function stop(child: ChildProcess) {
 // Resolve symlinked temp roots (e.g. /tmp on macOS) before comparing.
 async function markerPath(root: string, id: string, prompt: string) {
   const home = join(root, id);
-  const expected = await realpath(join(home, "workspace"));
-  for await (const file of glob(".claude/projects/*/*.jsonl", { cwd: home })) {
+  const attempts = await realpath(join(home, "attempts"));
+  for await (const file of glob("snapshots/*/.claude/projects/*/*.jsonl", { cwd: home })) {
     const transcript = await readFile(join(home, file), "utf8");
     for (const line of transcript.split("\n")) {
       if (!line.includes(prompt)) continue;
@@ -37,8 +37,9 @@ async function markerPath(root: string, id: string, prompt: string) {
       if (!entry || typeof entry !== "object" || !("type" in entry) || entry.type !== "user")
         continue;
       if (!("cwd" in entry) || typeof entry.cwd !== "string") throw new Error("Missing SDK cwd");
-      expect(await realpath(entry.cwd)).toBe(expected);
-      return join(expected, "marker.txt");
+      expect(entry.cwd.startsWith(`${attempts}/run-`)).toBe(true);
+      expect(entry.cwd.endsWith("/workspace")).toBe(true);
+      return join(home, "snapshots", file.split("/")[1], "workspace", "marker.txt");
     }
   }
   throw new Error("Missing SDK turn in session transcripts");
@@ -47,7 +48,10 @@ async function markerPath(root: string, id: string, prompt: string) {
 it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
   "isolates concurrent workspaces and resumes SDK history and files on a survivor",
   async () => {
-    const { server, requests } = messagesFixture();
+    const gate = new AbortController();
+    const { server, requests } = messagesFixture(async (index) => {
+      if (index < 2 && !gate.signal.aborted) await once(gate.signal, "abort");
+    });
     const dir = await mkdtemp(join(tmpdir(), "navi-pool-"));
     const children: ChildProcess[] = [];
     const exported: string[] = [];
@@ -147,17 +151,35 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       if (!target) throw new Error("Missing fixture model");
       const create = async () => session.parse(await api("/sessions", { ref: target.ref })).id;
       const [one, two] = await Promise.all([create(), create()]);
-      const [left, right] = await Promise.all([turn(one, "alpha-731"), turn(two, "bravo-429")]);
+      // Hold both SDK requests while the test writes into their live workspaces.
+      // The model has no arbitrary filesystem tool.
+      async function seed() {
+        try {
+          await expect.poll(() => requests.length, { timeout: 10000 }).toBe(2);
+          await Promise.all(
+            [one, two].map(async (id) => {
+              const attempts = join(dir, id, "attempts");
+              const entries = await readdir(attempts);
+              expect(entries).toHaveLength(1);
+              await writeFile(join(attempts, entries[0], "workspace", "marker.txt"), id, {
+                flag: "wx",
+              });
+            }),
+          );
+        } finally {
+          gate.abort();
+        }
+      }
+      const [left, right] = await Promise.all([
+        turn(one, "alpha-731"),
+        turn(two, "bravo-429"),
+        seed(),
+      ]);
       expect(left.runtimeId).toBeTruthy();
       expect(right.runtimeId).not.toBe(left.runtimeId);
       const [leftFile, rightFile] = await Promise.all([
         markerPath(dir, one, "alpha-731"),
         markerPath(dir, two, "bravo-429"),
-      ]);
-      // The fixture writes the files. The model has no arbitrary filesystem tool.
-      await Promise.all([
-        writeFile(leftFile, one, { flag: "wx" }),
-        writeFile(rightFile, two, { flag: "wx" }),
       ]);
       expect(await readFile(leftFile, "utf8")).toBe(one);
       expect(await readFile(rightFile, "utf8")).toBe(two);
@@ -175,7 +197,8 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       expect(body).toContain("alpha-731");
       expect(body).not.toContain("bravo-429");
       const resumedFile = await markerPath(dir, one, "continue-932");
-      expect(resumedFile).toBe(leftFile);
+      expect(resumedFile).not.toBe(leftFile);
+      expect(body).not.toContain("Historical context from this conversation");
       expect(await readFile(resumedFile, "utf8")).toBe(one);
       expect(await readFile(rightFile, "utf8")).toBe(two);
 
@@ -261,6 +284,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         expect((logs + exported.join("")).includes(secret)).toBe(false);
       }
     } finally {
+      gate.abort();
       collector.closeAllConnections();
       collector.close();
       await Promise.all(children.map(stop));

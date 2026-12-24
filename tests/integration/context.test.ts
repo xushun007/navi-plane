@@ -1,7 +1,7 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -153,10 +153,12 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       expect(context).toContain("复述项目编号");
 
       // Remove just the isolated fixture's SDK records to test database-only recovery.
-      await rm(join(root, first.sessionId, ".claude", "projects"), {
-        recursive: true,
-        force: true,
-      });
+      const snapshots = join(root, first.sessionId, "snapshots");
+      const versions = await readdir(snapshots);
+      expect(versions.length).toBeGreaterThan(0);
+      for (const version of versions) {
+        await rm(join(snapshots, version, ".claude", "projects"), { recursive: true, force: true });
+      }
       const recovered = run.parse(await api(path, { text: "历史还在吗" }));
       await status(recovered.id, "SUCCEEDED");
       expect(requests).toHaveLength(6);

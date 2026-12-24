@@ -38,6 +38,7 @@ await client.begin(async (tx) => {
     "010.sql",
     "011.sql",
     "012.sql",
+    "013.sql",
   ])
     await tx.unsafe(await readFile(new URL(file, import.meta.url), "utf8"));
 });
@@ -86,7 +87,8 @@ async function contextFor(sessionId: string) {
 }
 
 export async function loadInput(lease: Lease) {
-  const [row] = await db.execute(sql`SELECT r.*,s.target,s.sdk_id,s.tenant_id,s.owner_id FROM
+  const [row] =
+    await db.execute(sql`SELECT r.*,s.target,s.sdk_id,s.versioned_workspace,s.tenant_id,s.owner_id FROM
  (SELECT * FROM runs WHERE ${owned(lease)} AND NOT dispatched) r
  JOIN sessions s ON s.id=r."sessionId"`);
   if (!row) return;
@@ -114,6 +116,7 @@ export async function loadInput(lease: Lease) {
     files,
     target: row.target,
     resume: row.sdk_id,
+    versionedWorkspace: row.versioned_workspace,
     history: row.target ? await contextFor(data.sessionId) : undefined,
   });
 }
@@ -330,7 +333,9 @@ export async function succeed(
     );
     if (completed) await insertFiles(tx, lease.id, outputs);
     if (completed && sdkId) {
-      await tx.execute(sql`UPDATE sessions SET sdk_id=${sdkId} WHERE id=${completed.sessionId}`);
+      await tx.execute(
+        sql`UPDATE sessions SET sdk_id=${sdkId},versioned_workspace=true WHERE id=${completed.sessionId}`,
+      );
       // The unique active Run and transaction fence publication together.
       await tx.execute(sql`UPDATE runs SET context_handled=true
         WHERE "sessionId"=${completed.sessionId} AND status IN ('INTERRUPTED','FAILED','CANCELLED')

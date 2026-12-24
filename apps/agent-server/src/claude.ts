@@ -36,9 +36,24 @@ export async function* claude(
   documents: DocumentPart[] = [],
   observer?: ModelObserver,
 ): AsyncGenerator<AgentEvent> {
-  const key = provider.key;
-  if (!key) throw new Error("Missing API key");
-  const { home, cwd, config } = await prepareWorkspace(input.sessionId, abortController.signal);
+  if (!provider.key) throw new Error("Missing API key");
+  const attempt = await prepareWorkspace(input, abortController.signal);
+  try {
+    yield* runAttempt(attempt, input, abortController, provider, documents, observer);
+  } finally {
+    await attempt.discard();
+  }
+}
+
+async function* runAttempt(
+  attempt: Awaited<ReturnType<typeof prepareWorkspace>>,
+  input: Execution,
+  abortController: AbortController,
+  provider: Provider,
+  documents: DocumentPart[],
+  observer?: ModelObserver,
+): AsyncGenerator<AgentEvent> {
+  const { home, cwd, config } = attempt;
   const { prompt, resume, stats } = await resolveContext(input, config);
   observer?.context?.(stats);
   const { files, server } = fileTool(abortController.signal);
@@ -52,7 +67,7 @@ export async function* claude(
         PATH: process.env.PATH,
         HOME: home,
         CLAUDE_CONFIG_DIR: config,
-        ANTHROPIC_API_KEY: key,
+        ANTHROPIC_API_KEY: provider.key,
         ANTHROPIC_BASE_URL: provider.baseURL,
         CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
       },
@@ -178,6 +193,7 @@ export async function* claude(
           throw new Error("Claude request failed");
         if (!hasOutput && message.result) yield { type: "delta", text: message.result };
         if (!hasOutput && !message.result) throw new Error("Empty response");
+        await attempt.snapshot(message.session_id);
         yield {
           type: "done",
           artifacts: files,

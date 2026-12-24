@@ -1,7 +1,7 @@
 import { constants } from "node:fs";
-import { lstat, mkdir, open, opendir } from "node:fs/promises";
+import { copyFile, lstat, mkdir, mkdtemp, open, opendir, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { session } from "@navi/protocol";
+import { type Execution, session } from "@navi/protocol";
 
 export class WorkspaceError extends Error {
   constructor() {
@@ -49,38 +49,112 @@ async function directory(path: string, device?: number) {
   return stat.dev;
 }
 
-// SDK configuration, plugin state and transcripts also live below HOME.
-// Inspect existing entries without following links or reading file contents.
-async function verifyTree(home: string, device: number, signal?: AbortSignal) {
-  const pending = [home];
-  while (pending.length) {
-    const parent = pending.pop();
-    if (!parent) break;
+function uuid(value: string) {
+  const parsed = session.shape.id.safeParse(value);
+  if (!parsed.success) throw new WorkspaceError();
+  return parsed.data.toLowerCase();
+}
+
+async function copyTree(source: string, destination: string, device: number, signal?: AbortSignal) {
+  if (!(await checkedEntry(source, device)).isDirectory()) throw new WorkspaceError();
+  await mkdir(destination, { mode: 0o700 });
+  for await (const entry of await opendir(source)) {
     signal?.throwIfAborted();
-    const entries = await opendir(parent);
-    for await (const entry of entries) {
-      signal?.throwIfAborted();
-      const path = join(parent, entry.name);
-      const stat = await checkedEntry(path, device);
-      if (stat.isDirectory()) pending.push(path);
-      else if (!stat.isFile() || stat.nlink !== 1) throw new WorkspaceError();
-    }
+    const path = join(source, entry.name);
+    const target = join(destination, entry.name);
+    const stat = await checkedEntry(path, device);
+    if (stat.isDirectory()) await copyTree(path, target, device, signal);
+    else if (stat.isFile() && stat.nlink === 1)
+      await copyFile(path, target, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
+    else throw new WorkspaceError();
   }
 }
 
-export async function prepareWorkspace(sessionId: string, signal?: AbortSignal) {
-  const parsed = session.shape.id.safeParse(sessionId);
-  if (!parsed.success) throw new WorkspaceError();
+async function optionalEntry(path: string, device: number) {
+  try {
+    return await checkedEntry(path, device);
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return;
+    throw error;
+  }
+}
+
+// Copy only the selected native fork. Never import configuration, credentials,
+// unrelated attempts or the growing set of previous project directories.
+async function copyTranscript(source: string, target: string, id: string, device: number) {
+  const config = join(source, ".claude");
+  const next = join(target, ".claude");
+  await mkdir(next, { mode: 0o700 });
+  if (!(await optionalEntry(config, device))) return false;
+  const projects = join(config, "projects");
+  if (!(await optionalEntry(projects, device))) return false;
+  for await (const project of await opendir(projects)) {
+    const dir = join(projects, project.name);
+    if (!(await checkedEntry(dir, device)).isDirectory()) continue;
+    const path = join(dir, `${id}.jsonl`);
+    const stat = await optionalEntry(path, device);
+    if (!stat) continue;
+    if (!stat.isFile() || stat.nlink !== 1) throw new WorkspaceError();
+    if (!stat.size) return false;
+    const dest = join(next, "projects", project.name);
+    await mkdir(dest, { recursive: true, mode: 0o700 });
+    await copyFile(path, join(dest, `${id}.jsonl`), constants.COPYFILE_EXCL);
+    return true;
+  }
+  return false;
+}
+
+type Input = Pick<Execution, "sessionId" | "resume" | "versionedWorkspace">;
+
+export async function prepareWorkspace(input: Input, signal?: AbortSignal) {
+  const id = uuid(input.sessionId);
+  const resume = input.resume === null ? null : uuid(input.resume);
+  if (input.versionedWorkspace && !resume) throw new WorkspaceError();
   signal?.throwIfAborted();
   const root = resolve(process.env.NAVI_DATA_DIR || ".local/sessions");
-  const home = join(root, parsed.data.toLowerCase());
-  const cwd = join(home, "workspace");
-  const config = join(home, ".claude");
+  const base = join(root, id);
+  const snapshots = join(base, "snapshots");
+  const attempts = join(base, "attempts");
   await mkdir(resolve(root, ".."), { recursive: true, mode: 0o700 });
   const device = await directory(root);
-  await directory(home, device);
-  await directory(cwd, device);
-  await directory(config, device);
-  await verifyTree(home, device, signal);
-  return { home, cwd, config };
+  for (const path of [base, snapshots, attempts]) await directory(path, device);
+
+  // Never fall back to legacy files if a published snapshot has gone missing.
+  const source = resume && input.versionedWorkspace !== false ? join(snapshots, resume) : base;
+  if (source === base) {
+    await directory(join(base, "workspace"), device);
+    await directory(join(base, ".claude"), device);
+  } else if (!(await checkedEntry(source, device)).isDirectory()) throw new WorkspaceError();
+
+  const home = await mkdtemp(join(attempts, "run-"));
+  const cwd = join(home, "workspace");
+  const config = join(home, ".claude");
+  const discard = () => rm(home, { recursive: true, force: true, maxRetries: 3 });
+  try {
+    await copyTree(join(source, "workspace"), cwd, device, signal);
+    if (resume) await copyTranscript(source, home, resume, device);
+    else await mkdir(config, { mode: 0o700 });
+    signal?.throwIfAborted();
+    return { home, cwd, config, discard, snapshot };
+  } catch (error) {
+    await discard();
+    throw error;
+  }
+
+  // A separate copy also fences late writes through open file descriptors.
+  // Only the control plane's fenced transaction can make this version current.
+  async function snapshot(sdkId: string) {
+    signal?.throwIfAborted();
+    const version = uuid(sdkId);
+    const target = join(snapshots, version);
+    await mkdir(target, { mode: 0o700 });
+    try {
+      await copyTree(cwd, join(target, "workspace"), device, signal);
+      if (!(await copyTranscript(home, target, version, device))) throw new WorkspaceError();
+      signal?.throwIfAborted();
+    } catch (error) {
+      await rm(target, { recursive: true, force: true });
+      throw error;
+    }
+  }
 }
