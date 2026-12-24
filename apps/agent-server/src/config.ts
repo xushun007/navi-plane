@@ -6,6 +6,7 @@ import { z } from "zod";
 import { rates } from "./usage.ts";
 
 export interface Provider {
+  githubSessions?: string[];
   agent?: z.infer<typeof definition>;
   pricing?: ReturnType<typeof rates>;
   key: string;
@@ -42,7 +43,11 @@ function environment(): NodeJS.ProcessEnv {
     return process.env;
   try {
     const env = parseEnv(readFileSync(new URL("../../../.env", import.meta.url), "utf8"));
-    return { ...env, NAVI_AGENTS: process.env.NAVI_AGENTS ?? env.NAVI_AGENTS };
+    return {
+      ...env,
+      NAVI_GITHUB_SESSIONS: process.env.NAVI_GITHUB_SESSIONS ?? env.NAVI_GITHUB_SESSIONS,
+      NAVI_AGENTS: process.env.NAVI_AGENTS ?? env.NAVI_AGENTS,
+    };
   } catch (error) {
     if (error instanceof Error && "code" in error && error.code === "ENOENT") return process.env;
     throw error;
@@ -94,7 +99,11 @@ export function loadRegistry(env: NodeJS.ProcessEnv = environment()) {
       .update(JSON.stringify(["agent-v1", selected.baseURL, agent]))
       .digest("hex");
     agents.push({ model: agent.model, ref, agent: agentProfile.parse(agent) });
-    providers.set(ref, { ...selected, agent });
+    const githubSessions = (env.NAVI_GITHUB_SESSIONS ?? "")
+      .split(",")
+      .map((v) => v.trim())
+      .filter((v) => z.uuid().safeParse(v).success);
+    providers.set(ref, { ...selected, agent, githubSessions });
   }
   return {
     capabilities: { target, agents },

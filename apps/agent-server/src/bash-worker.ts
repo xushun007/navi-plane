@@ -16,7 +16,7 @@ const fs = new MountableFs({ base: memory });
 const root = process.argv[2];
 if (root)
   fs.mount(
-    "/refs",
+    "/repos",
     new OverlayFs({
       root,
       mountPoint: "/",
@@ -95,7 +95,7 @@ for (const [path, bytes] of files) await shell.fs.writeFile(path, Buffer.from(by
 for (const [name, text] of attachments) await shell.fs.writeFile(`/input/${name}`, text);
 const { stdout, stderr, exitCode } = await shell.exec(command).catch((error: unknown) => {
   if (error instanceof Error && error.message.startsWith("EROFS:"))
-    return { exitCode: 1, stderr: "/refs is read-only", stdout: "" };
+    return { exitCode: 1, stderr: "/repos is read-only", stdout: "" };
   throw error;
 });
 const next = { files: [] as [string, string][], directories: [] as string[] };

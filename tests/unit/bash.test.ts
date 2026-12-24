@@ -47,10 +47,10 @@ it("only mounts explicitly granted reference snapshots and blocks edits", async 
     await writeFile(join(refs, "README.md"), "reference");
     const signal = new AbortController().signal;
     const execute = bashSession(cwd, [], signal, refs);
-    expect((await execute("cat /refs/README.md")).stdout).toBe("reference");
-    expect((await execute("echo test >/refs/README.md")).exitCode).not.toBe(0);
-    expect((await execute("cat /refs/README.md")).stdout).toBe("reference");
-    expect((await bashSession(cwd, [], signal)("cat /refs/README.md")).exitCode).not.toBe(0);
+    expect((await execute("cat /repos/README.md")).stdout).toBe("reference");
+    expect((await execute("echo test >/repos/README.md")).exitCode).not.toBe(0);
+    expect((await execute("cat /repos/README.md")).stdout).toBe("reference");
+    expect((await bashSession(cwd, [], signal)("cat /repos/README.md")).exitCode).not.toBe(0);
   } finally {
     await rm(cwd, { recursive: true, force: true });
     await rm(refs, { recursive: true, force: true });

@@ -51,6 +51,24 @@ NAVI_AGENTS='[{"id":"editor","name":"文字编辑","description":"润色草稿�
 
 试着发送「用 Bash 计算 1 到 100 的和，保存在 total.txt」，下一轮发送「读取 total.txt 并加 7」。可以上传 CSV，用 `awk` 处理 `/input` 内的提取文本。要下载文件，需让模型另外调用 `save_file`。
 
-- 使用 [just-bash](https://github.com/vercel-labs/just-bash) 的内存文件系统。每条命令在独立的 Node 权限受限子进程执行，默认从 `/work` 开始。支持管道、重定向、grep、rg、awk、jq 等。不提供宿主文件、联网、任意程序、Python 或包管理器。
+- 使用 [just-bash](https://github.com/vercel-labs/just-bash) 的内存文件系统。每条命令在独立的 Node 权限受限子进程执行，默认从 `/work` 开始。支持管道、重定向、grep、rg、awk、jq 等。不提供宿主文件、任意联网、任意程序、Python 或包管理器。
 - 当前命令退出码为零才保留 `/work` 的文件内容和目录，整个 Run 成功后随会话快照发布。环境变量、当前目录、权限元数据与 `/input` 不跨命令保存。附件按当前轮重新载入。工具调用和输出会进入模型上下文与 SDK 会话，避免提交凭证。
 - 每条命令限 16000 字符，解释器预算 8 秒，子进程上限 12 秒。标准输出和错误各保留前 8192 个字符。累计持久化最多 256 个文件及目录，文件总计 2 MiB。解释器和 Node 权限限制不能代替面向不可信租户的容器隔离。
+
+## 在会话里下载 GitHub 公开源码
+
+使用 Bash 工作台。默认须在当前用户消息写明 `owner/repo`，需要允许指定会话自行选择仓库时，在 Agent Server 配置 `NAVI_GITHUB_SESSIONS`，多个会话 UUID 用逗号隔开。保持两台实例配置一致。该权限允许模型自主向 GitHub 请求公开路径，路径可能暴露在对方日志中，仅对可信会话启用。
+
+以下每一行应单独调用 Bash。仅前三条是平台提供的公开 GitHub 只读请求，支持目录、单文件或整仓归档，不执行宿主机 Git。
+
+```sh
+github-list NousResearch/hermes-agent agent
+github-download NousResearch/hermes-agent agent/trajectory.py
+github-download octocat/Hello-World
+cat /repos/nousresearch/hermes-agent.revision
+head /repos/nousresearch/hermes-agent/agent/trajectory.py
+```
+
+首次下载固定默认分支提交，保存到会话快照。成功后可跨轮读取。每个会话限 3 个仓库，每仓选整包或按文件下载一种模式。按文件下载限 32 个路径项（含目录），每文件 2 MiB。归档限 96 MiB、解压后 320 MiB 和 30000 个条目，仅提取不超过 2 MiB 的普通文件，跳过链接。只读挂载在 `/repos`，不含 Git 历史，下载的代码不会自动运行。大型仓库优先使用目录和单文件。受 GitHub 匿名请求配额限制。
+
+网页「执行过程」显示完整工具输入到达后的命令摘要，点击展开输出与错误。命令与标准输出各保留前 2048 个字符，标准错误 1024 个。命中敏感内容规则的字段隐藏，规则无法识别所有凭据。Bash Agent 每轮最多 16 次模型调用，默认模型 6 次。命令摘要仅对启用记录后的新请求可用。

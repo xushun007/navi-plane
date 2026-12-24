@@ -135,9 +135,7 @@ export async function prepareWorkspace(input: Input, signal?: AbortSignal) {
     if (resume) await copyTranscript(source, home, resume, device);
     else await mkdir(config, { mode: 0o700 });
     signal?.throwIfAborted();
-    const path = join(base, "references");
-    const references = (await optionalEntry(path, device))?.isDirectory() ? path : undefined;
-    return { home, cwd, config, discard, snapshot, references };
+    return { home, cwd, config, discard, snapshot };
   } catch (error) {
     await discard();
     throw error;
