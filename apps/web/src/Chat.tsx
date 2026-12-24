@@ -67,7 +67,7 @@ export function Chat({ id, pendingId, details, onSent, target, configured }: Pro
       : configured
         ? "模型配置已变更，请新建会话"
         : "请在根目录 .env 配置 MODEL_BASE_URL、MODEL_API_KEY 和 MODEL_NAME";
-  const { rate, runtime, runs, latest, running, pending, error } = useChat(
+  const { recover, rate, runtime, runs, latest, running, pending, error } = useChat(
     id,
     pendingId,
     selected?.ref ?? null,
@@ -76,6 +76,7 @@ export function Chat({ id, pendingId, details, onSent, target, configured }: Pro
   );
   const empty = !latest;
 
+  const input = useRef<HTMLTextAreaElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (!latest?.id) return;
@@ -170,6 +171,14 @@ export function Chat({ id, pendingId, details, onSent, target, configured }: Pro
                         message.role === "user" ? byId.get(message.id.slice(0, -5)) : undefined
                       }
                       rate={rate}
+                      onRecover={
+                        message.id === latest?.id
+                          ? () => {
+                              recover();
+                              if (latest.status !== "INTERRUPTED") input.current?.focus();
+                            }
+                          : undefined
+                      }
                     />
                   )}
                 </ThreadPrimitive.Messages>
@@ -190,6 +199,7 @@ export function Chat({ id, pendingId, details, onSent, target, configured }: Pro
             <ComposerPrimitive.Root className="composer">
               <PendingFiles />
               <ComposerPrimitive.Input
+                ref={input}
                 placeholder={empty ? "给 Navi 发送消息…" : "继续对话…"}
                 aria-label="输入消息"
                 title="Enter 发送，Shift + Enter 换行"

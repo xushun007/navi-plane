@@ -1,0 +1,135 @@
+import { expect, type Page, test } from "@playwright/test";
+
+test.use({
+  channel: "chrome",
+  baseURL: process.env.NAVI_E2E_URL ?? "http://127.0.0.1:4173",
+});
+
+function turn(status: string, text: string, answer = "") {
+  return {
+    id: crypto.randomUUID(),
+    started: Date.now(),
+    finished: status === "RUNNING" ? null : Date.now(),
+    sequence: 3,
+    status,
+    text,
+    answer,
+    files: [
+      {
+        id: crypto.randomUUID(),
+        name: "plan.txt",
+        bytes: 12,
+        kind: "input",
+        sha256: "1".repeat(64),
+      },
+    ],
+  };
+}
+
+async function setup(page: Page, last: ReturnType<typeof turn>) {
+  const sessionId = crypto.randomUUID();
+  const history = [turn("INTERRUPTED", "第一轮", "之前的回复"), last];
+  const posts: unknown[] = [];
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+
+  await page.route("**/v1/**", async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === "/v1/me") return route.fulfill({ json: { tenantId: "local", ownerId: "local" } });
+    if (path === "/v1/capabilities") return route.fulfill({ json: { target: null } });
+    if (path === "/v1/sessions")
+      return route.fulfill({ json: [{ id: sessionId, title: "恢复对话", target: null }] });
+    if (path !== `/v1/sessions/${sessionId}/runs`) return route.abort();
+    if (request.method() === "POST") {
+      const body = request.postDataJSON();
+      posts.push(body);
+      await gate;
+      const next = turn("SUCCEEDED", body.text, "新回复");
+      history.push(next);
+      return route.fulfill({ json: { ...next, sessionId } });
+    }
+    return route.fulfill({ json: history.map((run) => ({ ...run, sessionId })) });
+  });
+  await page.goto(`/#${sessionId}`);
+  await expect(page.locator(".assistant")).toHaveCount(2);
+  return { posts, history, release, input: page.getByRole("textbox", { name: "输入消息" }) };
+}
+
+test("continues the latest interrupted turn once and retains partial output", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 780 });
+  const { posts, release, input } = await setup(page, turn("INTERRUPTED", "写作", "未完成的回复"));
+  await page.reload();
+  const action = page.getByRole("button", { name: "继续", exact: true });
+  await expect(action).toHaveCount(1);
+  await input.fill("未发消息");
+  await expect(action).toBeDisabled();
+  await expect(input).toHaveValue("未发消息");
+  await input.clear();
+  await action.click();
+  await expect.poll(() => posts.length).toBe(1);
+  await expect(action).toBeDisabled();
+  await expect(input).toBeDisabled();
+  release();
+  await expect(page.getByText("新回复")).toBeVisible();
+  await expect(action).toHaveCount(0);
+  expect(posts).toEqual([{ text: "继续", files: [] }]);
+  await page.reload();
+  await expect(page.getByText("未完成的回复")).toBeVisible();
+  await expect(page.locator(".user .content").last()).toHaveText("继续");
+  await expect(action).toHaveCount(0);
+});
+
+for (const status of ["FAILED", "CANCELLED"]) {
+  test(`${status} restores only text and waits for confirmation`, async ({ page }) => {
+    const { posts, release, input } = await setup(page, turn(status, "总结\n计划"));
+    const edit = page.getByRole("button", { name: "重新编辑" });
+    await expect(page.getByRole("button", { name: "继续", exact: true })).toHaveCount(0);
+    await expect(page.getByText(/原附件需重新选择/)).toBeVisible();
+    const picker = page.waitForEvent("filechooser");
+    await page.getByRole("button", { name: "添加附件" }).click();
+    await (await picker).setFiles({
+      name: "draft.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("a"),
+    });
+    await expect(edit).toBeDisabled();
+    await page.getByRole("button", { name: "移除 draft.txt" }).click();
+    await edit.click();
+    await expect(input).toBeFocused();
+    await expect(input).toHaveValue("总结\n计划");
+    await expect(edit).toBeDisabled();
+    expect(posts).toHaveLength(0);
+    await input.fill("改写计划");
+    release();
+    await page.getByRole("button", { name: "发送", exact: true }).click();
+    await expect(page.getByText("新回复")).toBeVisible();
+    expect(posts).toEqual([{ text: "改写计划", files: [] }]);
+    await expect(edit).toHaveCount(0);
+  });
+}
+
+test("does not continue a stale turn after another tab advances the session", async ({ page }) => {
+  const { posts, history } = await setup(page, turn("INTERRUPTED", "上轮"));
+  history.push(turn("SUCCEEDED", "另一页", "最新回复"));
+  await page.getByRole("button", { name: "继续", exact: true }).click();
+  await expect(page.getByText("最新回复", { exact: true })).toBeVisible();
+  await expect(page.getByRole("alert")).toContainText("未发送");
+  await expect(page.locator(".recovery")).toHaveCount(0);
+  expect(posts).toHaveLength(0);
+});
+
+test("does not submit when the latest turn cannot be verified", async ({ page }) => {
+  const { posts, input } = await setup(page, turn("INTERRUPTED", "上轮"));
+  await page.route("**/v1/sessions/*/runs", (route) => route.fulfill({ status: 503 }), {
+    times: 1,
+  });
+  const action = page.getByRole("button", { name: "继续", exact: true });
+  await action.click();
+  await expect(page.getByRole("alert")).toContainText("无法核对最新消息");
+  await expect(input).toHaveValue("");
+  await expect(action).toBeEnabled();
+  expect(posts).toHaveLength(0);
+});

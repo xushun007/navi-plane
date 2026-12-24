@@ -1,8 +1,18 @@
 import { ActionBarPrimitive, useAuiState } from "@assistant-ui/react";
 import { type Run, totalTokens } from "@navi/protocol";
-import { ChartNoAxesColumn, Check, Copy, Download, ThumbsDown, ThumbsUp } from "lucide-react";
-import { useState } from "react";
+import {
+  ArrowRight,
+  ChartNoAxesColumn,
+  Check,
+  Copy,
+  Download,
+  PencilLine,
+  ThumbsDown,
+  ThumbsUp,
+} from "lucide-react";
+import { useId, useState } from "react";
 import "./actions.css";
+import "./recovery.css";
 export type Rate = (id: string, value: Run["feedback"]) => Promise<void>;
 export function Actions({ run, rate }: { run: Run; rate: Rate }) {
   const copied = useAuiState((s) => s.message.isCopied);
@@ -102,5 +112,32 @@ export function Actions({ run, rate }: { run: Run; rate: Rate }) {
         </dl>
       )}
     </>
+  );
+}
+
+export function Recovery({ run, onRecover }: { run: Run; onRecover: () => void }) {
+  const hint = useId();
+  const busy = useAuiState((s) => s.thread.isRunning || s.thread.isDisabled);
+  const hasDraft = useAuiState((s) =>
+    Boolean(s.thread.composer.text || s.thread.composer.attachments.length),
+  );
+  const interrupted = run.status === "INTERRUPTED";
+  const hasFiles = run.files.some((file) => file.kind === "input");
+  const Icon = interrupted ? ArrowRight : PencilLine;
+  return (
+    <div className="recovery">
+      <button type="button" onClick={onRecover} disabled={busy || hasDraft} aria-describedby={hint}>
+        <Icon size={15} />
+        {interrupted ? "继续" : "重新编辑"}
+      </button>
+      <span id={hint}>
+        {hasDraft
+          ? "输入框中已有草稿，请先处理草稿。"
+          : interrupted
+            ? "请先核对已执行的操作。点击将发送新消息“继续”。"
+            : "仅填回原文，确认后再发送。"}
+        {hasFiles && "原附件需重新选择。"}
+      </span>
+    </div>
   );
 }

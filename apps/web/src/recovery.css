@@ -1,0 +1,30 @@
+.recovery {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-top: 12px;
+  color: #586780;
+  font-size: 12px;
+}
+.recovery span {
+  flex: 1 1 210px;
+}
+.recovery button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 18px;
+  padding: 6px 13px;
+  font-size: 13px;
+  font-weight: 500;
+  color: #2353c7;
+  background: #edf3ff;
+}
+.recovery button:disabled {
+  background: #f3f5f8;
+  color: #6d7991;
+}
+.recovery button:enabled:hover {
+  background: #dce8ff;
+}

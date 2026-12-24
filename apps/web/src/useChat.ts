@@ -6,7 +6,7 @@ import { attachments, encode } from "./Files";
 import { acknowledge, submissionKey, unconfirmed } from "./submission";
 export const labels = {
   SUCCEEDED: "执行成功",
-  INTERRUPTED: "执行中断，请确认结果后再重试",
+  INTERRUPTED: "执行中断",
   FAILED: "执行失败",
   CANCELLED: "已停止",
   RUNNING: "执行中",
@@ -109,13 +109,26 @@ export function useChat(
       clearTimeout(retry);
     };
   }, [running]);
-  async function send(text: string, files: File[] = []) {
+  async function send(text: string, files: File[] = [], continueFrom?: string) {
     if (sending.current || !available || pending || running || (!text.trim() && !files.length))
       return;
     sending.current = true;
     setPending(true);
     setError("");
     try {
+      if (continueFrom) {
+        // A different tab may have advanced the conversation since we loaded it.
+        const history = await api.history(id).catch(() => null);
+        if (!history) {
+          setError("无法核对最新消息，未发送“继续”。请稍后再试。");
+          return;
+        }
+        if (history.at(-1)?.id !== continueFrom) {
+          setRuns(history);
+          setError("会话已有新消息，未发送“继续”。请先查看最新回复。");
+          return;
+        }
+      }
       if (files.length > maxFiles || files.reduce((sum, f) => sum + f.size, 0) > totalLimit)
         throw new Error("每次最多 5 个附件，合计不超过 10 MB");
       for (const file of files) {
@@ -169,7 +182,21 @@ export function useChat(
     },
   });
 
+  function recover() {
+    if (!latest || sending.current || !available || pending || running) return;
+    const composer = runtime.thread.composer;
+    const draft = composer.getState();
+    if (draft.text || draft.attachments.length) return;
+    if (latest.status === "INTERRUPTED") {
+      void send("继续", [], latest.id);
+    } else if (latest.status === "FAILED" || latest.status === "CANCELLED") {
+      setError("");
+      composer.setText(latest.text);
+    }
+  }
+
   return {
+    recover,
     rate,
     runtime,
     runs,

@@ -2,7 +2,7 @@ import { MessagePrimitive } from "@assistant-ui/react";
 import type { Run } from "@navi/protocol";
 import { CheckCircle2, LoaderCircle } from "lucide-react";
 import { memo } from "react";
-import { Actions, type Rate } from "./Actions";
+import { Actions, type Rate, Recovery } from "./Actions";
 import { Files, Steps } from "./Files";
 import { Markdown } from "./Markdown";
 import { Plane } from "./Plane";
@@ -13,10 +13,12 @@ export const Message = memo(function Message({
   run,
   userRun,
   rate,
+  onRecover,
 }: {
   run?: Run;
   userRun?: Run;
   rate: Rate;
+  onRecover?: () => void;
 }) {
   if (!run)
     return (
@@ -54,6 +56,9 @@ export const Message = memo(function Message({
         </small>
         {run.answer && run.status !== "RUNNING" && <Actions run={run} rate={rate} />}
       </div>
+      {onRecover && run.status !== "RUNNING" && run.status !== "SUCCEEDED" && (
+        <Recovery run={run} onRecover={onRecover} />
+      )}
     </MessagePrimitive.Root>
   );
 });
