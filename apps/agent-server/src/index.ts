@@ -22,7 +22,11 @@ const port = z.coerce
   .min(1)
   .max(65535)
   .parse(process.env.AGENT_PORT ?? 4312);
-const app = Fastify({ bodyLimit, ...serviceLogger("agent-server") });
+const app = Fastify({
+  bodyLimit,
+  logController: new Fastify.LogController({ disableRequestLogging: true }),
+  ...serviceLogger("agent-server"),
+});
 const tracing = initTracing(app.log);
 app.addHook("onClose", async () => {
   await tracing?.shutdown();

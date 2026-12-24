@@ -43,7 +43,6 @@ export function errorFields(error: unknown) {
 export function serviceLogger(service: string) {
   const level = process.env.LOG_LEVEL ?? "info";
   return {
-    disableRequestLogging: true,
     logger: {
       level: ["debug", "info", "warn", "error", "silent"].includes(level) ? level : "info",
       base: { service, pid: process.pid },

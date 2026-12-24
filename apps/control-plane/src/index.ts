@@ -19,7 +19,11 @@ import {
 
 import { work } from "./worker.ts";
 
-const app = Fastify({ bodyLimit, ...serviceLogger("control-plane") });
+const app = Fastify({
+  bodyLimit,
+  logController: new Fastify.LogController({ disableRequestLogging: true }),
+  ...serviceLogger("control-plane"),
+});
 const params = z.object({ id: z.uuid() });
 app.setErrorHandler((error, _req, reply) => {
   if (error instanceof Error && "statusCode" in error && error.statusCode === 413)
