@@ -7,6 +7,7 @@ import { extensions, fileError, type Run, type Upload } from "@navi/protocol";
 import { Check, CircleAlert, Download, FileText, LoaderCircle, Paperclip, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { HtmlArtifact } from "./HtmlArtifact";
+import { ProjectCard } from "./ProjectViewer";
 import "./files.css";
 
 export const attachments: AttachmentAdapter = {
@@ -98,6 +99,7 @@ export function Files({ run, kind }: { run: Run; kind: "input" | "output" }) {
   if (!files.length) return null;
   return (
     <div className="files">
+      {kind === "output" && <ProjectCard files={files} sessionId={run.sessionId} />}
       {files.map((file) => {
         const href = `/v1/sessions/${run.sessionId}/files/${file.id}`;
         if (kind === "output" && /\.html$/i.test(file.name))

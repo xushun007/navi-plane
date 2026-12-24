@@ -5,6 +5,7 @@ import { ArtifactPanel, type PanelProps } from "./ArtifactPanel";
 import { ArtifactPreview } from "./ArtifactPreview";
 import type { ArtifactSelection } from "./ArtifactWorkspace";
 import { LiveEditor } from "./LiveEditor";
+import { network, readSource } from "./readSource";
 import "./versions.css";
 
 type Props = PanelProps & {
@@ -12,21 +13,6 @@ type Props = PanelProps & {
   href: string;
   select: (value: ArtifactSelection | null) => void;
 };
-const network = { redirect: "error", mode: "same-origin", cache: "no-store" } as const;
-
-async function readSource(file: FileInfo, href: string, signal: AbortSignal) {
-  const response = await fetch(href, {
-    ...network,
-    signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
-  });
-  if (!response.ok) throw new Error("File unavailable");
-  const bytes = await response.arrayBuffer();
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-  const hash = Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
-  if (hash !== file.sha256) throw new Error("File integrity check failed");
-  return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-}
-
 export function VersionViewer({ file, href, select, ...panel }: Props) {
   const [history, setHistory] = useState<FileInfo[]>();
   const [offline, setOffline] = useState(false);

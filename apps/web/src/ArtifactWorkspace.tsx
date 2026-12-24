@@ -1,8 +1,9 @@
 import type { FileInfo } from "@navi/protocol";
 import { createContext, type ReactNode, useCallback, useContext, useState } from "react";
+import { ProjectViewer } from "./ProjectViewer";
 import { VersionViewer } from "./VersionViewer";
 
-type Document = { file: FileInfo; href: string };
+type Document = { file: FileInfo; href: string; project?: FileInfo[] };
 export type ArtifactSelection = Document & {
   fileId: string;
   baseId: string;
@@ -45,7 +46,7 @@ export function ArtifactWorkspace({ children }: { children: ReactNode }) {
   }, [selection?.dirty, selection?.saving]);
 
   function open(doc: Document) {
-    if (document?.file.id === doc.file.id) {
+    if (document?.file.id === doc.file.id && Boolean(document.project) === Boolean(doc.project)) {
       minimize(false);
       return;
     }
@@ -65,15 +66,27 @@ export function ArtifactWorkspace({ children }: { children: ReactNode }) {
       >
         <Selection.Provider value={selection}>{children}</Selection.Provider>
       </Panel.Provider>
-      {document && (
-        <VersionViewer
+      {document?.project ? (
+        <ProjectViewer
           key={document.file.id}
-          {...document}
+          file={document.file}
+          href={document.href}
+          project={document.project}
           close={close}
           minimized={minimized}
           minimize={() => minimize(true)}
-          select={select}
         />
+      ) : (
+        document && (
+          <VersionViewer
+            key={document.file.id}
+            {...document}
+            close={close}
+            minimized={minimized}
+            minimize={() => minimize(true)}
+            select={select}
+          />
+        )
       )}
     </>
   );

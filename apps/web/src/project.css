@@ -1,0 +1,29 @@
+.project-card {
+  width: min(100%, 440px);
+  padding: 13px 15px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border: 1px solid #cadbfa;
+  border-radius: 14px;
+  background: #f1f6ff;
+  color: #2755ad;
+  font-size: 13px;
+}
+.project-card:hover {
+  background: #e6efff;
+}
+.project-card span {
+  display: grid;
+  gap: 4px;
+  flex: 1;
+  text-align: left;
+}
+.project-card strong {
+  color: #1c324f;
+  font-size: 14px;
+}
+.project-card small {
+  color: #566d91;
+  font-size: 12px;
+}
