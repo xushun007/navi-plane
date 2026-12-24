@@ -129,3 +129,97 @@ test("recovers from invalid bytes and explains an empty canvas on mobile", async
   await dialog.getByRole("button", { name: "关闭预览" }).click();
   await expect(dialog).not.toBeVisible();
 });
+
+test("runs inline Canvas code only after consent and discards state on reset, stop and close", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 780 });
+  const source = `<canvas width="100" height="80"></canvas><button>绘制</button><output>0</output>
+    <script>
+      const ctx=document.querySelector("canvas").getContext("2d");
+      const output=document.querySelector("output");
+      document.querySelector("button").onclick=()=>{
+        ctx.fillStyle="red";
+        ctx.fillRect(0,0,10,10);
+        output.value=String(ctx.getImageData(1,1,1,1).data[0]);
+      };
+    </script>`;
+  const open = await openSession(page, source);
+  const dialog = page.getByRole("dialog");
+  const click = (name: string) => dialog.getByRole("button", { name, exact: true }).click();
+  const interactive = dialog.locator('iframe[title="HTML 交互预览"]');
+  const frame = interactive.contentFrame().frameLocator("iframe");
+  await expect(dialog.locator("iframe")).toHaveAttribute("sandbox", "");
+  await click("运行交互预览");
+  await expect(dialog).toContainText("不能保证完全离线");
+  await expect(interactive).toHaveCount(0);
+  await click("取消");
+  await expect(dialog.locator("iframe")).toHaveAttribute("sandbox", "");
+  await click("运行交互预览");
+  await click("确认运行");
+  await expect(interactive).toHaveAttribute("sandbox", "allow-scripts");
+  await expect(interactive).toHaveAttribute("credentialless", "");
+  await frame.getByRole("button").click();
+  await expect(frame.locator("output")).toHaveText("255");
+  await click("重置");
+  await expect(frame.locator("output")).toHaveText("0");
+  await click("停止运行");
+  await expect(dialog.locator("iframe")).toHaveAttribute("sandbox", "");
+  await click("运行交互预览");
+  await click("确认运行");
+  await expect(frame.locator("canvas")).toBeVisible();
+  await click("源码");
+  await expect(interactive).toHaveCount(0);
+  expect(await dialog.locator("code").textContent()).toBe(source);
+  await click("运行交互预览");
+  await click("确认运行");
+  await expect(frame.locator("canvas")).toBeVisible();
+  await click("关闭预览");
+  await open.click();
+  await expect(dialog.locator("iframe")).toHaveAttribute("sandbox", "");
+});
+
+test("denies host access, storage, subrequests, popups and self-navigation", async ({
+  page,
+  context,
+}) => {
+  const blocked: string[] = [];
+  await context.route("https://blocked.test/**", (route) => {
+    blocked.push(route.request().url());
+    return route.abort();
+  });
+  await openSession(
+    page,
+    `<output></output><button>跳转</button>
+    <script src="https://blocked.test/script"></script>
+    <img src="https://blocked.test/image">
+    <script>
+      const denied=(cb)=>{try{cb();return false}catch{return true}};
+      const checks=[
+        origin==="null",document.baseURI==="about:blank",!document.referrer,
+        denied(()=>top.document),denied(()=>parent.document),denied(()=>document.cookie),
+        denied(()=>localStorage.length),denied(()=>sessionStorage.length),
+        window.open("https://blocked.test/window")===null,
+        denied(()=>{top.location="https://blocked.test/top"})
+      ];
+      document.querySelector("button").onclick=()=>location.href="https://blocked.test/self";
+      fetch("https://blocked.test/fetch").catch(()=>{
+        document.querySelector("output").textContent=JSON.stringify(checks);
+      });
+    </script>`,
+  );
+  const initial = page.url();
+  const dialog = page.getByRole("dialog");
+  const violation = page.waitForEvent("console", (msg) => msg.text().includes("frame-src"));
+  await dialog.getByRole("button", { name: "运行交互预览" }).click();
+  await dialog.getByRole("button", { name: "确认运行" }).click();
+  const frame = dialog.frameLocator("iframe").frameLocator("iframe");
+  await expect(frame.locator("output")).toHaveText(JSON.stringify(Array(10).fill(true)));
+  await frame.getByRole("button").click();
+  await violation;
+  expect(blocked).toEqual([]);
+  expect(context.pages()).toHaveLength(1);
+  expect(page.url()).toBe(initial);
+  await dialog.getByRole("button", { name: "停止运行" }).click();
+  await expect(dialog.locator("iframe")).toHaveAttribute("sandbox", "");
+});
