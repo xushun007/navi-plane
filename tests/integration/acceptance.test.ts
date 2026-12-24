@@ -63,6 +63,7 @@ async function cluster() {
     if (service === "agent-server") agentPort = port;
     const child = spawn(process.execPath, ["--import", "tsx", `apps/${service}/src/index.ts`], {
       env: {
+        NAVI_USERS: "",
         PATH: process.env.PATH,
         AGENT_TOKEN: token,
         ...(service === "agent-server"

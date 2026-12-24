@@ -14,6 +14,7 @@ import {
 import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
+import type { Principal } from "./identity.ts";
 import type { NodeInfo } from "./registry.ts";
 
 const client = postgres(process.env.DATABASE_URL || "postgres://navi@127.0.0.1:55437/postgres", {
@@ -33,12 +34,18 @@ await client.begin(async (tx) => {
     "008.sql",
     "009.sql",
     "010.sql",
+    "011.sql",
   ])
     await tx.unsafe(await readFile(new URL(file, import.meta.url), "utf8"));
 });
 export const closeStore = () => client.end();
 const now = sql`extract(epoch from clock_timestamp())*1000`;
 export type Lease = { id: string; fence: string };
+// Public reads and mutations are scoped through the immutable parent session.
+const visible = (actor: Principal) =>
+  sql`s.tenant_id=${actor.tenantId} AND s.owner_id=${actor.ownerId}`;
+const visibleRun = (actor: Principal) =>
+  sql`EXISTS (SELECT 1 FROM sessions s WHERE s.id=runs."sessionId" AND ${visible(actor)})`;
 const deadline = sql`clock_timestamp()+interval '15 seconds'`;
 const owned = (lease: Lease) =>
   sql`id=${lease.id} AND status='RUNNING' AND fence=${lease.fence} AND lease_until>clock_timestamp()`;
@@ -55,14 +62,18 @@ export async function claim(id?: string): Promise<Lease | undefined> {
 }
 
 export async function loadInput(lease: Lease) {
-  const [row] = await db.execute(sql`SELECT r.*,s.target,s.sdk_id FROM
+  const [row] = await db.execute(sql`SELECT r.*,s.target,s.sdk_id,s.tenant_id,s.owner_id FROM
  (SELECT * FROM runs WHERE ${owned(lease)} AND NOT dispatched) r
  JOIN sessions s ON s.id=r."sessionId"`);
   if (!row) return;
   const data = run.parse(row);
   const files: Upload[] = [];
   for (const info of data.files) {
-    const file = await download(data.sessionId, info.id);
+    const file = await download(
+      { tenantId: String(row.tenant_id), ownerId: String(row.owner_id) },
+      data.sessionId,
+      info.id,
+    );
     if (
       !file ||
       info.kind !== "input" ||
@@ -122,30 +133,37 @@ export async function renew(lease: Lease) {
   );
   return rows.length === 1;
 }
-export async function cancelRun(id: string) {
+export async function cancelRun(actor: Principal, id: string) {
   return db.execute(
-    sql`UPDATE runs SET status='CANCELLED',finished=${now},sequence=sequence+1 WHERE id=${id} AND status='RUNNING' RETURNING id AS "runId","sessionId","runtimeId",trace->>'id' AS "traceId"`,
+    sql`UPDATE runs SET status='CANCELLED',finished=${now},sequence=sequence+1 WHERE id=${id} AND ${visibleRun(actor)} AND status='RUNNING' RETURNING id AS "runId","sessionId","runtimeId",trace->>'id' AS "traceId"`,
   );
 }
 
-export const listSessions = async () =>
+export const listSessions = async (actor: Principal) =>
   session
     .array()
-    .parse(await db.execute(sql`SELECT id,title,target FROM sessions ORDER BY updated DESC`));
-export const createSession = async (target: Target) =>
+    .parse(
+      await db.execute(
+        sql`SELECT id,title,target FROM sessions s WHERE ${visible(actor)} ORDER BY updated DESC`,
+      ),
+    );
+export const createSession = async (actor: Principal, target: Target) =>
   session.parse(
     (
       await db.execute(
-        sql`INSERT INTO sessions(title,target) VALUES ('新会话',${target ? JSON.stringify(target) : null}::jsonb) RETURNING *`,
+        sql`INSERT INTO sessions(tenant_id,owner_id,title,target) VALUES (${actor.tenantId},${actor.ownerId},'新会话',${target ? JSON.stringify(target) : null}::jsonb) RETURNING *`,
       )
     )[0],
   );
-export const history = async (id: string) =>
-  run
-    .array()
-    .parse(await db.execute(sql`SELECT * FROM runs WHERE "sessionId"=${id} ORDER BY started`));
-export const getRun = async (id: string) => {
-  const [row] = await db.execute(sql`SELECT * FROM runs WHERE id=${id}`);
+export async function history(actor: Principal, id: string) {
+  const rows =
+    await db.execute(sql`SELECT r.* FROM sessions s LEFT JOIN runs r ON s.id=r."sessionId"
+    WHERE s.id=${id} AND ${visible(actor)} ORDER BY r.started`);
+  if (!rows.length) return null;
+  return rows[0].id === null ? [] : run.array().parse(rows);
+}
+export const getRun = async (actor: Principal, id: string) => {
+  const [row] = await db.execute(sql`SELECT * FROM runs WHERE id=${id} AND ${visibleRun(actor)}`);
   return row ? run.parse(row) : undefined;
 };
 export async function attachTrace(lease: Lease, trace: NonNullable<Run["trace"]>) {
@@ -193,9 +211,9 @@ async function insertFiles(tx: Transaction, id: string, files: ReturnType<typeof
       sql`INSERT INTO run_files(id,run_id,name,data) VALUES (${info.id},${id},${info.name},${data})`,
     );
 }
-export async function download(sessionId: string, fileId: string) {
+export async function download(actor: Principal, sessionId: string, fileId: string) {
   const [file] = await db.execute(
-    sql`SELECT f.data,f.name FROM run_files f JOIN runs r ON f.run_id=r.id WHERE r."sessionId"=${sessionId} AND f.id=${fileId}`,
+    sql`SELECT f.data,f.name FROM run_files f JOIN runs r ON f.run_id=r.id JOIN sessions s ON s.id=r."sessionId" WHERE ${visible(actor)} AND r."sessionId"=${sessionId} AND f.id=${fileId}`,
   );
   if (!file || typeof file.name !== "string" || !Buffer.isBuffer(file.data)) return null;
   return { name: file.name, data: file.data };
@@ -205,17 +223,18 @@ export async function updateSteps(lease: Lease, steps: Step[]) {
     sql`UPDATE runs SET steps=${JSON.stringify(steps)}::jsonb,sequence=sequence+1 WHERE ${owned(lease)}`,
   );
 }
-export async function receipt(key: string, sessionId?: string) {
+export async function receipt(actor: Principal, key: string, sessionId?: string) {
   const scope = sessionId ? sql`s.id=${sessionId}` : sql`s.creation_key=${key}`;
   const [row] =
     await db.execute(sql`SELECT r.id,r."sessionId",s.target FROM runs r JOIN sessions s ON s.id=r."sessionId"
- WHERE ${scope} AND r.request_key=${key}`);
+ WHERE ${visible(actor)} AND ${scope} AND r.request_key=${key}`);
   return row
     ? { data: submissionReceipt.parse(row), target: session.shape.target.parse(row.target) }
     : null;
 }
 
 export const submit = (
+  actor: Principal,
   destination: string | Target,
   text: string,
   key: string,
@@ -225,13 +244,16 @@ export const submit = (
     let id: string;
     if (typeof destination === "string") {
       id = destination;
-      const [parent] = await tx.execute(sql`SELECT id FROM sessions WHERE id=${id} FOR UPDATE`);
+      const [parent] = await tx.execute(
+        sql`SELECT id FROM sessions s WHERE id=${id} AND ${visible(actor)} FOR UPDATE`,
+      );
       if (!parent) return null;
     } else {
       // The unique key serializes concurrent first messages across control planes.
-      const [row] = await tx.execute(sql`INSERT INTO sessions(title,target,creation_key)
-        VALUES ('新会话',${destination ? JSON.stringify(destination) : null}::jsonb,${key})
-        ON CONFLICT (creation_key) DO UPDATE SET creation_key=excluded.creation_key RETURNING *`);
+      const [row] =
+        await tx.execute(sql`INSERT INTO sessions(tenant_id,owner_id,title,target,creation_key)
+        VALUES (${actor.tenantId},${actor.ownerId},'新会话',${destination ? JSON.stringify(destination) : null}::jsonb,${key})
+        ON CONFLICT (tenant_id,owner_id,creation_key) DO UPDATE SET creation_key=excluded.creation_key RETURNING *`);
       const parent = session.parse(row);
       if (parent.target?.ref !== destination?.ref) return "KEY_CONFLICT" as const;
       id = parent.id;
@@ -288,9 +310,9 @@ export async function succeed(
   });
 }
 
-export async function saveFeedback(id: string, value: Run["feedback"]) {
+export async function saveFeedback(actor: Principal, id: string, value: Run["feedback"]) {
   const [row] = await db.execute(
-    sql`UPDATE runs SET feedback=${value},sequence=sequence+1 WHERE id=${id} AND status='SUCCEEDED' RETURNING *`,
+    sql`UPDATE runs SET feedback=${value},sequence=sequence+1 WHERE id=${id} AND ${visibleRun(actor)} AND status='SUCCEEDED' RETURNING *`,
   );
   return row ? run.parse(row) : null;
 }
@@ -306,9 +328,11 @@ export async function reconcile() {
 
 export const listenRuns = (notify: (id: string) => void) =>
   client.listen("navi_run_events", notify);
-export const eventPage = async (id: string, after: number) => {
-  const rows = await client`SELECT run_id AS "runId",sequence,payload FROM run_events
- WHERE run_id=${id} AND sequence>${after} ORDER BY sequence LIMIT 64`;
+export const eventPage = async (actor: Principal, id: string, after: number) => {
+  const rows = await client`SELECT e.run_id AS "runId",e.sequence,e.payload FROM run_events e
+ JOIN runs r ON r.id=e.run_id JOIN sessions s ON s.id=r."sessionId"
+ WHERE e.run_id=${id} AND s.tenant_id=${actor.tenantId} AND s.owner_id=${actor.ownerId}
+ AND e.sequence>${after} ORDER BY e.sequence LIMIT 64`;
   return rows.map((row) =>
     runEvent.parse({ ...row.payload, runId: row.runId, sequence: row.sequence }),
   );

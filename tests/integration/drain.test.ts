@@ -36,6 +36,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       const child = spawn(process.execPath, ["--import", "tsx", `apps/${app}/src/index.ts`], {
         stdio: "inherit",
         env: {
+          NAVI_USERS: "",
           PATH: process.env.PATH,
           AGENT_TOKEN: token,
           LANGFUSE_BASE_URL: "",

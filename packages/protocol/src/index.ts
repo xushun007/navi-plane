@@ -3,6 +3,11 @@ import { artifact, fileInfo, step, uploads } from "./files.ts";
 export * from "./files.ts";
 
 import { z } from "zod";
+export const identity = z.object({
+  tenantId: z.string().min(1),
+  ownerId: z.string().min(1),
+});
+export type Identity = z.infer<typeof identity>;
 export const prompt = z.object({
   files: uploads.optional(),
   text: z.string().trim().min(1).max(1000),

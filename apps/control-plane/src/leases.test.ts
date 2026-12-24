@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { localPrincipal } from "./identity.ts";
 
 const node = {
   runtimeId: randomUUID(),
@@ -25,8 +26,8 @@ describe.skipIf(!url)("PostgreSQL run leases", () => {
     vi.unstubAllEnvs();
   });
   async function submit() {
-    const session = await store.createSession(null);
-    const result = await store.submit(session.id, "hello", randomUUID(), [
+    const session = await store.createSession(localPrincipal, null);
+    const result = await store.submit(localPrincipal, session.id, "hello", randomUUID(), [
       { name: "sample.txt", data: "YWJj" },
     ]);
     if (!result || typeof result === "string") throw new Error("Run rejected");
@@ -50,7 +51,7 @@ describe.skipIf(!url)("PostgreSQL run leases", () => {
     await store.updateSteps(old, [{ id: randomUUID(), tool: "save", status: "success" }]);
     await store.finish(old, "FAILED");
     await store.succeed(old, randomUUID(), undefined, [{ name: "bad.txt", content: "bad" }]);
-    expect(await store.getRun(id)).toMatchObject({
+    expect(await store.getRun(localPrincipal, id)).toMatchObject({
       answer: "",
       thinking: null,
       steps: [],
@@ -59,19 +60,19 @@ describe.skipIf(!url)("PostgreSQL run leases", () => {
     const [row] =
       await sql`SELECT sdk_id,(SELECT count(*)::int FROM run_files WHERE run_id=${id}) AS files FROM sessions WHERE id=(SELECT "sessionId" FROM runs WHERE id=${id})`;
     expect(row).toMatchObject({ sdk_id: null, files: 1 });
-    expect((await store.eventPage(id, -1)).map((event) => event.type)).toEqual([
+    expect((await store.eventPage(localPrincipal, id, -1)).map((event) => event.type)).toEqual([
       "run.created",
       "run.started",
     ]);
     await store.finish(next, "INTERRUPTED");
-    expect((await store.getRun(id))?.status).toBe("INTERRUPTED");
+    expect((await store.getRun(localPrincipal, id))?.status).toBe("INTERRUPTED");
   });
   it("rejects dispatch after cancellation", async () => {
     const id = await submit();
     const lease = await store.claim(id);
     if (!lease) throw new Error("No lease");
-    await store.cancelRun(id);
-    expect((await store.eventPage(id, 0))[0]).toMatchObject({
+    await store.cancelRun(localPrincipal, id);
+    expect((await store.eventPage(localPrincipal, id, 0))[0]).toMatchObject({
       type: "run.finished",
       run: { status: "CANCELLED" },
     });
@@ -94,14 +95,14 @@ describe.skipIf(!url)("PostgreSQL run leases", () => {
     const second = await import("./store.ts");
     try {
       await Promise.all([store.reconcile(), second.reconcile()]);
-      expect((await second.getRun(live))?.status).toBe("RUNNING");
-      expect((await second.getRun(lost))?.status).toBe("INTERRUPTED");
+      expect((await second.getRun(localPrincipal, live))?.status).toBe("RUNNING");
+      expect((await second.getRun(localPrincipal, lost))?.status).toBe("INTERRUPTED");
       expect(await second.claim(lost)).toBeUndefined();
       expect(await second.claim(unstarted)).toBeDefined();
     } finally {
       await second.closeStore();
-      await store.cancelRun(live);
-      await store.cancelRun(unstarted);
+      await store.cancelRun(localPrincipal, live);
+      await store.cancelRun(localPrincipal, unstarted);
     }
   });
 
@@ -126,7 +127,7 @@ describe.skipIf(!url)("PostgreSQL run leases", () => {
       expect(await other.dispatch(replacement, [node])).toBe(node);
       expect(await store.claim()).toBeUndefined();
     } finally {
-      await store.cancelRun(id);
+      await store.cancelRun(localPrincipal, id);
       await other.closeStore();
     }
   });
@@ -147,15 +148,15 @@ describe.skipIf(!url)("PostgreSQL run leases", () => {
         [...nodes.map((n) => n.runtimeId), undefined].sort(),
       );
       const idle = selected.indexOf(undefined);
-      expect((await store.getRun(ids[idle]))?.runtimeId).toBeNull();
+      expect((await store.getRun(localPrincipal, ids[idle]))?.runtimeId).toBeNull();
       expect(await store.renew(leases[idle])).toBe(false);
-      await store.cancelRun(ids[(idle + 1) % 3]);
+      await store.cancelRun(localPrincipal, ids[(idle + 1) % 3]);
       await expire(ids[idle]);
       const next = await store.claim(ids[idle]);
       if (!next) throw new Error("No replacement lease");
       expect(await store.dispatch(next, nodes)).toBe(selected[(idle + 1) % 3]);
     } finally {
-      await Promise.all(ids.map(store.cancelRun));
+      await Promise.all(ids.map((id) => store.cancelRun(localPrincipal, id)));
     }
   });
 
@@ -165,7 +166,7 @@ describe.skipIf(!url)("PostgreSQL run leases", () => {
     const lease = await store.claim(id);
     if (!lease) throw new Error("Missing lease");
     expect(await store.dispatch(lease, [])).toBeUndefined();
-    expect(await store.getRun(id)).toMatchObject({
+    expect(await store.getRun(localPrincipal, id)).toMatchObject({
       status: "FAILED",
       failure: "unavailable",
       runtimeId: null,
@@ -180,8 +181,8 @@ describe.skipIf(!url)("PostgreSQL run leases", () => {
         throw new Error("Rollback");
       }),
     ).rejects.toThrow("Rollback");
-    expect(await store.eventPage(id, 0)).toEqual([]);
-    expect(await store.getRun(id)).toMatchObject({ sequence: 0, answer: "" });
-    await store.cancelRun(id);
+    expect(await store.eventPage(localPrincipal, id, 0)).toEqual([]);
+    expect(await store.getRun(localPrincipal, id)).toMatchObject({ sequence: 0, answer: "" });
+    await store.cancelRun(localPrincipal, id);
   });
 });

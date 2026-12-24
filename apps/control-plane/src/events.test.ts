@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { applyRunEvent, runEvent } from "@navi/protocol";
 import Fastify from "fastify";
 import { expect, it, vi } from "vitest";
+import { installIdentity, localPrincipal } from "./identity.ts";
 
 it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
   "replays committed events across subscriptions, restart and page boundaries",
@@ -9,9 +10,10 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
     const db = process.env.NAVI_TEST_DATABASE_URL;
     if (!db) throw new Error("Use a test database");
     vi.stubEnv("DATABASE_URL", db);
+    vi.stubEnv("NAVI_USERS", "");
     const writer = await import("./store.ts");
-    const session = await writer.createSession(null);
-    const submission = await writer.submit(session.id, "hello", randomUUID());
+    const session = await writer.createSession(localPrincipal, null);
+    const submission = await writer.submit(localPrincipal, session.id, "hello", randomUUID());
     if (!submission || typeof submission === "string") throw new Error("No submission");
     const initial = submission.data;
     const id = initial.id;
@@ -22,6 +24,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       const store = await import("./store.ts");
       const { registerEvents } = await import("./events.ts");
       const app = Fastify();
+      installIdentity(app);
       await registerEvents(app);
       const base = await app.listen({ host: "127.0.0.1", port: 0 });
       return {
@@ -55,7 +58,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       }
       await reader.cancel();
       await listener.close();
-      expect((await writer.getRun(id))?.status).toBe("RUNNING");
+      expect((await writer.getRun(localPrincipal, id))?.status).toBe("RUNNING");
       await writer.markThinking(lease, null);
       await writer.append(lease, "思考", "thinking.delta");
       await writer.markThinking(lease, 42);
@@ -70,7 +73,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         .split("\n")
         .filter((line) => line.startsWith("data: "))
         .map((line) => runEvent.parse(JSON.parse(line.slice(6))));
-      const final = await writer.getRun(id);
+      const final = await writer.getRun(localPrincipal, id);
       expect(frames.map((f) => f.sequence)).toEqual(Array.from({ length: 76 }, (_, i) => i + 2));
       expect(frames.at(-1)).toMatchObject({ type: "run.finished", run: final });
       expect(frames.slice(0, -1).reduce(applyRunEvent, { ...initial, sequence: 1 })).toMatchObject({
@@ -82,7 +85,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         (await fetch(listener.url, { headers: { "Last-Event-ID": "77" }, signal })).status,
       ).toBe(204);
     } finally {
-      await writer.cancelRun(id);
+      await writer.cancelRun(localPrincipal, id);
       await listener.close();
       await writer.closeStore();
       vi.unstubAllEnvs();
