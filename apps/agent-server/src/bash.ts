@@ -1,27 +1,20 @@
 import { execFile } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { readFile, rename, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import type { DocumentPart } from "./extract.ts";
 import { repositories } from "./github-download.ts";
+import { shellState } from "./work-file.ts";
 
 export const bashName = "mcp__shell__bash";
 const worker = fileURLToPath(new URL("./bash-worker.ts", import.meta.url));
 const library = fileURLToPath(new URL("../node_modules/just-bash", import.meta.url));
-const path = z
-  .string()
-  .startsWith("/work/")
-  .max(512)
-  .refine((p) => !p.split("/").includes(".."));
-const state = z.object({
-  files: z.array(z.tuple([path, z.base64()])).max(256),
-  directories: z.array(path).max(256),
-});
 const result = z.object({
-  state,
+  state: shellState,
   exitCode: z.number().int(),
   stdout: z.string(),
   stderr: z.string(),
@@ -32,6 +25,10 @@ function invoke(input: string, signal: AbortSignal, references?: string) {
   return new Promise<string>((resolve, reject) => {
     const engine = realpathSync(library);
     const runtime = join(engine, "..", "run");
+    // just-bash lazy-loads printf. Node checks the pnpm dependency link
+    // during resolution and the actual module entry when loading its code.
+    const formatter = join(engine, "..", "sprintf-js");
+    const formatterEntry = createRequire(join(engine, "package.json")).resolve("sprintf-js");
     const child = execFile(
       process.execPath,
       [
@@ -44,6 +41,8 @@ function invoke(input: string, signal: AbortSignal, references?: string) {
           engine,
           runtime,
           realpathSync(runtime),
+          formatter,
+          formatterEntry,
           ...(references ? [realpathSync(references)] : []),
         ].map((p) => `--allow-fs-read=${p}`),
         worker,
@@ -89,7 +88,7 @@ export function bashSession(
       throw error;
     });
     const input = JSON.stringify({
-      ...state.parse(JSON.parse(previous)),
+      ...shellState.parse(JSON.parse(previous)),
       attachments,
       command: command.parse(script),
     });
