@@ -125,3 +125,25 @@ it("rejects unsafe SDK IDs and links introduced by an attempt before publishing"
   await expect(attempt.snapshot(randomUUID())).rejects.toThrow(WorkspaceError);
   expect(await readdir(join(root, sessionId, "snapshots"))).toEqual([]);
 });
+
+it("recovers only the selected Bash state after an unsuccessful attempt", async () => {
+  const input = { sessionId: randomUUID(), resume: null };
+  const attempt = await prepareWorkspace(input);
+  const file = join(attempt.cwd, ".navi-shell.json");
+  const saved = JSON.stringify({ files: [["/work/main.tsx", "YWJj"]], directories: [] });
+  await writeFile(file, saved, { mode: 0o600 });
+  const workCheckpoint = await attempt.checkpoint();
+  expect(workCheckpoint).toBeTruthy();
+  expect(await attempt.checkpoint()).toBeUndefined();
+  await writeFile(file, JSON.stringify({ files: [], directories: [] }));
+  expect(await attempt.checkpoint()).not.toBe(workCheckpoint);
+  await attempt.discard();
+  const recovered = await prepareWorkspace({ ...input, workCheckpoint });
+  expect(await readFile(join(recovered.cwd, ".navi-shell.json"), "utf8")).toBe(saved);
+  expect(await readdir(recovered.config)).toEqual([]);
+  await recovered.discard();
+  await expect(
+    prepareWorkspace({ ...input, sessionId: randomUUID(), workCheckpoint }),
+  ).rejects.toThrow();
+  await expect(prepareWorkspace({ ...input, workCheckpoint: "../unsafe" })).rejects.toThrow();
+});

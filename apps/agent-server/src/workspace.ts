@@ -1,7 +1,9 @@
+import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { copyFile, lstat, mkdir, mkdtemp, open, opendir, rm } from "node:fs/promises";
+import { copyFile, lstat, mkdir, mkdtemp, open, opendir, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { type Execution, session } from "@navi/protocol";
+import { shellState } from "./work-file.ts";
 
 export class WorkspaceError extends Error {
   constructor() {
@@ -104,7 +106,7 @@ async function copyTranscript(source: string, target: string, id: string, device
   return false;
 }
 
-type Input = Pick<Execution, "sessionId" | "resume" | "versionedWorkspace">;
+type Input = Pick<Execution, "sessionId" | "resume" | "versionedWorkspace" | "workCheckpoint">;
 
 export async function prepareWorkspace(input: Input, signal?: AbortSignal) {
   const id = uuid(input.sessionId);
@@ -129,16 +131,57 @@ export async function prepareWorkspace(input: Input, signal?: AbortSignal) {
   const home = await mkdtemp(join(attempts, "run-"));
   const cwd = join(home, "workspace");
   const config = join(home, ".claude");
+  const drafts = join(base, "work-checkpoints");
+  const state = join(cwd, ".navi-shell.json");
+  let lastDigest: string | undefined;
   const discard = () => rm(home, { recursive: true, force: true, maxRetries: 3 });
   try {
     await copyTree(join(source, "workspace"), cwd, device, signal);
     if (resume) await copyTranscript(source, home, resume, device);
     else await mkdir(config, { mode: 0o700 });
     signal?.throwIfAborted();
-    return { home, cwd, config, discard, snapshot };
+    if (input.workCheckpoint) {
+      await directory(drafts, device);
+      const bytes = await readState(join(drafts, uuid(input.workCheckpoint)));
+      await rm(state, { force: true });
+      await writeFile(state, bytes, { flag: "wx", mode: 0o600, signal });
+      lastDigest = digest(bytes);
+    }
+    return { home, cwd, config, discard, snapshot, checkpoint };
   } catch (error) {
     await discard();
     throw error;
+  }
+
+  function digest(bytes: Buffer) {
+    return createHash("sha256").update(bytes).digest("hex");
+  }
+
+  async function readState(path: string) {
+    const entry = await checkedEntry(path, device);
+    if (!entry.isFile() || entry.nlink !== 1 || entry.size > 4194304) throw new WorkspaceError();
+    const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    try {
+      const bytes = await handle.readFile({ signal });
+      shellState.parse(JSON.parse(bytes.toString("utf8")));
+      return bytes;
+    } finally {
+      await handle.close();
+    }
+  }
+
+  // Copy only the atomically committed virtual filesystem. Never promote a partial SDK fork.
+  async function checkpoint() {
+    signal?.throwIfAborted();
+    if (!(await optionalEntry(state, device))) return;
+    const bytes = await readState(state);
+    const hash = digest(bytes);
+    if (hash === lastDigest) return;
+    await directory(drafts, device);
+    const version = randomUUID();
+    await writeFile(join(drafts, version), bytes, { flag: "wx", mode: 0o600, signal });
+    lastDigest = hash;
+    return version;
   }
 
   // A separate copy also fences late writes through open file descriptors.

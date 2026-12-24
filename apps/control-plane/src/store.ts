@@ -44,6 +44,7 @@ await client.begin(async (tx) => {
     "014.sql",
     "015.sql",
     "016.sql",
+    "017.sql",
   ])
     await tx.unsafe(await readFile(new URL(file, import.meta.url), "utf8"));
 });
@@ -98,7 +99,7 @@ async function contextFor(sessionId: string) {
 
 export async function loadInput(lease: Lease) {
   const [row] =
-    await db.execute(sql`SELECT r.*,s.target,s.sdk_id,s.versioned_workspace,s.tenant_id,s.owner_id FROM
+    await db.execute(sql`SELECT r.*,s.target,s.sdk_id,s.work_checkpoint,s.versioned_workspace,s.tenant_id,s.owner_id FROM
  (SELECT * FROM runs WHERE ${owned(lease)} AND NOT dispatched) r
  JOIN sessions s ON s.id=r."sessionId"`);
   if (!row) return;
@@ -139,6 +140,7 @@ export async function loadInput(lease: Lease) {
     files,
     target: row.target,
     resume: row.sdk_id,
+    workCheckpoint: row.work_checkpoint ?? undefined,
     versionedWorkspace: row.versioned_workspace,
     history: row.target ? await contextFor(data.sessionId) : undefined,
   });
@@ -275,10 +277,15 @@ export async function download(actor: Principal, sessionId: string, fileId: stri
   if (!file || typeof file.name !== "string" || !Buffer.isBuffer(file.data)) return null;
   return { name: file.name, data: file.data };
 }
-export async function updateSteps(lease: Lease, steps: Step[]) {
-  await db.execute(
-    sql`UPDATE runs SET steps=${JSON.stringify(steps)}::jsonb,sequence=sequence+1 WHERE ${owned(lease)}`,
-  );
+export async function updateSteps(lease: Lease, steps: Step[], checkpoint?: string) {
+  const update = sql`UPDATE runs SET steps=${JSON.stringify(steps)}::jsonb,sequence=sequence+1 WHERE ${owned(lease)}`;
+  if (!checkpoint) {
+    await db.execute(update);
+    return;
+  }
+  // A stale writer cannot publish a draft after cancellation or lease loss.
+  await db.execute(sql`WITH changed AS (${update} RETURNING "sessionId")
+    UPDATE sessions SET work_checkpoint=${checkpoint} FROM changed WHERE sessions.id=changed."sessionId"`);
 }
 export async function receipt(actor: Principal, key: string, sessionId?: string) {
   const scope = sessionId ? sql`s.id=${sessionId}` : sql`s.creation_key=${key}`;
@@ -401,7 +408,7 @@ export async function succeed(
       await insertRevision(tx, revision.original, revision.version, revision.file);
     if (completed && sdkId) {
       await tx.execute(
-        sql`UPDATE sessions SET sdk_id=${sdkId},versioned_workspace=true WHERE id=${completed.sessionId}`,
+        sql`UPDATE sessions SET sdk_id=${sdkId},versioned_workspace=true,work_checkpoint=NULL WHERE id=${completed.sessionId}`,
       );
       // The unique active Run and transaction fence publication together.
       await tx.execute(sql`UPDATE runs SET context_handled=true

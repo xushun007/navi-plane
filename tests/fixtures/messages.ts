@@ -27,7 +27,10 @@ export function messagesFixture(beforeReply?: (index: number) => Promise<void>) 
     });
     if (beforeReply) await beforeReply(requests.length - 1);
     const revising = raw.includes("html-revision-request");
-    const shell = raw.includes("bash-file-request") && !raw.includes("toolu_bash");
+    const shell =
+      !raw.includes("restore-file-request") &&
+      raw.includes("bash-file-request") &&
+      !raw.includes("toolu_bash");
     const review = raw.includes("review-record-request");
     const toolId = review
       ? "toolu_review"
@@ -59,7 +62,7 @@ export function messagesFixture(beforeReply?: (index: number) => Promise<void>) 
               ? { turn: 4 }
               : shell
                 ? { command: "seq 1 100 | awk '{s+=$1} END{print s}' | tee /work/amount.js" }
-                : raw.includes("bash-file-request")
+                : raw.includes("restore-file-request") || raw.includes("bash-file-request")
                   ? { name: "amount.js", sourcePath: "/work/amount.js" }
                   : revising
                     ? { name: "report.html", content: "<!doctype html><h1>月报 43</h1>" }

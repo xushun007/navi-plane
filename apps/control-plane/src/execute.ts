@@ -110,7 +110,13 @@ export async function execute(lease: Lease, logger: FastifyBaseLogger) {
       }
       if (event.type === "step") {
         steps.set(event.step.id, event.step);
-        await updateSteps(lease, [...steps.values()]);
+        await updateSteps(
+          lease,
+          [...steps.values()],
+          event.step.tool === "bash" && event.step.status === "success"
+            ? event.workCheckpoint
+            : undefined,
+        );
         continue;
       }
       if (event.type === "error") {

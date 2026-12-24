@@ -134,6 +134,7 @@ export const execution = prompt.extend({
   sessionId: z.uuid(),
   target,
   resume: z.uuid().nullable(),
+  workCheckpoint: z.uuid().optional(),
   versionedWorkspace: z.boolean().optional(),
 });
 export type Execution = z.infer<typeof execution>;
@@ -144,7 +145,7 @@ export const agentEvent = z.discriminatedUnion("type", [
   z.object({ type: z.literal("thinking"), timing }),
   z.object({ type: z.literal("thinking.delta"), text: z.string().min(1) }),
   z.object({ type: z.literal("delta"), text: z.string().min(1) }),
-  z.object({ type: z.literal("step"), step }),
+  z.object({ type: z.literal("step"), step, workCheckpoint: z.uuid().optional() }),
   z.object({
     type: z.literal("error"),
     reason: z.enum(["parse", "limit", "model", "unavailable", "turn_limit"]),

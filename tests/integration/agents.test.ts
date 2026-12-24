@@ -23,7 +23,10 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
     const database = process.env.NAVI_TEST_DATABASE_URL;
     if (!database) throw new Error("Use an isolated test database");
     const root = await mkdtemp(join(tmpdir(), "navi-agents-"));
-    const { server, requests } = messagesFixture();
+    let hold: Promise<void> | undefined;
+    const { server, requests } = messagesFixture(async (index) => {
+      if (requests[index].includes("toolu_bash")) await hold;
+    });
     const children: ChildProcess[] = [];
     const token = randomUUID();
     const secrets = /private-role-|fixture-only|instructions|baseURL/;
@@ -140,6 +143,47 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
           if (i === 0) expect(raw).not.toContain("mcp__navi__save_file");
           else expect(raw).toContain("mcp__navi__save_file");
         }
+        // Stop after the control plane has acknowledged the write, before publishing.
+        const start = async (text: string, id?: string) => {
+          const response = await app.inject({
+            method: "POST",
+            url: id ? `/v1/sessions/${id}/runs` : "/v1/runs",
+            headers: { "idempotency-key": randomUUID() },
+            payload: id ? { text } : { text, ref: agents[1].ref },
+          });
+          const data = run.parse(response.json());
+          const lease = await store.claim(data.id);
+          if (!lease) throw new Error("Missing lease");
+          return { data, lease };
+        };
+        const draft = await start("bash-file-request");
+        let release = () => {};
+        hold = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        const running = execute(draft.lease, app.log);
+        const history = async () =>
+          run.array().parse((await app.inject(`/v1/sessions/${draft.data.sessionId}/runs`)).json());
+        try {
+          await expect
+            .poll(async () => (await history())[0].steps[0]?.status, { timeout: 10000 })
+            .toBe("success");
+          await store.finish(draft.lease, "INTERRUPTED");
+        } finally {
+          release();
+          await running;
+        }
+        expect((await history())[0]).toMatchObject({ status: "INTERRUPTED", files: [] });
+        const next = await start("restore-file-request", draft.data.sessionId);
+        expect((await store.loadInput(next.lease))?.workCheckpoint).toBeTruthy();
+        await execute(next.lease, app.log);
+        const restored = (await history()).find((r) => r.id === next.data.id);
+        expect(restored?.steps.map((step) => step.tool)).toEqual(["save"]);
+        expect(restored?.files[0]?.name).toBe("amount.js");
+        const download = await app.inject(
+          `/v1/sessions/${draft.data.sessionId}/files/${restored?.files[0].id}`,
+        );
+        expect(download.body).toBe("5050\n");
       } finally {
         await app.close();
         await store.closeStore();

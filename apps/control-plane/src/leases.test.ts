@@ -80,9 +80,14 @@ describe.skipIf(!url)("PostgreSQL run leases", () => {
     const original = await begin("first user request");
     await store.append(original, "partial output", "delta");
     await store.append(original, "private reasoning", "thinking.delta");
+    const checkpoint = randomUUID();
+    const step = { id: randomUUID(), tool: "bash", status: "success" } as const;
+    await store.updateSteps(original, [step], checkpoint);
     await store.finish(original, "INTERRUPTED");
+    await store.updateSteps(original, [step], randomUUID());
     const retry = await begin("continue");
     const input = await store.loadInput(retry);
+    expect(input?.workCheckpoint).toBe(checkpoint);
     expect(input?.history).toMatchObject({
       total: 1,
       gaps: 1,
@@ -90,14 +95,17 @@ describe.skipIf(!url)("PostgreSQL run leases", () => {
     });
     expect(JSON.stringify(input)).not.toMatch(/partial output|private reasoning/);
     await expire(retry.id);
+    await store.updateSteps(retry, [step], randomUUID());
     expect(await store.succeed(retry, randomUUID())).toBe(false);
     const replacement = await store.claim(retry.id);
     if (!replacement) throw new Error("Missing replacement");
     expect((await store.loadInput(replacement))?.history).toEqual(input?.history);
+    expect((await store.loadInput(replacement))?.workCheckpoint).toBe(checkpoint);
     const pointer = randomUUID();
     await store.append(replacement, "published", "delta");
     expect(await store.succeed(replacement, pointer)).toBe(true);
     const next = await begin("what did I ask first?");
+    expect((await store.loadInput(next))?.workCheckpoint).toBeUndefined();
     expect(await store.loadInput(next)).toMatchObject({
       resume: pointer,
       history: { total: 2, gaps: 0 },
