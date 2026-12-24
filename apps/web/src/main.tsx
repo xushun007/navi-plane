@@ -2,6 +2,7 @@ import { type Capabilities, type Identity, type Session, session } from "@navi/p
 import { Activity, MessageSquare, PanelLeft, Plus, Search, UserRound } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { ArtifactWorkspace, useArtifactPanel } from "./ArtifactWorkspace";
 import { api } from "./api";
 import { Button } from "./Button";
 import { Chat } from "./Chat";
@@ -34,14 +35,30 @@ function App() {
         </Button>
       </div>
     );
-  return <Workspace actor={actor} />;
+  return (
+    <ArtifactWorkspace>
+      <Workspace actor={actor} />
+    </ArtifactWorkspace>
+  );
 }
 
 function Workspace({ actor }: { actor: Identity }) {
+  const panel = useArtifactPanel();
+  const closePanel = panel.close;
+  const [overlay, setOverlay] = useState(false);
   const local = actor.tenantId === "local";
   const [sessions, setSessions] = useState<Session[]>([]);
   const [active, setActive] = useState(activeSession());
   const [sidebar, showSidebar] = useState(innerWidth > 760);
+  useEffect(() => {
+    const compact = matchMedia("(max-width: 760px)");
+    function update() {
+      if (compact.matches) showSidebar(false);
+      setOverlay(false);
+    }
+    compact.addEventListener("change", update);
+    return () => compact.removeEventListener("change", update);
+  }, []);
   const [filter, setFilter] = useState("");
   const [details, toggle] = useState(false);
   const [online, setOnline] = useState<boolean>();
@@ -62,15 +79,23 @@ function Workspace({ actor }: { actor: Identity }) {
   useEffect(() => {
     refresh();
     const timer = setInterval(refresh, 15000);
+    return () => clearInterval(timer);
+  }, [refresh]);
+  useEffect(() => {
     function change() {
-      setActive(activeSession());
+      const next = activeSession();
+      if (next === active) return;
+      if (!closePanel()) {
+        history.replaceState(null, "", active ? `#${active}` : location.pathname);
+        return;
+      }
+      setActive(next);
     }
     window.addEventListener("hashchange", change);
     return () => {
-      clearInterval(timer);
       window.removeEventListener("hashchange", change);
     };
-  }, [refresh]);
+  }, [active, closePanel]);
   useEffect(() => {
     if (!details) return;
     function close(event: KeyboardEvent) {
@@ -91,6 +116,8 @@ function Workspace({ actor }: { actor: Identity }) {
     };
   }, [details]);
   function select(id: string) {
+    if (id !== active && !closePanel()) return;
+    setOverlay(false);
     toggle(false);
     setFilter("");
     location.hash = id;
@@ -104,13 +131,13 @@ function Workspace({ actor }: { actor: Identity }) {
   const title = current?.title || "新会话";
   return (
     <>
-      {sidebar && (
+      {(panel.visible ? overlay : sidebar) && (
         <>
           <button
             type="button"
             aria-label="关闭侧栏"
             className="mask"
-            onClick={() => showSidebar(false)}
+            onClick={() => (panel.visible ? setOverlay(false) : showSidebar(false))}
           />
           <aside>
             <div className="brand">
@@ -160,10 +187,19 @@ function Workspace({ actor }: { actor: Identity }) {
       )}
       <main>
         <header>
-          <Button variant="ghost" aria-label="切换侧栏" onClick={() => showSidebar(!sidebar)}>
+          <Button
+            variant="ghost"
+            aria-label="切换侧栏"
+            onClick={() => (panel.visible ? setOverlay(!overlay) : showSidebar(!sidebar))}
+          >
             <PanelLeft size={18} />
           </Button>
           <span>{title}</span>
+          {panel.minimized && (
+            <Button variant="outline" title={panel.minimized} onClick={panel.restore}>
+              返回文件
+            </Button>
+          )}
           <div className={online ? "online" : ""}>
             {online ? "服务在线" : online === false ? "连接失败" : "连接中"}
           </div>

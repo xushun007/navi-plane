@@ -1,0 +1,121 @@
+#root > .artifact-dialog {
+  position: relative;
+  inset: auto;
+  z-index: 1;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  flex: none;
+  border-radius: 0;
+  border-left: 1px solid var(--line);
+  box-shadow: -6px 0 24px #263b6410;
+  margin: 0;
+}
+#root > .artifact-dialog[data-modal="true"] {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  border: 0;
+}
+.artifact-dialog .artifact-heading {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 10px 12px;
+  min-height: 64px;
+}
+.artifact-heading strong {
+  min-width: 65px;
+  text-overflow: ellipsis;
+}
+.artifact-heading button,
+.artifact-heading a {
+  padding: 7px;
+}
+.artifact-divider {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 9px;
+  padding: 0;
+  cursor: col-resize;
+  touch-action: none;
+  z-index: 2;
+}
+.artifact-divider::after {
+  content: "";
+  display: block;
+  height: 44px;
+  width: 4px;
+  border-radius: 6px;
+  background: #ccd4e3;
+}
+.artifact-divider:hover::after,
+.artifact-divider:active::after {
+  background: var(--blue);
+}
+#root:has(> .artifact-dialog[open]) aside,
+#root:has(> .artifact-dialog[open]) .mask {
+  display: flex;
+  position: fixed;
+  inset: 0;
+  z-index: 4;
+}
+#root:has(> .artifact-dialog[open]) .mask {
+  background: #18203b44;
+  z-index: 3;
+}
+#root:has(> .artifact-dialog[open]) header {
+  padding-inline: 10px;
+  gap: 5px;
+}
+#root:has(> .artifact-dialog[open]) header div {
+  font-size: 0;
+  padding-right: 6px;
+}
+.artifact-live {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.artifact-live .sp-wrapper,
+.artifact-live .sp-editor {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+}
+.artifact-live .sp-code-editor {
+  height: 100%;
+  overflow: auto;
+}
+.artifact-live .cm-editor {
+  font-size: 14px;
+  line-height: 1.6;
+}
+.artifact-live .cm-scroller {
+  overflow: auto;
+}
+.artifact-livebar {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 9px 16px;
+  border-block: 1px solid var(--line);
+  background: #f7f9fc;
+  color: #52617b;
+  font-size: 12px;
+}
+.artifact-livebar button {
+  margin-left: auto;
+  color: #315fc6;
+}
+@media (max-height: 580px) {
+  .artifact-dialog[open] {
+    overflow-y: auto;
+  }
+  .artifact-live {
+    min-height: 300px;
+  }
+}

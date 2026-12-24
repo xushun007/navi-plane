@@ -6,7 +6,7 @@ import "./artifact.css";
 
 type Mode = "static" | "confirm" | "interactive" | "source";
 
-function StaticView({ source }: { source: string }) {
+export function StaticView({ source, compact = false }: { source: string; compact?: boolean }) {
   const [preview, setPreview] = useState<ReturnType<typeof staticPreview> | null>();
   useEffect(() => {
     let active = true;
@@ -25,11 +25,13 @@ function StaticView({ source }: { source: string }) {
   if (!preview) return <p role="alert">无法生成静态预览，请查看源码或下载原文件。</p>;
   return (
     <>
-      <div className="artifact-hint">
-        {!preview.visible ? "未检测到静态文本或图片，预览可能为空。 " : ""}
-        {preview.dynamic ? "包含脚本或 Canvas，静态模式下动态内容无法预览。 " : ""}
-        静态预览已禁用脚本、外部资源和链接。下载后请先检查源码。
-      </div>
+      {!compact && (
+        <div className="artifact-hint">
+          {!preview.visible ? "未检测到静态文本或图片，预览可能为空。 " : ""}
+          {preview.dynamic ? "包含脚本或 Canvas，静态模式下动态内容无法预览。 " : ""}
+          静态预览已禁用脚本、外部资源和链接。下载后请先检查源码。
+        </div>
+      )}
       <iframe title="HTML 静态预览" sandbox="" referrerPolicy="no-referrer" srcDoc={preview.html} />
     </>
   );

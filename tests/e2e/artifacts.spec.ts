@@ -235,11 +235,16 @@ test("compares concurrent HTML edits without dropping the draft", async ({ page 
     bytes: Buffer.byteLength(text),
     sha256: createHash("sha256").update(text).digest("hex"),
   }));
+  let busy = true;
   let count = 1;
   await page.route("**/files/*/versions", async (route) => {
     const req = route.request();
     files[0].id = req.url().split("/").at(-2) ?? "";
     if (req.method() === "POST") {
+      if (busy) {
+        busy = false;
+        return route.fulfill({ status: 409, json: { code: "SESSION_BUSY" } });
+      }
       if (count === 1) {
         count++;
         return route.fulfill({ status: 409 });
@@ -254,15 +259,92 @@ test("compares concurrent HTML edits without dropping the draft", async ({ page 
   await openSession(page, original);
   const dialog = page.getByRole("dialog");
   await dialog.getByText("编辑", { exact: true }).click();
-  const editor = dialog.getByLabel("编辑 HTML 源码");
-  await editor.fill(draft);
+  const editor = dialog.locator(".cm-content[contenteditable=true]");
+  await editor.focus();
+  await editor.press("ControlOrMeta+a");
+  await page.keyboard.insertText(draft);
   const save = dialog.getByRole("button", { name: "保存为新版" });
   await save.click();
-  await expect(editor).toHaveValue(draft);
+  await expect(dialog.getByRole("alert")).toContainText("会话正在执行");
+  await expect(editor).toHaveText(draft);
+  await expect(save).toBeEnabled();
+  await save.click();
+  await expect(editor).toHaveText(draft);
   await expect(dialog.getByLabel(/最新源码/)).toHaveValue(newer);
   await expect(save).toBeDisabled();
   await dialog.getByText("已对照，保留草稿").click();
   await save.click();
   await expect(dialog.getByLabel("文件版本")).toHaveValue("2");
   await expect(dialog.frameLocator("iframe").getByRole("heading")).toHaveText("合并结果");
+});
+
+test("resizes beside chat and keeps Sandpack drafts local across full-screen and compact layouts", async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const original = "<h1>原版</h1>";
+  const draft = '<h1>草稿</h1><script>document.querySelector("h1").textContent="已执行"</script>';
+  const external: string[] = [];
+  await context.route(/^https?:\/\/(?!127\.0\.0\.1:)/, (route) => {
+    external.push(route.request().url());
+    return route.abort();
+  });
+  await page.route("**/files/*/versions", (route) =>
+    route.fulfill({
+      json: [
+        {
+          id: route.request().url().split("/").at(-2),
+          name: "月报.html",
+          kind: "output",
+          bytes: Buffer.byteLength(original),
+          sha256: createHash("sha256").update(original).digest("hex"),
+        },
+      ],
+    }),
+  );
+  await openSession(page, original);
+  const dialog = page.getByRole("dialog");
+  const width = () => dialog.evaluate((element) => element.getBoundingClientRect().width);
+  const initial = await width();
+  expect(initial).toBeLessThan(800);
+  const chat = page.getByRole("textbox", { name: "输入消息" });
+  await chat.fill("继续对话");
+  const divider = dialog.getByRole("button", { name: "调整文件面板宽度" });
+  const box = await divider.boundingBox();
+  if (!box) throw new Error("Missing resize handle");
+  await page.mouse.move(box.x + 3, box.y + 90);
+  await page.mouse.down();
+  await page.mouse.move(box.x - 125, box.y + 90, { steps: 5 });
+  await page.mouse.up();
+  expect(await width()).toBeGreaterThan(initial + 100);
+  await divider.press("ArrowRight");
+  expect(await width()).toBeLessThan(initial + 110);
+  await dialog.getByText("编辑", { exact: true }).click();
+  const editor = dialog.locator(".cm-content[contenteditable=true]");
+  await expect(editor).toBeInViewport();
+  await editor.focus();
+  await editor.press("ControlOrMeta+a");
+  await page.keyboard.insertText(draft);
+  await expect(dialog.frameLocator("iframe").getByRole("heading")).toHaveText("草稿");
+  await expect(dialog.locator("iframe")).toHaveAttribute("sandbox", "");
+  await dialog.getByRole("button", { name: "收起预览" }).click();
+  await expect(dialog.locator("iframe")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "展开预览" }).click();
+  await dialog.getByRole("button", { name: "全屏" }).click();
+  expect(await width()).toBe(1280);
+  await dialog.getByRole("button", { name: "退出全屏" }).click();
+  await expect(chat).toHaveValue("继续对话");
+  page.once("dialog", (confirm) => confirm.dismiss());
+  await dialog.getByRole("button", { name: "关闭预览" }).click();
+  await expect(editor).toHaveText(draft);
+  await page.setViewportSize({ width: 390, height: 760 });
+  await expect.poll(width).toBe(390);
+  await dialog.getByRole("button", { name: "收起文件" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(chat).toHaveValue("继续对话");
+  await page.getByRole("button", { name: "返回文件" }).click();
+  await expect(editor).toHaveText(draft);
+  await expect(dialog.frameLocator("iframe").getByRole("heading")).toHaveText("草稿");
+  expect(external).toEqual([]);
 });

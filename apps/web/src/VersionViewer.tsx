@@ -1,11 +1,17 @@
-import { type FileInfo, htmlEdit, htmlVersions } from "@navi/protocol";
-import { Download, LoaderCircle, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { type FileInfo, htmlEdit, htmlVersions, submissionConflict } from "@navi/protocol";
+import { Download, LoaderCircle } from "lucide-react";
+import { useEffect, useLayoutEffect, useState } from "react";
+import { ArtifactPanel, type PanelProps } from "./ArtifactPanel";
 import { ArtifactPreview } from "./ArtifactPreview";
+import type { ArtifactSelection } from "./ArtifactWorkspace";
+import { LiveEditor } from "./LiveEditor";
 import "./versions.css";
 
-type Props = { file: FileInfo; href: string; close: () => void };
+type Props = PanelProps & {
+  file: FileInfo;
+  href: string;
+  select: (value: ArtifactSelection | null) => void;
+};
 const network = { redirect: "error", mode: "same-origin", cache: "no-store" } as const;
 
 async function readSource(file: FileInfo, href: string, signal: AbortSignal) {
@@ -21,8 +27,7 @@ async function readSource(file: FileInfo, href: string, signal: AbortSignal) {
   return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 }
 
-export function VersionViewer({ file, href, close }: Props) {
-  const dialog = useRef<HTMLDialogElement>(null);
+export function VersionViewer({ file, href, select, ...panel }: Props) {
   const [history, setHistory] = useState<FileInfo[]>();
   const [offline, setOffline] = useState(false);
   const [index, setIndex] = useState(0);
@@ -36,14 +41,26 @@ export function VersionViewer({ file, href, close }: Props) {
   const latest = history?.at(-1);
   const url = href.slice(0, href.lastIndexOf("/") + 1) + selected.id;
   const dirty = draft !== undefined && draft !== source;
-  const path = `${href}/versions`;
+  const fileId = file.originalId ?? file.id;
+  const path = `${href.slice(0, href.lastIndexOf("/") + 1)}${fileId}/versions`;
   const past = selected.id !== latest?.id;
 
-  useEffect(() => {
-    const element = dialog.current;
-    element?.showModal();
-    return () => element?.close();
-  }, []);
+  useLayoutEffect(() => {
+    select(
+      typeof source === "string" && !offline
+        ? {
+            file: selected,
+            fileId,
+            baseId: selected.id,
+            href: url,
+            version: index + 1,
+            dirty,
+            latest: !past && !conflict,
+            saving,
+          }
+        : null,
+    );
+  }, [select, source, offline, selected, fileId, url, index, dirty, past, conflict, saving]);
   useEffect(() => {
     if (!dirty) return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
@@ -58,7 +75,10 @@ export function VersionViewer({ file, href, close }: Props) {
       const res = await fetch(path, { ...network, signal });
       if (!res.ok) throw new Error("History unavailable");
       const list = htmlVersions.parse(await res.json());
-      if (list[0]?.id !== file.id || list[0].sha256 !== file.sha256)
+      if (
+        list[0]?.id !== fileId ||
+        list.find((item) => item.id === file.id)?.sha256 !== file.sha256
+      )
         throw new Error("Invalid original");
       if (!controller.signal.aborted) {
         setHistory(list);
@@ -71,7 +91,7 @@ export function VersionViewer({ file, href, close }: Props) {
       setHistory([file]);
     });
     return () => controller.abort();
-  }, [history, path, file]);
+  }, [history, path, file, fileId]);
   useEffect(() => {
     if (!history || source !== undefined) return;
     const controller = new AbortController();
@@ -113,6 +133,11 @@ export function VersionViewer({ file, href, close }: Props) {
         body: JSON.stringify(edit.data),
       });
       if (response.status === 409) {
+        const reason = submissionConflict.safeParse(await response.json().catch(() => null));
+        if (reason.data?.code === "SESSION_BUSY") {
+          setError("会话正在执行，草稿已保留。请在本轮结束后重试保存。");
+          return;
+        }
         setError("已有更新版本。正在读取最新源码…");
         setPreview(false);
         const signal = AbortSignal.timeout(15000);
@@ -120,7 +145,7 @@ export function VersionViewer({ file, href, close }: Props) {
         if (!refreshed.ok) throw new Error("History unavailable");
         const files = htmlVersions.parse(await refreshed.json());
         const current = files.at(-1);
-        if (!current || files[0]?.id !== file.id) throw new Error("Missing latest version");
+        if (!current || files[0]?.id !== fileId) throw new Error("Missing latest version");
         const text = await readSource(
           current,
           href.slice(0, href.lastIndexOf("/") + 1) + current.id,
@@ -146,70 +171,55 @@ export function VersionViewer({ file, href, close }: Props) {
     }
   }
 
-  return createPortal(
-    <dialog
-      ref={dialog}
-      className="artifact-dialog"
-      aria-label={file.name}
-      onCancel={(event) => {
-        event.preventDefault();
-        if (leave()) close();
-      }}
-    >
-      <div className="artifact-tools">
-        <strong title={file.name}>{file.name}</strong>
-        {history && !offline && (
-          <select
-            aria-label="文件版本"
-            disabled={saving}
-            value={index}
-            onChange={(event) => {
-              if (leave()) {
-                setIndex(Number(event.target.value));
-                setSource(undefined);
-              }
-            }}
-          >
-            {history.map((item, i) => (
-              <option key={item.id} value={i}>
-                v{i + 1}
-                {i === 0 ? " · 原始" : i === history.length - 1 ? " · 最新" : ""}
-              </option>
-            ))}
-          </select>
-        )}
-        {typeof source === "string" && !offline && draft === undefined && (
-          <>
-            {past && (
-              <button type="button" disabled={saving} onClick={() => save(source)}>
-                恢复为新版
+  return (
+    <ArtifactPanel
+      {...panel}
+      title={file.name}
+      controls={
+        <>
+          {history && !offline && (
+            <select
+              aria-label="文件版本"
+              disabled={saving}
+              value={index}
+              onChange={(event) => {
+                if (leave()) {
+                  setIndex(Number(event.target.value));
+                  setSource(undefined);
+                }
+              }}
+            >
+              {history.map((item, i) => (
+                <option key={item.id} value={i}>
+                  v{i + 1}
+                  {i === 0 ? " · 原始" : i === history.length - 1 ? " · 最新" : ""}
+                </option>
+              ))}
+            </select>
+          )}
+          {typeof source === "string" && !offline && draft === undefined && (
+            <>
+              {past && (
+                <button type="button" disabled={saving} onClick={() => save(source)}>
+                  恢复为新版
+                </button>
+              )}
+              <button type="button" disabled={saving} onClick={() => setDraft(source)}>
+                编辑
               </button>
-            )}
-            <button type="button" disabled={saving} onClick={() => setDraft(source)}>
-              编辑
-            </button>
-          </>
-        )}
-        <a
-          href={url}
-          download={file.name}
-          aria-label={index ? "下载此版本" : "下载原文件"}
-          title="下载已保存版本"
-        >
-          <Download size={18} />
-        </a>
-        <button
-          type="button"
-          disabled={saving}
-          onClick={() => {
-            if (leave()) close();
-          }}
-          aria-label="关闭预览"
-          title="关闭预览"
-        >
-          <X size={19} />
-        </button>
-      </div>
+            </>
+          )}
+          <a
+            href={url}
+            download={file.name}
+            aria-label={index ? "下载此版本" : "下载原文件"}
+            title="下载已保存版本"
+          >
+            <Download size={18} />
+          </a>
+        </>
+      }
+    >
       {offline && (
         <div className="artifact-hint">
           版本记录不可用，当前仅显示原文件。
@@ -279,21 +289,11 @@ export function VersionViewer({ file, href, close }: Props) {
             重试
           </button>
         </p>
-      ) : draft !== undefined && !preview ? (
-        <textarea
-          className="revision-editor"
-          aria-label="编辑 HTML 源码"
-          value={draft}
-          readOnly={saving}
-          onChange={(event) => setDraft(event.target.value)}
-          spellCheck={false}
-          autoCapitalize="off"
-          autoCorrect="off"
-        />
+      ) : panel.minimized ? null : draft !== undefined && !preview ? (
+        <LiveEditor draft={draft} readOnly={saving} change={setDraft} />
       ) : (
         <ArtifactPreview key={selected.id} source={draft ?? source} />
       )}
-    </dialog>,
-    document.body,
+    </ArtifactPanel>
   );
 }
