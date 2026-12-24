@@ -127,6 +127,47 @@ describe.skipIf(!url)("PostgreSQL run leases", () => {
     expect((await store.loadInput(last))?.history).toMatchObject({ gaps: 2, total: 3 });
     await store.cancelRun(localPrincipal, last.id);
   });
+  it("locks the session before completing a normal SDK run racing the next submit", async () => {
+    const id = await submit();
+    const lease = await store.claim(id);
+    if (!lease) throw new Error("Missing lease");
+    const sdkId = randomUUID();
+    const [{ sessionId }] = await sql`SELECT "sessionId" FROM runs WHERE id=${id}`;
+    let publication: ReturnType<typeof store.succeed> | undefined;
+    let submission: ReturnType<typeof store.submit> | undefined;
+    const available = await sql.begin(async (tx) => {
+      await tx`SELECT id FROM sessions WHERE id=${sessionId} FOR UPDATE`;
+      const waitForBlock = async (count: number) => {
+        await expect
+          .poll(
+            async () => {
+              const [row] = await sql`SELECT count(*)::int AS n FROM pg_stat_activity
+            WHERE datname=current_database() AND cardinality(pg_blocking_pids(pid))>0`;
+              return row.n;
+            },
+            { timeout: 3000 },
+          )
+          .toBeGreaterThanOrEqual(count);
+      };
+      publication = store.succeed(lease, sdkId, undefined, [
+        { name: "result.md", content: "done" },
+      ]);
+      await waitForBlock(1);
+      submission = store.submit(localPrincipal, sessionId, "next", randomUUID());
+      await waitForBlock(2);
+      // While blocked on Session, neither writer should already hold Run.
+      return (await tx`SELECT id FROM runs WHERE id=${id} FOR UPDATE SKIP LOCKED`).length;
+    });
+    expect(await publication).toBe(true);
+    const next = await submission;
+    if (next && typeof next !== "string") await store.cancelRun(localPrincipal, next.data.id);
+    else expect(next).toBe("SESSION_BUSY");
+    expect(available).toBe(1);
+    expect((await store.getRun(localPrincipal, id))?.status).toBe("SUCCEEDED");
+    const [session] = await sql`SELECT sdk_id FROM sessions WHERE id=${sessionId}`;
+    expect(session.sdk_id).toBe(sdkId);
+  });
+
   it("rejects dispatch after cancellation", async () => {
     const id = await submit();
     const lease = await store.claim(id);

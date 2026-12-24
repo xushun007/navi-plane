@@ -384,10 +384,11 @@ export async function succeed(
   return db.transaction(async (tx) => {
     // Use the same session -> original file lock order as submission.
     const [bound] = await tx.execute(sql`SELECT r.artifact,s.id,s.tenant_id,s.owner_id FROM
-      (SELECT "sessionId",artifact FROM runs WHERE ${owned(lease)} AND artifact IS NOT NULL) r
+      (SELECT "sessionId",artifact FROM runs WHERE ${owned(lease)}) r
       JOIN sessions s ON s.id=r."sessionId" FOR UPDATE OF s`);
     let revision: { original: string; version: number; file: FileInfo } | undefined;
-    if (bound) {
+    if (!bound) return false;
+    if (bound.artifact != null) {
       const { fileId, baseId } = artifactRef.parse(bound.artifact);
       const actor = { tenantId: String(bound.tenant_id), ownerId: String(bound.owner_id) };
       const chain = await htmlHistory(tx, actor, String(bound.id), fileId, true);
