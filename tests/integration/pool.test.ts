@@ -250,6 +250,20 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
           }),
         );
       }
+      const html = await turn(two, "html-file-request");
+      expect(requests.find((raw) => raw.includes("html-file-request"))).toContain(
+        "self-contained .html",
+      );
+      const output = html.files.find((file) => file.kind === "output");
+      if (!output) throw new Error("HTML output missing from persisted history");
+      expect(output.name).toBe("report.html");
+      const download = (id: string) => fetch(`${base}/sessions/${id}/files/${output.id}`);
+      const file = await download(two);
+      expect(file.headers.get("content-type")).toBe("application/octet-stream");
+      expect(file.headers.get("content-disposition")).toContain("attachment");
+      expect(file.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(await file.text()).toBe("<!doctype html><h1>月报 42</h1>");
+      expect((await download(one)).status).toBe(404);
       for (const secret of [
         env.AGENT_TOKEN,
         env.MODEL_API_KEY,
@@ -257,6 +271,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         "file-request",
         "provider-summary",
         "report.md",
+        "report.html",
       ]) {
         expect((logs + exported.join("")).includes(secret)).toBe(false);
       }

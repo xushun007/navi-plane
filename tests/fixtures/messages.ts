@@ -40,7 +40,11 @@ export function messagesFixture(beforeReply?: (index: number) => Promise<void>) 
         index: 0,
         delta: {
           type: "input_json_delta",
-          partial_json: JSON.stringify({ name: "report.md", content: "hello world" }),
+          partial_json: JSON.stringify(
+            raw.includes("html-file-request")
+              ? { name: "report.html", content: "<!doctype html><h1>月报 42</h1>" }
+              : { name: "report.md", content: "hello world" },
+          ),
         },
       });
       event("content_block_stop", { index: 0 });

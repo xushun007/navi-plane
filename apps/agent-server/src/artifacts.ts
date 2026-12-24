@@ -9,7 +9,7 @@ export function fileTool(signal: AbortSignal) {
     tools: [
       tool(
         "save_file",
-        "Create a downloadable UTF-8 .md, .txt, .csv or .json file in this reply. Supply a plain filename and the full file content.",
+        "Create a downloadable UTF-8 .md, .txt, .csv, .json or .html file in this reply. Supply a plain filename and the full file content.",
         artifact.shape,
         async (args) => {
           const parsed = artifact.safeParse(args);
