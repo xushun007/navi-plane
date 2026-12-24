@@ -28,7 +28,7 @@ T09 的排队任务等待容量时可能经历多次领取和释放，fence 会�
 
 | 编号 | 结论 | 证据与范围 |
 | --- | --- | --- |
-| T01 | 部分覆盖 | [对话测试](../tests/e2e/chat.spec.ts) 和 [事件测试](../apps/control-plane/src/events.test.ts) 验证内置 Agent 的会话、Run、事件和历史查询。未验证自定义 Agent 注册 |
+| T01 | 配置式注册已覆盖 | [对话测试](../tests/e2e/chat.spec.ts) 和 [事件测试](../apps/control-plane/src/events.test.ts) 验证内置 Agent 的会话、Run、事件和历史查询。[注册测试](../tests/integration/agents.test.ts) 覆盖配置式 Agent 注册、路由与工具权限 |
 | T02 | 通过 | [SDK 测试](../tests/unit/sdk.test.ts) 使用已安装的 Claude Agent SDK 和本地 Messages 服务检查第二轮请求中的历史 |
 | T03 | 通过 | [实例池测试](../tests/integration/pool.test.ts) 核对两个并发会话在不同 Runtime 使用的 SDK 工作目录。测试程序并行写入同名文件，内容互不影响 |
 | T04 | 通过 | [实例池测试](../tests/integration/pool.test.ts) 同键并发 6 次仅产生一个 Run 和一次模型请求。[重试测试](../tests/e2e/idempotency.spec.ts) 覆盖响应丢失和刷新 |
