@@ -1,4 +1,5 @@
 import {
+  type ArtifactRef,
   capabilities,
   identity,
   type Run,
@@ -9,12 +10,14 @@ import {
   type Upload,
 } from "@navi/protocol";
 
+export class StaleVersion extends Error {}
 export class StaleContinuation extends Error {}
 
 async function request(path: string, init?: RequestInit): Promise<unknown> {
   const response = await fetch(`/v1/${path}`, init);
   if (response.status === 409) {
     const body = submissionConflict.parse(await response.json());
+    if (body.code === "STALE_VERSION") throw new StaleVersion();
     if (body.code === "STALE_CONTINUATION") throw new StaleContinuation();
     throw new Error(
       body.code === "KEY_CONFLICT"
@@ -45,9 +48,12 @@ export const api = {
     files: Upload[],
     key: string,
     continueFrom?: string,
+    artifact?: ArtifactRef,
   ) => {
     const path = id ? `sessions/${id}/runs` : "runs";
-    const body = JSON.stringify(id ? { text, files, continueFrom } : { ref, text, files });
+    const body = JSON.stringify(
+      id ? { text, files, continueFrom, artifact } : { ref, text, files },
+    );
     const post = () =>
       request(path, {
         method: "POST",

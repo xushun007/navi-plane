@@ -1,6 +1,6 @@
 import { MessagePrimitive } from "@assistant-ui/react";
 import type { Run } from "@navi/protocol";
-import { CheckCircle2, LoaderCircle } from "lucide-react";
+import { CheckCircle2, FileCode2, LoaderCircle } from "lucide-react";
 import { memo } from "react";
 import { Actions, type Rate, Recovery } from "./Actions";
 import { Files, Steps } from "./Files";
@@ -23,6 +23,15 @@ export const Message = memo(function Message({
   if (!run)
     return (
       <MessagePrimitive.Root className="user">
+        {userRun?.artifact && (
+          <a
+            className="artifact-link"
+            href={`/v1/sessions/${userRun.sessionId}/files/${userRun.artifact.baseId}`}
+            download
+          >
+            <FileCode2 size={15} /> 下载本轮引用的 HTML 版本
+          </a>
+        )}
         {userRun && <Files run={userRun} kind="input" />}
         <div className="content">
           <MessagePrimitive.Parts />

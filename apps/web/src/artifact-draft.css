@@ -1,0 +1,46 @@
+.artifact-input {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+  padding: 10px 12px;
+  border: 1px solid #dce5f6;
+  background: #f6f9ff;
+  color: #28477e;
+  border-radius: 14px;
+  font-size: 13px;
+}
+.artifact-input div {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  gap: 3px;
+}
+.artifact-input [role="status"] {
+  font-size: 12px;
+  color: #526482;
+}
+.artifact-input button,
+.artifact-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #2353c7;
+  font-size: 13px;
+  padding: 5px;
+  border-radius: 7px;
+}
+.artifact-input button {
+  flex: none;
+}
+.artifact-link {
+  overflow-wrap: anywhere;
+}
+.artifact-input button:disabled {
+  color: #677794;
+}
+.artifact-input button:enabled:hover,
+.artifact-link:hover {
+  background: #e5eeff;
+}

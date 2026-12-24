@@ -1,7 +1,8 @@
 import { type ThreadMessageLike, useExternalStoreRuntime } from "@assistant-ui/react";
 import { applyRunEvent, fileError, maxFiles, type Run, runEvent, totalLimit } from "@navi/protocol";
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
-import { api, StaleContinuation } from "./api";
+import type { ArtifactDraft } from "./ArtifactDraft";
+import { api, StaleContinuation, StaleVersion } from "./api";
 import { attachments, encode } from "./Files";
 import { acknowledge, submissionKey, unconfirmed } from "./submission";
 export const labels = {
@@ -31,6 +32,7 @@ export function useChat(
   choice: string | null,
   available: boolean,
   onSent: (id: string) => void,
+  draft: ArtifactDraft,
 ) {
   const [runs, setRuns] = useState<Run[]>([]);
   const sending = useRef(false);
@@ -112,6 +114,7 @@ export function useChat(
   async function send(text: string, files: File[] = [], continueFrom?: string) {
     if (sending.current || !available || pending || running || (!text.trim() && !files.length))
       return;
+    const artifact = draft.reference?.artifact;
     sending.current = true;
     setPending(true);
     setError("");
@@ -125,9 +128,10 @@ export function useChat(
       }
       const payload = await Promise.all(files.map(encode));
       const message = text.trim() || "请分析附件";
-      key = await submissionKey(pendingId, choice, message, payload, continueFrom);
-      const item = await api.send(id, choice, message, payload, key, continueFrom);
+      key = await submissionKey(pendingId, choice, message, payload, continueFrom, artifact);
+      const item = await api.send(id, choice, message, payload, key, continueFrom, artifact);
       acknowledge(pendingId, key);
+      if (artifact) draft.clear();
       setRuns((prev) => (prev.some((r) => r.id === item.id) ? prev : [...prev, item]));
       onSent(item.sessionId);
     } catch (e) {
@@ -145,6 +149,11 @@ export function useChat(
       if (!continueFrom) {
         runtime.thread.composer.setText(text);
         for (const file of files) await runtime.thread.composer.addAttachment(file);
+      }
+      if (e instanceof StaleVersion && key) {
+        acknowledge(pendingId, key);
+        draft.reject();
+        return;
       }
       setError(
         e instanceof TypeError || e instanceof DOMException
@@ -186,10 +195,10 @@ export function useChat(
   });
 
   function recover() {
-    if (!latest || sending.current || !available || pending || running) return;
+    if (!latest || draft.reference || sending.current || !available || pending || running) return;
     const composer = runtime.thread.composer;
-    const draft = composer.getState();
-    if (draft.text || draft.attachments.length) return;
+    const input = composer.getState();
+    if (input.text || input.attachments.length) return;
     if (latest.status === "INTERRUPTED") {
       void send("继续", [], latest.id);
     } else if (latest.status === "FAILED" || latest.status === "CANCELLED") {
