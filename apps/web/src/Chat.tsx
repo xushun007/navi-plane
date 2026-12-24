@@ -205,8 +205,10 @@ export function Chat({ id, pendingId, details, onSent, target, configured }: Pro
               {selected.agent.description && !id && <span>{selected.agent.description}</span>}
               <span>
                 {selected.model} ·{" "}
-                {selected.agent.tools.includes("save_file") ? "可生成文件" : "仅文本回复"} · 版本{" "}
-                {selected.ref.slice(0, 8)}
+                {selected.agent.tools
+                  .map((tool) => (tool === "bash" ? "虚拟 Bash" : "可生成文件"))
+                  .join("、") || "仅文本回复"}{" "}
+                · 版本 {selected.ref.slice(0, 8)}
               </span>
             </div>
           )}

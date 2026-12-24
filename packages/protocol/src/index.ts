@@ -16,7 +16,10 @@ export const agentProfile = z.object({
   id: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/),
   name: z.string().trim().min(1).max(64),
   description: z.string().trim().max(240),
-  tools: z.array(z.literal("save_file")).max(1),
+  tools: z
+    .array(z.enum(["save_file", "bash"]))
+    .max(2)
+    .refine((items) => new Set(items).size === items.length),
 });
 const modelTarget = z.object({ model: z.string().min(1), ref: z.string().length(64) });
 export const target = modelTarget.extend({ agent: agentProfile.optional() }).nullable();

@@ -1,0 +1,99 @@
+// One disposable interpreter per invocation. Never mount the real workspace.
+import { Bash } from "just-bash";
+
+let input = "";
+process.stdin.setEncoding("utf8");
+for await (const chunk of process.stdin) input += chunk;
+const { command, files, directories, attachments } = JSON.parse(input) as {
+  command: string;
+  files: [string, string][];
+  directories: string[];
+  attachments: [string, string][];
+};
+const shell = new Bash({
+  cwd: "/work",
+  commands: [
+    "echo",
+    "cat",
+    "printf",
+    "ls",
+    "mkdir",
+    "rmdir",
+    "touch",
+    "rm",
+    "cp",
+    "mv",
+    "pwd",
+    "head",
+    "tail",
+    "wc",
+    "stat",
+    "grep",
+    "rg",
+    "sed",
+    "awk",
+    "sort",
+    "uniq",
+    "cut",
+    "paste",
+    "tr",
+    "rev",
+    "nl",
+    "column",
+    "join",
+    "tee",
+    "find",
+    "basename",
+    "dirname",
+    "tree",
+    "du",
+    "env",
+    "true",
+    "false",
+    "bash",
+    "sh",
+    "jq",
+    "base64",
+    "diff",
+    "date",
+    "seq",
+    "expr",
+    "sha256sum",
+    "which",
+    "xargs",
+  ],
+  executionLimits: {
+    maxExecutionTimeMs: 8000,
+    maxCommandCount: 5000,
+    maxLoopIterations: 5000,
+    maxOutputSize: 65536,
+    maxFileSystemBytes: 8388608,
+    maxLiveBytes: 33554432,
+    maxStringLength: 1048576,
+    maxArrayElements: 20000,
+  },
+});
+for (const path of directories) await shell.fs.mkdir(path, { recursive: true });
+for (const [path, bytes] of files) await shell.fs.writeFile(path, Buffer.from(bytes, "base64"));
+for (const [name, text] of attachments) await shell.fs.writeFile(`/input/${name}`, text);
+const { stdout, stderr, exitCode } = await shell.exec(command);
+const next = { files: [] as [string, string][], directories: [] as string[] };
+let bytes = 0;
+for (const path of shell.fs.getAllPaths()) {
+  if (!path.startsWith("/work/")) continue;
+  if (next.files.length + next.directories.length >= 256 || path.length > 512)
+    throw Error("File limit");
+  const stat = await shell.fs.lstat(path);
+  if (stat.isDirectory) next.directories.push(path);
+  else if (stat.isFile) {
+    const data = await shell.fs.readFileBuffer(path);
+    bytes += data.byteLength;
+    if (bytes > 2097152) throw Error("Storage limit");
+    next.files.push([path, Buffer.from(data).toString("base64")]);
+  } else throw Error("Unsupported file");
+}
+const clip = (value: string) =>
+  value.length > 8192 ? `${value.slice(0, 8192)}\n[truncated]` : value;
+process.stdout.write(
+  JSON.stringify({ state: next, stdout: clip(stdout), stderr: clip(stderr), exitCode }),
+);

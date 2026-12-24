@@ -124,7 +124,7 @@ export function Files({ run, kind }: { run: Run; kind: "input" | "output" }) {
     </div>
   );
 }
-const tools = { extract: "解析附件", save: "生成文件", calculate: "计算" };
+const tools = { extract: "解析附件", save: "生成文件", calculate: "计算", bash: "执行 Bash" };
 const failures = {
   event_too_large: "单条响应事件超过传输上限，已保留此前的内容。请尝试分段生成。",
   idle_timeout: "长时间未收到新的生成内容，已保留你的问题和已收到的输出。可以发送“继续”接着处理。",

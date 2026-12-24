@@ -25,7 +25,7 @@ NAVI_AGENTS='[{"id":"editor","name":"文字编辑","description":"润色草稿�
 | `name` / `description` | 公开显示名和可选说明，分别最多 64 和 240 字符 |
 | `model` | 该模型服务支持的模型名，1–128 字符。只有与 `MODEL_NAME` 一致时才沿用 `MODEL_PRICING` |
 | `instructions` | 受信任的系统指令，1–16000 字符，在基础规则之后提供给模型 |
-| `tools` | 默认 `[]`，不注册文件 MCP。仅 `["save_file"]` 启用文件工具。两种模式都允许读取上传附件 |
+| `tools` | 默认 `[]`。按需组合 `save_file` 和 `bash`，禁止重复。各模式都能读取上传附件 |
 
 未设置、空字符串或 `[]` 保留原有演示和默认模型行为。单实例最多 64 个定义。重复 ID、未知字段、非法工具或缺少有效的服务地址及凭证会使已配置自定义 Agent 的实例拒绝启动。指令会发送给模型，可能被模型复述，请勿将凭证写入任何 Agent 字段。此选项控制单个 Agent 的可用工具，默认模型仍保留文件工具。
 
@@ -40,3 +40,17 @@ NAVI_AGENTS='[{"id":"editor","name":"文字编辑","description":"润色草稿�
 ## 离线验证
 
 `pnpm exec vitest run tests/unit/config.test.ts tests/unit/registry.test.ts` 检查配置和路由。在专用测试库设置 `NAVI_TEST_DATABASE_URL` 后运行 `pnpm exec vitest run tests/integration/agents.test.ts`。该测试启动两个 Agent Server，使用已安装的 Claude Agent SDK 向本地 Messages 服务发送请求，检查实际工具、指令、路由和会话绑定。前端用例位于 [agents.spec.ts](../tests/e2e/agents.spec.ts)。
+
+## Bash 工作台
+
+在 `NAVI_AGENTS` 数组内加入以下定义并替换模型名。保存后新建会话选择「Bash 工作台」。默认模型与已有会话不会自动获得 Bash 权限。
+
+```json
+{"id":"bash-workspace","name":"Bash 工作台","description":"在虚拟文件系统处理附件和数据","model":"default-model","instructions":"调用 bash 执行计算并核实结果。","tools":["bash","save_file"]}
+```
+
+试着发送「用 Bash 计算 1 到 100 的和，保存在 total.txt」，下一轮发送「读取 total.txt 并加 7」。可以上传 CSV，用 `awk` 处理 `/input` 内的提取文本。要下载文件，需让模型另外调用 `save_file`。
+
+- 使用 [just-bash](https://github.com/vercel-labs/just-bash) 的内存文件系统。每条命令在独立的 Node 权限受限子进程执行，默认从 `/work` 开始。支持管道、重定向、grep、rg、awk、jq 等。不提供宿主文件、联网、任意程序、Python 或包管理器。
+- 当前命令退出码为零才保留 `/work` 的文件内容和目录，整个 Run 成功后随会话快照发布。环境变量、当前目录、权限元数据与 `/input` 不跨命令保存。附件按当前轮重新载入。工具调用和输出会进入模型上下文与 SDK 会话，避免提交凭证。
+- 每条命令限 16000 字符，解释器预算 8 秒，子进程上限 12 秒。标准输出和错误各保留前 8192 个字符。累计持久化最多 256 个文件及目录，文件总计 2 MiB。解释器和 Node 权限限制不能代替面向不可信租户的容器隔离。

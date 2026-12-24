@@ -2,6 +2,8 @@ packages:
   - apps/*
   - packages/*
 allowBuilds:
+  '@mongodb-js/zstd': false
   esbuild: true
+  node-liblzma: false
 overrides:
   '@opentelemetry/api': 1.9.0

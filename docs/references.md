@@ -57,3 +57,14 @@
 - 分别测试用户主动停止、网络重连、Agent 进程丢失和执行超时。刷新网页应能看到已提交输出和真实终态。
 - 用本地 Messages 服务核对 SDK 的请求正文，确认历史补充仅出现一次。
 - 在模拟时钟下验证长时间有效输出不会触发空闲超时，显式总预算和手动取消仍然生效。
+
+## 本地浅克隆
+
+以下目录位于同级 `navi-plane-references/`，使用 `git clone --depth 1` 获取。运行时依赖由 pnpm 锁文件管理。
+
+| 仓库 | 提交 | 用途 |
+| --- | --- | --- |
+| [vercel-labs/just-bash](https://github.com/vercel-labs/just-bash) | `d24d395cb311` | 集成内存 Bash、命令选择和执行预算 |
+| [anthropic-experimental/sandbox-runtime](https://github.com/anthropic-experimental/sandbox-runtime) | `47408b199409` | 核对系统命令的文件与网络权限边界 |
+| [codesandbox/sandpack](https://github.com/codesandbox/sandpack) | `7d60a4334980` | 集成编辑器，核对打包器与客户端生命周期 |
+| [vercel/chatbot](https://github.com/vercel/chatbot) | `a8989b522fa3` | 参考对话分栏、文档版本与编辑状态 |
