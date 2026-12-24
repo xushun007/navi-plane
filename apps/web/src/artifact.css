@@ -26,6 +26,7 @@
   font-size: 13px;
   white-space: nowrap;
 }
+.artifact-card .html-original,
 .artifact-card a,
 .artifact-tools :is(button, a) {
   flex: none;

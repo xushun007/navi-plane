@@ -1,9 +1,9 @@
-import type { FileInfo } from "@navi/protocol";
 import { Download, FolderCode, LoaderCircle } from "lucide-react";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { ArtifactPanel, type PanelProps } from "./ArtifactPanel";
 import { ArtifactPreview } from "./ArtifactPreview";
 import { useArtifactPanel } from "./ArtifactWorkspace";
+import type { WebProject } from "./projectEntry";
 import { readSource } from "./readSource";
 import "./project.css";
 
@@ -11,40 +11,33 @@ const SourceTabs = lazy(async () => ({
   default: (await import("./SandpackProject")).SandpackProject,
 }));
 type Sources = Record<string, string>;
-type Project = { file: FileInfo; href: string; project: FileInfo[] };
+
 type Loaded = { files: Sources; archive: string; source?: string; warning?: string };
 
-export function ProjectCard({ files, sessionId }: { files: FileInfo[]; sessionId: string }) {
+export function ProjectCard({ document }: { document: WebProject }) {
   const { open } = useArtifactPanel();
-  const project = files.filter(
-    (f) => f.kind === "output" && /\.(html|css|js|jsx|tsx|ts|mjs|json)$/i.test(f.name),
-  );
-  const react = project.find((f) => /^main\.[jt]sx$/.test(f.name));
-  const entry =
-    react ??
-    project.find((f) => /^index\.html$/i.test(f.name)) ??
-    project.find((f) => /\.html$/i.test(f.name));
-  if (!entry || (!react && !project.some((f) => /\.(css|m?js)$/i.test(f.name)))) return null;
+  const react = /\.[jt]sx$/i.test(document.file.name);
   return (
     <button
       type="button"
       className="project-card"
       aria-haspopup="dialog"
-      onClick={() =>
-        open({ file: entry, href: `/v1/sessions/${sessionId}/files/${entry.id}`, project })
-      }
+      onClick={() => open(document)}
     >
       <FolderCode size={22} />
       <span>
         <strong>{react ? "React" : "网页"}项目</strong>
-        <small>{project.length} 个文件 · 本轮快照</small>
+        <small>{document.project.length} 个文件 · 本轮快照</small>
       </span>
       预览项目
     </button>
   );
 }
 
-async function loadProject({ file, href, project }: Project, signal: AbortSignal): Promise<Loaded> {
+async function loadProject(
+  { file, href, project }: WebProject,
+  signal: AbortSignal,
+): Promise<Loaded> {
   const base = href.slice(0, href.lastIndexOf("/") + 1);
   const entries = await Promise.all(
     project.map(async (f) => [f.name, await readSource(f, base + f.id, signal)] as const),
@@ -68,9 +61,15 @@ async function loadProject({ file, href, project }: Project, signal: AbortSignal
   return { files, archive, source, warning };
 }
 
-export function ProjectViewer({ file, href, project, ...panel }: Project & PanelProps) {
+export function ProjectViewer({
+  file,
+  href,
+  project,
+  sourceFile,
+  ...panel
+}: WebProject & PanelProps & { sourceFile?: string }) {
   const [loaded, setLoaded] = useState<Loaded | null>();
-  const [code, showCode] = useState(false);
+  const [code, showCode] = useState(!!sourceFile);
   const [attempt, retry] = useState({ file, href, project });
   useEffect(() => {
     const controller = new AbortController();
@@ -139,8 +138,9 @@ export function ProjectViewer({ file, href, project, ...panel }: Project & Panel
         <>
           <div className="artifact-hint">
             本轮生成的 {project.length} 个文件 · 入口 <bdi>{file.name}</bdi> · 不包含后续单文件编辑
-            {loaded.source &&
-              /\.[jt]sx$/.test(file.name) &&
+            {!code &&
+              loaded.source &&
+              /\.[jt]sx$/i.test(file.name) &&
               " · 请点击「运行交互预览」启动 React 应用"}
           </div>
           {loaded.warning && (
@@ -151,7 +151,7 @@ export function ProjectViewer({ file, href, project, ...panel }: Project & Panel
           {!panel.minimized &&
             (code || !source ? (
               <Suspense fallback={<p role="status">正在加载项目源码…</p>}>
-                <SourceTabs files={loaded.files} />
+                <SourceTabs files={loaded.files} sourceFile={sourceFile} />
               </Suspense>
             ) : (
               <ArtifactPreview source={source} />
