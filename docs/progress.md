@@ -7,7 +7,7 @@
 | M1–M2 | 本地 Web、双服务、真实 Claude Agent SDK 配合本地 Messages 服务续接会话 | 容器部署回归 |
 | M3 | PostgreSQL 队列、租约、幂等、SSE 恢复、强杀与排空 | 跨主机部署验证 |
 | M4 | [本地多用户授权](identity.md)、SDK 目录检查、跨实例文件恢复、进程回收、Office 限额、结构化日志、追踪跳转和[旧实例写入隔离](workspace.md) | 跨主机快照清理验证 |
-| M5 | [Agent 注册](agents.md)、[交互式 HTML 与版本管理](artifacts.md) | 真实场景 PoC 与部署验收 |
+| M5 | [Agent 注册](agents.md)、[交互式 HTML、版本管理与多文件项目预览](artifacts.md) | 真实场景 PoC 与部署验收 |
 
 ## 会话连续性回归
 
@@ -37,3 +37,7 @@
 ## 通用沙箱与执行复盘
 
 启用默认会话沙箱后，已在独立测试目录用真实 DeepSeek 验证只读复盘与 Python 调用。已验证 GitHub 公开仓库目录查询、Hermes 单文件下载及小型整仓归档。Hermes 整仓在首次试验中达到旧下载时限，现按有效下载进展通知控制面，尚未重新验证该大型归档。合并后通过 72 项单元测试、21 项集成测试、28 项 Chrome 测试、Lint、类型检查与构建。
+
+### 2026-12-24 多文件预览验收
+
+真实 DeepSeek 在会话沙箱生成 HTML、CSS、JS 三个文件，通过 `save_file` 从 `/work` 发布。Chrome 验证样式、点击计数和 ZIP 完整性。另用固定 TSX 样例验证 React 状态更新和缺少依赖时的源码回退。项目级编辑与版本管理仍待实现。

@@ -59,6 +59,8 @@ NAVI_AGENTS='[{"id":"editor","name":"文字编辑","description":"润色草稿�
 
 试着发送「用 Bash 计算 1 到 100 的和，保存在 total.txt」，下一轮发送「读取 total.txt 并加 7」。可以上传 CSV，用 `awk` 处理 `/input` 内的提取文本。要下载文件，需让模型另外调用 `save_file`。
 
+`save_file` 接受文件名 `name` 和 UTF-8 文本 `content`，支持源码与无扩展名的文本文件。启用 Bash 后，可用 `sourcePath` 代替 `content`，直接发布当前会话内的文件，例如 `{"name":"app.js","sourcePath":"/work/app.js"}`。两种来源只能选一个。仅写入沙箱不会生成下载卡片。每轮最多发布 5 个文件，详见[项目预览](artifacts.md#多文件项目预览)。
+
 - 使用 [just-bash](https://github.com/vercel-labs/just-bash) 的内存文件系统。每条命令在独立的 Node 权限受限子进程执行，默认从 `/work` 开始。支持管道、重定向、grep、rg、awk、jq 等。不提供宿主文件、任意联网、任意宿主程序或包管理器。
 - 当前命令退出码为零才保留 `/work` 的文件内容和目录，整个 Run 成功后随会话快照发布。环境变量、当前目录、权限元数据与 `/input` 不跨命令保存。附件按当前轮重新载入。工具调用和输出会进入模型上下文与 SDK 会话，避免提交凭证。
 - 每条命令限 16000 字符，解释器预算 8 秒，子进程上限 12 秒。标准输出和错误各保留前 8192 个字符。累计持久化最多 256 个文件及目录，文件总计 2 MiB。解释器和 Node 权限限制不能代替面向不可信租户的容器隔离。
