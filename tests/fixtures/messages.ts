@@ -26,29 +26,41 @@ export function messagesFixture(beforeReply?: (index: number) => Promise<void>) 
       },
     });
     if (beforeReply) await beforeReply(requests.length - 1);
+    const projectCall = raw.includes("project-edit-regression")
+      ? [
+          { id: "toolu_project_list", name: "list_files", input: {} },
+          { id: "toolu_project_read", name: "read_file", input: { name: "App.tsx" } },
+          {
+            id: "toolu_project_edit",
+            name: "edit_file",
+            input: { name: "App.tsx", old_string: "light", new_string: "dark" },
+          },
+        ].find((tool) => !raw.includes(tool.id))
+      : undefined;
     const revising = raw.includes("html-revision-request");
     const shell =
       !raw.includes("restore-file-request") &&
       raw.includes("bash-file-request") &&
       !raw.includes("toolu_bash");
     const review = raw.includes("review-record-request");
-    const toolId = review
-      ? "toolu_review"
-      : shell
-        ? "toolu_bash"
-        : revising
-          ? "toolu_002"
-          : "toolu_001";
-    if ((review || revising || raw.includes("file-request")) && !raw.includes(toolId)) {
+    const toolId =
+      projectCall?.id ??
+      (review ? "toolu_review" : shell ? "toolu_bash" : revising ? "toolu_002" : "toolu_001");
+    if (
+      (projectCall || review || revising || raw.includes("file-request")) &&
+      !raw.includes(toolId)
+    ) {
       event("content_block_start", {
         index: 0,
         content_block: {
           type: "tool_use",
-          name: review
-            ? "mcp__history__review_run"
-            : shell
-              ? "mcp__shell__bash"
-              : "mcp__navi__save_file",
+          name: projectCall
+            ? `mcp__project__${projectCall.name}`
+            : review
+              ? "mcp__history__review_run"
+              : shell
+                ? "mcp__shell__bash"
+                : "mcp__navi__save_file",
           id: toolId,
           input: {},
         },
@@ -58,17 +70,18 @@ export function messagesFixture(beforeReply?: (index: number) => Promise<void>) 
         delta: {
           type: "input_json_delta",
           partial_json: JSON.stringify(
-            review
-              ? { turn: 4 }
-              : shell
-                ? { command: "seq 1 100 | awk '{s+=$1} END{print s}' | tee /work/amount.js" }
-                : raw.includes("restore-file-request") || raw.includes("bash-file-request")
-                  ? { name: "amount.js", sourcePath: "/work/amount.js" }
-                  : revising
-                    ? { name: "report.html", content: "<!doctype html><h1>月报 43</h1>" }
-                    : raw.includes("html-file-request")
-                      ? { name: "report.html", content: "<!doctype html><h1>月报 42</h1>" }
-                      : { name: "report.md", content: "hello world" },
+            projectCall?.input ??
+              (review
+                ? { turn: 4 }
+                : shell
+                  ? { command: "seq 1 100 | awk '{s+=$1} END{print s}' | tee /work/amount.js" }
+                  : raw.includes("restore-file-request") || raw.includes("bash-file-request")
+                    ? { name: "amount.js", sourcePath: "/work/amount.js" }
+                    : revising
+                      ? { name: "report.html", content: "<!doctype html><h1>月报 43</h1>" }
+                      : raw.includes("html-file-request")
+                        ? { name: "report.html", content: "<!doctype html><h1>月报 42</h1>" }
+                        : { name: "report.md", content: "hello world" }),
           ),
         },
       });
