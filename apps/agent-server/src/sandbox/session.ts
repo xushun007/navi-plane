@@ -59,6 +59,11 @@ export function cloudSession(
     return renew();
   }
   let pending: Promise<unknown> | undefined;
+  // A dropped command stream is not evidence that the process has exited.
+  let unconfirmed = false;
+  function assertSettled() {
+    if (unconfirmed) throw new SandboxFailure("execute");
+  }
   async function reset() {
     const current = guest;
     if (!current) return;
@@ -77,6 +82,7 @@ export function cloudSession(
     attachments: [string, string][],
     progress?: () => void,
   ) {
+    assertSettled();
     const expiry = new AbortController();
     const signal = AbortSignal.any([runSignal, expiry.signal]);
     signal.throwIfAborted();
@@ -118,6 +124,7 @@ export function cloudSession(
       phase = "execute";
       signal.throwIfAborted();
 
+      unconfirmed = !!binding;
       const output = await guest.run(command, {
         ...common,
         cwd: "/work",
@@ -125,6 +132,7 @@ export function cloudSession(
         limit: 1048576,
         progress,
       });
+      unconfirmed = false;
       signal.throwIfAborted();
       const result = {
         stdout: clip(output.stdout),
@@ -162,6 +170,7 @@ export function cloudSession(
       return task;
     },
     reset,
+    assertSettled,
     async close() {
       lifetime.abort();
       await pending;

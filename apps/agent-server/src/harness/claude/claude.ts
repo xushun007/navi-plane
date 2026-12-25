@@ -365,6 +365,7 @@ async function* runAttempt(
           throw new Error("Claude request failed");
         if (!hasOutput && message.result) yield { type: "delta", text: message.result };
         if (!hasOutput && !message.result) throw new Error("Empty response");
+        cloud?.assertSettled();
         const publication = await attempt.snapshot(message.session_id, !live?.hasPending());
         yield {
           type: "done",

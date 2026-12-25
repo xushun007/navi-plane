@@ -10,6 +10,7 @@ export const guest = {
   activeMs: 120000,
   estimatedCny: 0.0104,
   busy: false,
+  unconfirmed: false,
   idleSeconds: 1800,
   retentionSeconds: 86400,
 };
@@ -47,6 +48,7 @@ export async function visit(page: Page, initial = guest) {
         if (!failure)
           next = {
             ...next,
+            unconfirmed: body.action === "destroy" ? false : next.unconfirmed,
             state:
               body.action === "pause"
                 ? "paused"

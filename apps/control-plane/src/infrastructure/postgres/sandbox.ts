@@ -53,17 +53,25 @@ export async function recordSandbox(lease: Lease, info: SandboxInfo) {
     const [owner] = await tx.execute(sql`SELECT ${clock} AS ms FROM runs WHERE ${writable(lease)}`);
     if (!owner) return false;
     const current = observe(binding.nullable().parse(row.sandbox), info, Number(owner.ms), true);
-    const [changed] = await tx.execute(sql`UPDATE sessions SET ${persist(current)}
+    const [changed] =
+      await tx.execute(sql`UPDATE sessions SET ${persist(current)},sandbox_writer=${lease.id}
       WHERE id=${row.id} AND EXISTS (SELECT FROM runs WHERE ${owned(lease)}) RETURNING id`);
     return !!changed;
   });
 }
 
-export function resource(saved: Binding | null, now: number, busy: boolean, unknown = false) {
+export function resource(
+  saved: Binding | null,
+  now: number,
+  busy: boolean,
+  unknown = false,
+  unconfirmed = false,
+) {
   if (!saved)
     return sandboxResource.parse({
       state: "empty",
       busy,
+      unconfirmed,
       idleSeconds: 1800,
       retentionSeconds: 604800,
       activeMs: 0,
@@ -80,11 +88,12 @@ export function resource(saved: Binding | null, now: number, busy: boolean, unkn
     state: unknown ? "unknown" : data.state,
     activeMs,
     busy,
+    unconfirmed,
     estimatedCny,
   });
 }
 export async function readSandbox(actor: Principal, sessionId: string) {
-  const [row] = await db.execute(sql`SELECT s.sandbox,s.target,${clock} AS ms,
+  const [row] = await db.execute(sql`SELECT s.sandbox,s.target,s.sandbox_writer,${clock} AS ms,
     NOT (${idle} AND ${free}) AS busy FROM sessions s WHERE s.id=${sessionId} AND ${visible(actor)}`);
   if (!row) return;
   const selected = target.parse(row.target);
@@ -94,6 +103,7 @@ export async function readSandbox(actor: Principal, sessionId: string) {
     target: selected,
     now: Number(row.ms),
     busy: !!row.busy,
+    writer: typeof row.sandbox_writer === "string" ? row.sandbox_writer : null,
   };
 }
 
@@ -109,7 +119,7 @@ async function claimSandbox(
 ) {
   return db.transaction(async (tx) => {
     const [row] =
-      await tx.execute(sql`SELECT s.sandbox,s.target,s.workspace_version,s.work_checkpoint FROM sessions s
+      await tx.execute(sql`SELECT s.sandbox,s.target,s.sandbox_writer,s.workspace_version,s.work_checkpoint FROM sessions s
     WHERE s.id=${sessionId} ${manual ? sql`AND ${visible(manual.actor)}` : sql`AND s.sandbox_due<=now()`} FOR UPDATE`);
     if (!row) return 404;
     const selected = target.parse(row.target);
@@ -127,6 +137,11 @@ async function claimSandbox(
     )
       return 409;
     if (manual?.command.action === "resume" && saved.state !== "paused") return 409;
+    if (
+      row.sandbox_writer &&
+      (manual?.command.action === "terminal" || manual?.command.action === "resume")
+    )
+      return 409;
     const token = randomUUID();
     const [claimed] = await tx.execute(sql`UPDATE sessions s SET sandbox_op=${token},
     sandbox_until=clock_timestamp()+interval '90 seconds'
@@ -198,22 +213,32 @@ export async function updateTerminal(
   });
 }
 
-// Reads use optimistic CAS only. A delayed poll cannot undo a later action or Run.
+// Lock before checking the deadline. Delayed polls must match both binding and writer.
 export async function confirmSandbox(
   sessionId: string,
   saved: Binding,
   info: SandboxInfo,
   used: boolean,
   token?: string,
+  expectedWriter: string | null = null,
 ) {
-  const [time] = await db.execute(sql`SELECT ${clock} AS ms`);
-  const now = Number(time.ms);
-  const current = observe(saved, info, now, used);
-  const [row] = await db.execute(sql`UPDATE sessions s SET ${persist(current)}
-   WHERE s.id=${sessionId} AND s.sandbox=${JSON.stringify(saved)}::jsonb
-   AND ${token ? sql`s.sandbox_op=${token} AND s.sandbox_until>clock_timestamp()` : free}
-   AND ${idle} RETURNING id`);
-  if (row) return resource(current, now, false);
+  if (saved.id !== info.id) return;
+  return db.transaction(async (tx) => {
+    const [locked] = await tx.execute(
+      sql`SELECT sandbox_writer FROM sessions WHERE id=${sessionId} FOR UPDATE`,
+    );
+    if (!locked || (!token && locked.sandbox_writer !== expectedWriter)) return;
+    const [time] = await tx.execute(sql`SELECT ${clock} AS ms`);
+    const now = Number(time.ms);
+    const current = observe(saved, info, now, used);
+    const released = info.state === "released";
+    const [row] = await tx.execute(sql`UPDATE sessions s SET ${persist(current)}
+      ${released ? sql`,sandbox_writer=NULL` : sql``}
+      WHERE s.id=${sessionId} AND s.sandbox=${JSON.stringify(saved)}::jsonb
+      AND ${token ? sql`s.sandbox_op=${token} AND s.sandbox_until>clock_timestamp()` : free}
+      AND ${idle} RETURNING id`);
+    if (row) return resource(current, now, false, false, !released && !!locked.sandbox_writer);
+  });
 }
 export async function abandonSandbox(sessionId: string, token: string) {
   await db.execute(sql`UPDATE sessions SET sandbox_until=NULL,sandbox_op=NULL,

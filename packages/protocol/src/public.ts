@@ -146,7 +146,13 @@ export const firstPrompt = prompt.extend({
 });
 export const submissionReceipt = run.pick({ id: true, sessionId: true });
 export const submissionConflict = z.object({
-  code: z.enum(["KEY_CONFLICT", "SESSION_BUSY", "STALE_CONTINUATION", "STALE_VERSION"]),
+  code: z.enum([
+    "KEY_CONFLICT",
+    "SESSION_BUSY",
+    "SANDBOX_UNCONFIRMED",
+    "STALE_CONTINUATION",
+    "STALE_VERSION",
+  ]),
 });
 export type Session = z.infer<typeof session>;
 export type Run = z.infer<typeof run>;
@@ -166,6 +172,7 @@ export const sandboxAction = z.strictObject({
   action: z.enum(["pause", "resume", "destroy"]),
 });
 export const sandboxResource = z.strictObject({
+  unconfirmed: z.boolean().optional(),
   state: z.enum(["empty", "running", "paused", "released", "unknown"]),
   id: sandboxId.optional(),
   cpu: z.number().positive().optional(),

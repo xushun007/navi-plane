@@ -33,6 +33,8 @@ CREATE INDEX IF NOT EXISTS session_owner_updated ON sessions(tenant_id,owner_id,
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS sandbox jsonb;
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS sandbox_due timestamptz;
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS sandbox_op uuid;
+-- Retain an unconfirmed writer across cancellation, lease expiry and restart.
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS sandbox_writer uuid;
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS sandbox_until timestamptz;
 CREATE INDEX IF NOT EXISTS sandbox_due_idx ON sessions(sandbox_due) WHERE sandbox_due IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS sandbox_binding ON sessions((sandbox->>'id'))

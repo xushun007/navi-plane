@@ -203,3 +203,26 @@ it("cleans up an unbound allocation on failed restore but keeps an existing gues
     expect(report).not.toHaveBeenCalled();
   }
 });
+
+it("prevents a second command and successful publication after losing a bound command stream", async () => {
+  const { guest, controller } = fixture();
+  const info = {
+    id: "sbx-test",
+    state: "running" as const,
+    idleSeconds: 1800,
+    retentionSeconds: 604800,
+  };
+  const session = cloudSession(config, controller.signal, async () => ({ ...guest, info }), {
+    sessionId: crypto.randomUUID(),
+    report: vi.fn(),
+  });
+  guest.run.mockResolvedValueOnce(ok).mockRejectedValueOnce(Error("connection lost"));
+  try {
+    await expect(session.run("write", state, [])).rejects.toMatchObject({ reason: "execute" });
+    expect(() => session.assertSettled()).toThrow();
+    await expect(session.run("next", state, [])).rejects.toMatchObject({ reason: "execute" });
+    expect(guest.run).toHaveBeenCalledTimes(2);
+  } finally {
+    await session.close();
+  }
+});

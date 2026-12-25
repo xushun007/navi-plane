@@ -56,7 +56,12 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         return res.end(
           JSON.stringify({ type: "sandbox", sandbox: info }) +
             "\n" +
-            JSON.stringify({ type: "error", reason: "model" }) +
+            JSON.stringify({ type: "delta", text: "done" }) +
+            "\n" +
+            JSON.stringify({
+              type: "done",
+              publication: { workspaceVersion: randomUUID(), harnessState: null },
+            }) +
             "\n",
         );
       }
@@ -178,6 +183,56 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       const last = await start();
       expect((await store.loadInput(last))?.sandboxId).toBeUndefined();
       await store.finish(last, "INTERRUPTED");
+      const node = { runtimeId, endpoint: "http://localhost", capacity: 4, active: 0, target };
+      for (const failure of ["cancel", "loss", "error"]) {
+        state = "running";
+        // Publish a healthy guest, then dispatch a second writer without waiting
+        // for the first tool event. Cancellation can precede that event.
+        const healthy = await start();
+        await execute(healthy, app.log);
+        const key = randomUUID();
+        const result = await store.submit(users[0], session.id, "test", key);
+        if (!result || typeof result === "string") throw Error("missing receipt");
+        const writer = await store.claim(result.data.id);
+        if (!writer) throw Error("missing writer");
+        expect((await store.loadInput(writer))?.sandboxId).toBe(info.id);
+        expect(await store.dispatch(writer, [node])).toBe(node);
+        expect(await submit()).toBe("SESSION_BUSY");
+        if (failure === "cancel") await store.cancelRun(users[0], writer.id);
+        else if (failure === "loss") {
+          await sql`UPDATE runs SET lease_until=now()-interval '1 second' WHERE id=${writer.id}`;
+          await store.reconcile();
+        } else await store.finish(writer, "FAILED");
+        expect(await store.submit(users[0], session.id, "test", key)).toMatchObject({
+          data: { id: writer.id },
+        });
+        expect(await submit()).toBe("SANDBOX_UNCONFIRMED");
+        expect((await call()).json()).toMatchObject({ unconfirmed: true });
+        expect((await call("pause")).statusCode).toBe(200);
+        expect((await call("resume")).statusCode).toBe(409);
+        expect(await submit()).toBe("SANDBOX_UNCONFIRMED");
+        expect((await call("destroy")).json()).toMatchObject({
+          state: "released",
+          unconfirmed: false,
+        });
+        const clean = await start();
+        expect((await store.loadInput(clean))?.sandboxId).toBeUndefined();
+        await store.finish(clean, "INTERRUPTED");
+      }
+      // A new instance may mount the same persistent files before its ID reaches us.
+      const mounted = await store.createSession(users[0], {
+        ...target,
+        cloud: { allowInternet: false, storage: "agenticfs" },
+      });
+      const first = await store.submit(users[0], mounted.id, "test", randomUUID());
+      if (!first || typeof first === "string") throw Error("missing mounted session");
+      const writer = await store.claim(first.data.id);
+      if (!writer) throw Error("missing mount writer");
+      expect(await store.dispatch(writer, [node])).toBe(node);
+      await store.cancelRun(users[0], writer.id);
+      expect(await store.submit(users[0], mounted.id, "next", randomUUID())).toBe(
+        "SANDBOX_UNCONFIRMED",
+      );
     } finally {
       unblock();
       server.close();

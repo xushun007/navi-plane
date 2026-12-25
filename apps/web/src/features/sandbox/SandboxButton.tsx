@@ -165,12 +165,20 @@ function SandboxPanel({
           >
             {error ? "状态待核实" : states[resource.state]}
           </div>
+          {resource.unconfirmed && (
+            <p role="alert">
+              上次操作尚未确认停止，已暂停续聊和终端。已保存的工作文件仍保留。
+              {id && resource.state !== "released"
+                ? "请刷新状态，确认可丢弃临时内容后销毁该实例。"
+                : "请联系管理员核实云端实例和共享存储。"}
+            </p>
+          )}
           {resource.state === "empty" ? (
             <p>本会话首次调用 Bash 时会创建云沙箱。</p>
           ) : (
             <Details resource={resource} />
           )}
-          {resource.state === "released" && (
+          {resource.state === "released" && !resource.unconfirmed && (
             <p>下次执行 Bash 时，将从已保存的工作区文件创建新沙箱。</p>
           )}
           {resource.state === "unknown" && <p>未能确认实例状态，请稍后刷新。</p>}
@@ -180,7 +188,9 @@ function SandboxPanel({
               {duration(resource.retentionSeconds)} 未使用将释放。
             </p>
           )}
-          {paused && !error && <p>下次执行 Bash 时会自动唤醒。休眠期间可能产生存储费用。</p>}
+          {paused && !resource.unconfirmed && !error && (
+            <p>下次执行 Bash 时会自动唤醒。休眠期间可能产生存储费用。</p>
+          )}
           {busy && <p>会话或沙箱正忙，完成后可管理资源。</p>}
           {id &&
             (paused || resource.state === "running") &&
@@ -215,14 +225,14 @@ function SandboxPanel({
                   <Trash2 size={15} />
                   {pending === "destroy" ? "销毁中…" : "销毁"}
                 </Button>
-                {!paused && (
+                {!paused && !resource.unconfirmed && (
                   <Button variant="ghost" disabled={locked} onClick={() => connect(id)}>
                     <SquareTerminal size={15} />
                     打开终端
                   </Button>
                 )}
                 <Button
-                  disabled={locked}
+                  disabled={locked || !!resource.unconfirmed}
                   onClick={() => load({ action: paused ? "resume" : "pause", id })}
                 >
                   {paused ? <Play size={15} /> : <Pause size={15} />}

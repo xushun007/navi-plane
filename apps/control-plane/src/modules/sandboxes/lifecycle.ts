@@ -32,16 +32,19 @@ async function invoke(request: SandboxRequest) {
 export async function inspectSandbox(actor: Principal, sessionId: string) {
   const row = await readSandbox(actor, sessionId);
   if (!row) return 404;
-  const { saved, target, busy, now } = row;
-  if (!saved || saved.state === "released" || busy) return resource(saved, now, busy);
+  const { saved, target, busy, now, writer } = row;
+  if (!saved || saved.state === "released" || busy)
+    return resource(saved, now, busy, false, !busy && !!writer);
   const info = await invoke({ sessionId, target, id: saved.id, action: "inspect" }).catch(
     () => undefined,
   );
-  if (!info) return resource(saved, now, busy, true);
-  const updated = await confirmSandbox(sessionId, saved, info, false);
+  if (!info) return resource(saved, now, busy, true, !!writer);
+  const updated = await confirmSandbox(sessionId, saved, info, false, undefined, writer);
   if (updated) return updated;
   const fresh = await readSandbox(actor, sessionId);
-  return fresh ? resource(fresh.saved, fresh.now, fresh.busy) : 404;
+  return fresh
+    ? resource(fresh.saved, fresh.now, fresh.busy, false, !fresh.busy && !!fresh.writer)
+    : 404;
 }
 
 export async function manageSandbox(
