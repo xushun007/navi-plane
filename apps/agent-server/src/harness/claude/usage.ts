@@ -7,11 +7,17 @@ const pricing = z.object({
   read: z.number().nonnegative().optional(),
   write: z.number().nonnegative().optional(),
 });
+let warnedAboutPricing = false;
 export function rates(value?: string) {
   if (!value) return;
   try {
     return pricing.parse(JSON.parse(value));
   } catch {
+    // Registry reloads on capability probes and requests. Never log raw configuration.
+    if (!warnedAboutPricing) {
+      console.warn("Invalid MODEL_PRICING. Cost estimation disabled.");
+      warnedAboutPricing = true;
+    }
     return undefined;
   }
 }

@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { modelUsage, rates, summarize } from "../../apps/agent-server/src/harness/claude/usage.ts";
 import { totalTokens } from "../../packages/protocol/src/index.ts";
 
@@ -63,4 +63,18 @@ it("omits missing, invalid and interrupted message usage", () => {
     write: 0,
     limitHits: 0,
   });
+});
+
+it("warns once without disclosing invalid pricing on registry reloads", () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    expect(rates("")).toBeUndefined();
+    expect(warn).not.toHaveBeenCalled();
+    expect(rates("private-value")).toBeUndefined();
+    expect(rates('{"input":"private-value"}')).toBeUndefined();
+    expect(warn.mock.calls).toEqual([["Invalid MODEL_PRICING. Cost estimation disabled."]]);
+    expect(rates('{"currency":"USD","input":1,"output":2}')).toBeDefined();
+  } finally {
+    warn.mockRestore();
+  }
 });

@@ -32,7 +32,7 @@ MODEL_API_KEY=
 
 ## 费用估算
 
-在与模型配置相同的来源中设置 `MODEL_PRICING`。以下数字仅用于演示配置格式，请替换为实际每百万 Token 单价。
+在与模型配置相同的来源中设置 `MODEL_PRICING`。格式错误时，每个 Agent 进程只记录一次脱敏告警，仍统计 Token，费用留空。以下数字仅用于演示配置格式，请替换为实际每百万 Token 单价。
 
 ```dotenv
 MODEL_PRICING='{"currency":"CNY","input":1,"output":2,"read":0.1,"write":1}'

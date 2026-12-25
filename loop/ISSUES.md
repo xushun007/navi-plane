@@ -125,7 +125,7 @@
 - 位置: `apps/control-plane/src/store.ts`（updateSteps 的 checkpoint 分支、submit）、`leases.test.ts`
 - 问题: 检查点 CTE 先更新 Run，再更新 Session；同会话提交先锁 Session，再插入受 one_active 唯一索引约束的 Run。交错时提交等待检查点更新的 Run 事务，检查点又等待 Session，形成死锁。可能导致提交失败或检查点与步骤回滚、Run 中断。这是 LP-017 的同类遗留路径，并非本轮增量新引入。
 - 验收: 检查点发布统一采用 Session → Run 锁顺序，最终写入仍校验 owned(lease)，步骤与检查点保持原子发布。在隔离 PostgreSQL 强制交错实际 updateSteps(checkpoint) 与同 Session 提交，无 40P01，提交正常接受或返回 SESSION_BUSY；回归取消、过期租约、旧 fence、工作文件恢复及 succeed。
-- 验证: fix(lp-018)，隔离 PostgreSQL 强制交错 updateSteps、succeed 与 submit，修复前 Run 可锁行数 0，修复后 1。Lint、类型检查、121 项单测及全新隔离库 35 项集成测试通过。
+- 验证: 6e59440，隔离 PostgreSQL 强制交错 updateSteps、succeed 与 submit，修复前 Run 可锁行数 0，修复后 1。Lint、类型检查、121 项单测及全新隔离库 35 项集成测试通过。
 
 ## P2 — 边界与工程收尾
 
@@ -144,11 +144,11 @@
 - 验证: `f5fe3f9` 复核 AGENT_CAPACITY 默认为 4、限制 1–64，/execute 在 runs.size 达上限时返回 429，接受请求后同步 track。评审子代理隔离回归包含双 Agent capacity=1 的分配和满载延后；本轮未单独直连 /execute 压测 429。满载截止问题另记 LP-016。
 
 ### LP-013 MODEL_PRICING 非法 JSON 静默忽略
-- 状态: OPEN
+- 状态: FIXED
 - 位置: `apps/agent-server/src/usage.ts`（`rates()` 吞错）
 - 问题: 配置写错时无任何提示，费用预估悄然缺失。
 - 验收: 非法配置产生一条明确的告警日志（不泄露内容全文），行为仍降级为无估价。
-- 验证: —
+- 验证: fix(lp-013)，Lint、类型检查和 122 项单测通过。覆盖空配置、非法 JSON、非法字段、重复加载脱敏及恢复合法配置。
 
 ### LP-014 附件/产物存 PostgreSQL bytea
 - 状态: OPEN
