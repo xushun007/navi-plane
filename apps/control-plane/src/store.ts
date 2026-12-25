@@ -7,8 +7,10 @@ import {
   contextWindow,
   execution,
   fileInfo,
+  type ProjectDecision,
   type ProjectEdit,
   projectHistory,
+  type ReviewState,
   type Run,
   run,
   runEvent,
@@ -49,6 +51,7 @@ await client.begin(async (tx) => {
     "016.sql",
     "017.sql",
     "018.sql",
+    "019.sql",
   ])
     await tx.unsafe(await readFile(new URL(file, import.meta.url), "utf8"));
 });
@@ -122,7 +125,25 @@ export async function loadInput(lease: Lease) {
     files.push({ name: info.name, data: file.data.toString("base64") });
   }
   let artifactSource: Artifact | undefined;
-  if (data.artifact) {
+  let projectSource: Artifact[] | undefined;
+  if (data.artifact?.projectVersion) {
+    const ref = data.artifact;
+    const history = await projectVersions(actor, data.sessionId, ref.fileId);
+    const version = Array.isArray(history) ? history[data.artifact.projectVersion - 1] : undefined;
+    if (!version?.some((f) => f.id === ref.baseId)) throw new Error("Missing project version");
+    projectSource = await Promise.all(
+      version.map(async (info) => {
+        const file = await download(actor, data.sessionId, info.id);
+        if (
+          !file ||
+          file.name !== info.name ||
+          createHash("sha256").update(file.data).digest("hex") !== info.sha256
+        )
+          throw new Error("Invalid project source");
+        return { name: file.name, content: file.data.toString("utf8") };
+      }),
+    );
+  } else if (data.artifact) {
     const { fileId, baseId } = data.artifact;
     const chain = await htmlHistory(db, actor, data.sessionId, fileId);
     const head = chain?.files.at(-1);
@@ -138,6 +159,7 @@ export async function loadInput(lease: Lease) {
   }
   return execution.parse({
     artifactSource,
+    projectSource,
     runId: lease.id,
     sessionId: data.sessionId,
     text: data.text,
@@ -342,6 +364,7 @@ export const submit = (
         data.text !== text ||
         data.artifact?.fileId !== artifact?.fileId ||
         data.artifact?.baseId !== artifact?.baseId ||
+        data.artifact?.projectVersion !== artifact?.projectVersion ||
         prior.length !== metadata.length ||
         prior.some(
           (file, i) => file.sha256 !== metadata[i].sha256 || file.name !== metadata[i].name,
@@ -359,7 +382,16 @@ export const submit = (
       if (last?.id !== continueFrom || last.status !== "INTERRUPTED")
         return "STALE_CONTINUATION" as const;
     }
-    if (artifact) {
+    if (artifact?.projectVersion) {
+      const chain = await projectChain(tx, actor, id, artifact.fileId);
+      if (!chain) return null;
+      const { history, entry } = chain;
+      if (
+        history.length !== artifact.projectVersion ||
+        history.at(-1)?.find((f) => f.name === entry)?.id !== artifact.baseId
+      )
+        return "STALE_VERSION" as const;
+    } else if (artifact) {
       const chain = await htmlHistory(tx, actor, id, artifact.fileId, true);
       if (!chain) return null;
       if (chain.files.at(-1)?.id !== artifact.baseId) return "STALE_VERSION" as const;
@@ -393,16 +425,28 @@ export async function succeed(
     let revision: { original: string; version: number; file: FileInfo } | undefined;
     if (!bound) return false;
     if (bound.artifact != null) {
-      const { fileId, baseId } = artifactRef.parse(bound.artifact);
+      const { fileId, baseId, projectVersion } = artifactRef.parse(bound.artifact);
       const actor = { tenantId: String(bound.tenant_id), ownerId: String(bound.owner_id) };
-      const chain = await htmlHistory(tx, actor, String(bound.id), fileId, true);
-      if (!chain || chain.files.at(-1)?.id !== baseId) throw new Error("Stale HTML version");
-      const matches = outputs.filter(({ info }) => info.name === chain.files[0].name);
-      if (matches.length > 1) throw new Error("Duplicate HTML revision");
-      if (matches.length) {
-        const file = matches[0].info;
-        file.originalId = fileId;
-        revision = { original: fileId, version: chain.files.length + 1, file };
+      if (projectVersion) {
+        const chain = await projectChain(tx, actor, String(bound.id), fileId);
+        const base = chain?.history[projectVersion - 1];
+        const names = outputs.map((o) => o.info.name);
+        if (
+          !base ||
+          new Set(names).size !== names.length ||
+          names.some((name) => !base.some((f) => f.name === name))
+        )
+          throw new Error("Invalid project proposal");
+      } else {
+        const chain = await htmlHistory(tx, actor, String(bound.id), fileId, true);
+        if (!chain || chain.files.at(-1)?.id !== baseId) throw new Error("Stale HTML version");
+        const matches = outputs.filter(({ info }) => info.name === chain.files[0].name);
+        if (matches.length > 1) throw new Error("Duplicate HTML revision");
+        if (matches.length) {
+          const file = matches[0].info;
+          file.originalId = fileId;
+          revision = { original: fileId, version: chain.files.length + 1, file };
+        }
       }
     }
     const [completed] = await tx.execute(
@@ -521,31 +565,93 @@ export function projectVersions(
   edit?: ProjectEdit,
 ) {
   return db.transaction(async (tx) => {
-    const [original] = await tx.execute(sql`SELECT r.files,r.id FROM sessions s
+    const chain = await projectChain(tx, actor, sessionId, fileId, !!edit);
+    if (!chain) return null;
+    return edit ? writeProject(tx, chain, edit) : chain.history;
+  });
+}
+
+async function projectChain(
+  tx: Transaction,
+  actor: Principal,
+  sessionId: string,
+  fileId: string,
+  lock = false,
+) {
+  const [original] = await tx.execute(sql`SELECT r.files,r.id FROM sessions s
       JOIN runs r ON r."sessionId"=s.id JOIN run_files f ON f.run_id=r.id
-      WHERE ${visible(actor)} AND s.id=${sessionId} AND f.id=${fileId} AND r.status='SUCCEEDED'
-      ${edit ? sql`FOR UPDATE OF s` : sql``}`);
-    if (!original) return null;
-    const source = webProject(fileInfo.array().parse(original.files), sessionId);
-    if (source?.file.id !== fileId) return null;
-    const revisions = await tx.execute(
-      sql`SELECT files FROM project_revisions WHERE original=${fileId} ORDER BY version`,
-    );
-    const history = projectHistory.parse([source.project, ...revisions.map((r) => r.files)]);
-    if (!edit) return history;
-    const head = history[history.length - 1];
-    const changes = new Map(edit.files.map((f) => [f.name, f.content]));
-    if ([...changes.keys()].some((name) => !head.some((f) => f.name === name)))
-      return "invalid" as const;
-    const updates = edit.files
-      .map((f) => prepareFile(f.name, Buffer.from(f.content), "output"))
-      .filter(({ info }) => head.find((f) => f.name === info.name)?.sha256 !== info.sha256);
-    if (!updates.length) return history;
-    if (edit.baseVersion !== history.length) return "conflict" as const;
-    const next = head.map((file) => updates.find((u) => u.info.name === file.name)?.info ?? file);
-    await insertFiles(tx, String(original.id), updates);
-    await tx.execute(sql`INSERT INTO project_revisions(original,version,files)
+      WHERE NOT (coalesce(r.artifact,'{}'::jsonb) ? 'projectVersion') AND ${visible(actor)} AND s.id=${sessionId} AND f.id=${fileId} AND r.status='SUCCEEDED'
+      ${lock ? sql`FOR UPDATE OF s` : sql``}`);
+  if (!original) return null;
+  const source = webProject(fileInfo.array().parse(original.files), sessionId);
+  if (source?.file.id !== fileId) return null;
+  const revisions = await tx.execute(
+    sql`SELECT files FROM project_revisions WHERE original=${fileId} ORDER BY version`,
+  );
+  const history = projectHistory.parse([source.project, ...revisions.map((r) => r.files)]);
+  return { history, entry: source.file.name, runId: String(original.id), fileId };
+}
+async function writeProject(
+  tx: Transaction,
+  { history, runId, fileId }: NonNullable<Awaited<ReturnType<typeof projectChain>>>,
+  edit: ProjectEdit,
+) {
+  const head = history[history.length - 1];
+  const changes = new Map(edit.files.map((f) => [f.name, f.content]));
+  if ([...changes.keys()].some((name) => !head.some((f) => f.name === name)))
+    return "invalid" as const;
+  const updates = edit.files
+    .map((f) => prepareFile(f.name, Buffer.from(f.content), "output"))
+    .filter(({ info }) => head.find((f) => f.name === info.name)?.sha256 !== info.sha256);
+  if (!updates.length) return history;
+  if (edit.baseVersion !== history.length) return "conflict" as const;
+  const next = head.map((file) => updates.find((u) => u.info.name === file.name)?.info ?? file);
+  await insertFiles(tx, runId, updates);
+  await tx.execute(sql`INSERT INTO project_revisions(original,version,files)
       VALUES (${fileId},${history.length + 1},${JSON.stringify(next)}::jsonb)`);
-    return [...history, next];
+  return [...history, next];
+}
+
+export function reviewProject(
+  actor: Principal,
+  id: string,
+  decision?: ProjectDecision,
+): Promise<ReviewState | "conflict" | "invalid" | null> {
+  return db.transaction(async (tx) => {
+    const [proposal] =
+      await tx.execute(sql`SELECT r.artifact,r.files,s.id FROM runs r JOIN sessions s ON s.id=r."sessionId"
+    WHERE r.id=${id} AND ${visible(actor)} AND r.status='SUCCEEDED' AND r.artifact ? 'projectVersion'
+    ${decision ? sql`FOR UPDATE OF s` : sql``}`);
+    if (!proposal) return null;
+    const ref = artifactRef.parse(proposal.artifact);
+    const outputs = fileInfo
+      .array()
+      .parse(proposal.files)
+      .filter((f) => f.kind === "output");
+    if (!ref.projectVersion || !outputs.length) return null;
+    const [row] = await tx.execute(sql`SELECT version FROM project_reviews WHERE run_id=${id}`);
+    if (row)
+      return row.version == null
+        ? ({ status: "rejected" } as const)
+        : ({ status: "applied", version: Number(row.version) } as const);
+    if (!decision) return { status: "pending" } as const;
+    let version: number | null = null;
+    if (decision.action === "apply") {
+      if (decision.files.some((f) => !outputs.some((out) => out.name === f.name)))
+        return "invalid" as const;
+      const chain = await projectChain(tx, actor, String(proposal.id), ref.fileId);
+      if (!chain || chain.history.length !== ref.projectVersion) return "conflict" as const;
+      const next = await writeProject(tx, chain, {
+        baseVersion: ref.projectVersion,
+        files: decision.files,
+      });
+      if (!Array.isArray(next)) return next;
+      if (next.length === ref.projectVersion) return "invalid" as const;
+      version = next.length;
+    }
+    await tx.execute(sql`INSERT INTO project_reviews(run_id,version) VALUES (${id},${version})`);
+    return version === null
+      ? ({ status: "rejected" } as const)
+      : ({ status: "applied", version } as const);
   });
 }

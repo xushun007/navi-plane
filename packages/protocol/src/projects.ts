@@ -34,3 +34,15 @@ export const projectEdit = z.strictObject({
     .refine((rows) => new Set(rows.map((r) => r.name)).size === rows.length),
 });
 export type ProjectEdit = z.infer<typeof projectEdit>;
+
+export const projectDecision = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("reject") }),
+  z.strictObject({ action: z.literal("apply"), files: projectEdit.shape.files }),
+]);
+export type ProjectDecision = z.infer<typeof projectDecision>;
+export const reviewState = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("pending") }),
+  z.object({ status: z.literal("rejected") }),
+  z.object({ status: z.literal("applied"), version: z.number().int().positive() }),
+]);
+export type ReviewState = z.infer<typeof reviewState>;

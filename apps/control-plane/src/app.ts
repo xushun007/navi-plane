@@ -4,6 +4,7 @@ import {
   firstPrompt,
   htmlEdit,
   identity,
+  projectDecision,
   projectEdit,
   sessionPrompt,
   traceLink,
@@ -24,6 +25,7 @@ import {
   listSessions,
   projectVersions,
   receipt,
+  reviewProject,
   saveFeedback,
   submit,
   versions,
@@ -101,6 +103,21 @@ app.post("/v1/sessions/:id/runs", async (req, reply) => {
   if (typeof submitted === "string") return reply.code(409).send({ code: submitted });
   req.log.info({ runId: submitted.data.id, sessionId: submitted.data.sessionId }, "run.accepted");
   return submitted.data;
+});
+app.route({
+  method: ["GET", "POST"],
+  url: "/v1/runs/:id/project-review",
+  async handler(req, reply) {
+    const result = await reviewProject(
+      req.principal,
+      params.parse(req.params).id,
+      req.method === "POST" ? projectDecision.parse(req.body) : undefined,
+    );
+    if (!result) return reply.code(404).send();
+    if (result === "invalid") return reply.code(400).send({ code: "INVALID_REVIEW" });
+    if (result === "conflict") return reply.code(409).send({ code: "STALE_VERSION" });
+    return reply.header("Cache-Control", "no-store").send(result);
+  },
 });
 const fileParams = params.extend({ fileId: z.uuid() });
 app.route({
