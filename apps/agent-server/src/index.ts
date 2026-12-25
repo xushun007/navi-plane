@@ -1,6 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
-import { type Execution, execution, executionProtocol } from "@navi/protocol/internal";
+import {
+  type Execution,
+  execution,
+  executionProtocol,
+  sandboxRequest,
+} from "@navi/protocol/internal";
 import { serviceLogger } from "@navi/protocol/logging";
 import { bodyLimit, steerInput, traceRef } from "@navi/protocol/public";
 import Fastify from "fastify";
@@ -10,6 +15,7 @@ import { installDrain } from "./execution/drain.ts";
 import { execute } from "./execution/runner.ts";
 import { SteeringInbox } from "./execution/steering.ts";
 import { initTracing } from "./observability/tracing.ts";
+import { manageE2B } from "./sandbox/e2b.ts";
 import { workspaceHandler } from "./workspace/api.ts";
 
 loadRegistry(); // Validate trusted definitions before accepting traffic.
@@ -41,6 +47,17 @@ app.addHook("onRequest", async (req, reply) => {
     return reply.code(403).send();
 });
 app.post("/workspace", workspaceHandler);
+app.post("/sandbox", async (req, reply) => {
+  const parsed = sandboxRequest.safeParse(req.body);
+  if (!parsed.success) return reply.code(400).send();
+  const config = loadRegistry().resolve(parsed.data.target)?.cloud;
+  if (!config) return reply.code(404).send();
+  try {
+    return await manageE2B(config, parsed.data);
+  } catch {
+    return reply.code(503).send();
+  }
+});
 app.get("/capabilities", async () => ({
   ...loadRegistry().capabilities,
   executionProtocol,

@@ -151,3 +151,23 @@ export const capabilities = z.object({
 export type Capabilities = z.infer<typeof capabilities>;
 export * from "./projects.ts";
 export * from "./workspace.ts";
+
+const sandboxId = z.string().regex(/^[a-zA-Z0-9_-]{1,160}$/);
+export const sandboxAction = z.strictObject({
+  id: sandboxId,
+  action: z.enum(["pause", "resume", "destroy"]),
+});
+export const sandboxResource = z.strictObject({
+  state: z.enum(["empty", "running", "paused", "released", "unknown"]),
+  id: sandboxId.optional(),
+  cpu: z.number().positive().optional(),
+  memoryMB: z.number().positive().optional(),
+  startedAt: z.number().nonnegative().optional(),
+  lastUsedAt: z.number().nonnegative().optional(),
+  activeMs: z.number().nonnegative(),
+  estimatedCny: z.number().nonnegative().optional(),
+  busy: z.boolean(),
+  idleSeconds: z.number().int().positive(),
+  retentionSeconds: z.number().int().positive(),
+});
+export type SandboxResource = z.infer<typeof sandboxResource>;

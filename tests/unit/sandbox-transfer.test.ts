@@ -1,5 +1,16 @@
 import { execFile } from "node:child_process";
-import { chmod, link, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import {
+  chmod,
+  link,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -7,6 +18,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import {
   captureCommand,
   decodeSnapshot,
+  reconcileCommand,
   restoreCommand,
 } from "../../apps/agent-server/src/sandbox/transfer.ts";
 
@@ -24,8 +36,10 @@ afterEach(async () => {
 
 // Run the actual guest scripts, substituting a temporary filesystem root and local uid.
 async function guest(command: string) {
-  expect(command).toMatch(/^python3 -I -S - \/ user /);
-  const local = command.replace(" - / user ", ' - . "$1" ');
+  expect(command).toMatch(/^(?:\/usr\/bin\/)?python3 -I -S - \/ user /);
+  const local = command
+    .replace(/^\/usr\/bin\/python3 /, "python3 ")
+    .replace(" - / user ", ' - . "$1" ');
   const result = await execute("/bin/sh", ["-c", local, "sh", userInfo().username], {
     cwd: root,
     maxBuffer: 4 * 1024 * 1024,
@@ -100,5 +114,82 @@ it("checks guest responses independently before they reach the checkpoint", () =
     expect(() =>
       decodeSnapshot(JSON.stringify({ directories: [], files: [], ...invalid })),
     ).toThrow("Invalid sandbox snapshot");
+  }
+});
+
+async function reconcile(state: unknown) {
+  const stage = `/tmp/navi-${randomUUID()}.json`;
+  const file = join(root, stage);
+  await writeFile(file, JSON.stringify(state));
+  const command = reconcileCommand(stage);
+  expect(command).toMatch(/^\/usr\/bin\/python3 -I -S/);
+  await guest(command);
+  await expect(stat(file)).rejects.toMatchObject({ code: "ENOENT" });
+}
+
+it("merges the checkpoint in place, retaining dependencies, executable bits and background files", async () => {
+  const initial = {
+    directories: ["/work/src", "/work/obsolete"],
+    files: [
+      ["/work/src/a", "YQ=="],
+      ["/work/src/b", "Yg=="],
+      ["/work/obsolete/unused", "Yw=="],
+    ],
+    attachments: [["secret.txt", "private"]],
+  };
+  await restore(initial);
+  const edited = join(root, "work/src/a");
+  const unchanged = join(root, "work/src/b");
+  await chmod(edited, 0o700);
+  const pinned = await stat(unchanged);
+  const transient = join(root, "work/src/node_modules");
+  await mkdir(transient);
+  await writeFile(join(transient, "cache"), "kept");
+  await symlink("./cache", join(transient, "symlink"));
+  await writeFile(join(root, "tmp/daemon"), "alive");
+  const next = {
+    directories: ["/work/new", "/work/src"],
+    files: [
+      ["/work/new/c", "Yw=="],
+      ["/work/src/a", "ZA=="],
+      ["/work/src/b", "Yg=="],
+    ],
+  };
+  await reconcile({ ...next, attachments: [["fresh.txt", "current"]] });
+  expect(decodeSnapshot(await guest(captureCommand()))).toEqual(next);
+  expect((await stat(edited)).mode & 0o100).toBe(0o100);
+  expect((await stat(unchanged)).ino).toBe(pinned.ino);
+  expect(await readFile(join(root, "tmp/daemon"), "utf8")).toBe("alive");
+  expect(await readFile(join(transient, "symlink"), "utf8")).toBe("kept");
+  await expect(stat(join(root, "input/secret.txt"))).rejects.toMatchObject({ code: "ENOENT" });
+  expect(await readFile(join(root, "input/fresh.txt"), "utf8")).toBe("current");
+  await reconcile({ ...next, attachments: [] });
+  await expect(stat(join(root, "input/fresh.txt"))).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it("does not write through links left by an earlier command", async () => {
+  await restore(empty);
+  const path = join(root, "work/src");
+  const victim = join(root, "tmp/victim");
+  await writeFile(victim, "outside");
+  const state = { ...empty, directories: ["/work/src"], files: [["/work/src/victim", "YQ=="]] };
+  await symlink("../tmp", path);
+  await expect(reconcile(state)).rejects.toThrow();
+  await rm(path);
+  await mkdir(path);
+  await link(victim, join(path, "victim"));
+  await expect(reconcile(state)).rejects.toThrow();
+  expect(await readFile(victim, "utf8")).toBe("outside");
+});
+
+it("refuses a replaced attachment directory and unsafe staging names", async () => {
+  await restore(empty);
+  await chmod(join(root, "input"), 0o700);
+  await rm(join(root, "input"), { recursive: true });
+  await symlink("./tmp", join(root, "input"));
+  await expect(reconcile({ ...empty, attachments: [["victim", "data"]] })).rejects.toThrow();
+  await expect(stat(join(root, "tmp/victim"))).rejects.toMatchObject({ code: "ENOENT" });
+  for (const path of ["../../tmp/restore", "/tmp/navi-$USER.json", "/tmp/navi-foo.json"]) {
+    expect(() => reconcileCommand(path)).toThrow();
   }
 });

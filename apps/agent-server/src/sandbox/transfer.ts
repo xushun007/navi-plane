@@ -7,8 +7,8 @@ const transient = [".git", "node_modules", ".venv", "__pycache__"];
 
 // Programs are constant. The request, attachment names and file bytes never enter the shell.
 // Isolate Python from the guest's working directory, user site and PYTHON* overrides.
-function program(body: string) {
-  return `python3 -I -S - / user <<'NAVI_TRANSFER'
+function program(body: string, absolute = false) {
+  return `${absolute ? "/usr/bin/python3" : "python3"} -I -S - / user <<'NAVI_TRANSFER'
 import base64, json, os, stat, sys
 root, user = sys.argv[1:]
 work = os.path.join(root, "work")
@@ -18,66 +18,162 @@ ${body}
 NAVI_TRANSFER`;
 }
 
-// Run as root exactly once on a pristine guest before any user process starts.
-// Fail closed if either destination already exists, including symbolic links.
+// Reusing a guest requires a fresh, unpredictable upload path. Never forward
+// tool arguments or a user-supplied filename as part of the program.
+export function reconcileCommand(stagingPath: string) {
+  if (!/^\/tmp\/navi-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.json$/.test(stagingPath))
+    throw new Error("Invalid sandbox staging path");
+  return restore(stagingPath.slice(5), true);
+}
+
 export function restoreCommand() {
-  return program(String.raw`
-import pwd, re, unicodedata
+  return restore(".navi-restore.json", false);
+}
+
+// Use root only for the staged payload and the read-only attachment directory.
+// Processes left running by the previous turn can still change the user-owned
+// tree. Drop privileges before reconciling it and never follow links.
+function restore(filename: string, reuse: boolean) {
+  return program(
+    String.raw`
+import pwd, re, shutil, unicodedata
 owner = pwd.getpwnam(user)
-source = os.path.join(root, "tmp", ".navi-restore.json")
-with os.fdopen(os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
-    os.unlink(source)
-    if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+reuse = ${reuse ? "True" : "False"}
+flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+tmp = os.open(os.path.join(root, "tmp"), flags | os.O_DIRECTORY)
+source = ${JSON.stringify(filename)}
+with os.fdopen(os.open(source, flags, dir_fd=tmp), "rb") as stream:
+    actual = os.fstat(stream.fileno())
+    if not stat.S_ISREG(actual.st_mode) or actual.st_uid != os.geteuid() or actual.st_nlink != 1:
         raise ValueError()
+    os.unlink(source, dir_fd=tmp)
     state = json.load(stream)
+os.close(tmp)
 
-def safe(relative):
-    if any(x in ("", ".", "..") for x in relative.split("/")) or "\\" in relative:
+def safe(name):
+    if name in ("", ".", "..") or "/" in name or "\\" in name:
         raise ValueError()
-    if any(unicodedata.category(c) in ("Cc", "Cs", "Cf") for c in relative):
+    if any(unicodedata.category(c) in ("Cc", "Cs", "Cf") for c in name):
         raise ValueError()
 
-def destination(path):
+tree = {}
+def add(path, value):
     if not path.startswith("/work/") or len(path) > 512:
         raise ValueError()
     relative = path[6:]
-    safe(relative)
     if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", relative):
         raise ValueError()
-    return os.path.join(work, relative)
+    *parents, name = relative.split("/")
+    safe(name)
+    node = tree
+    for part in parents:
+        node = node[part]
+    if name in node or (isinstance(value, dict) and name in excluded):
+        raise ValueError()
+    node[name] = value
 
 if len(state["files"]) + len(state["directories"]) > ${maxEntries}:
     raise ValueError()
-os.umask(0o077)
-os.mkdir(work)
-folders = [work]
 for path in sorted(state["directories"]):
-    folder = destination(path)
-    if os.path.basename(folder) in excluded:
-        raise ValueError()
-    os.mkdir(folder)
-    folders.append(folder)
+    add(path, {})
 for path, encoded in state["files"]:
     data = base64.b64decode(encoded, validate=True)
     limit -= len(data)
     if limit < 0:
         raise ValueError()
-    with open(destination(path), "xb") as f:
-        f.write(data)
-        os.fchown(f.fileno(), owner.pw_uid, owner.pw_gid)
-inputs = os.path.join(root, "input")
-os.mkdir(inputs)
+    add(path, data)
 for name, text in state["attachments"]:
     safe(name)
-    if "/" in name:
-        raise ValueError()
-    with open(os.path.join(inputs, name), "xb") as f:
-        f.write(text.encode("utf-8"))
-        os.fchmod(f.fileno(), 0o444)
-os.chmod(inputs, 0o555)
-for folder in reversed(folders):
-    os.chown(folder, owner.pw_uid, owner.pw_gid)
-`);
+
+os.umask(0o077)
+inputs = os.path.join(root, "input")
+if not reuse:
+    os.mkdir(work)
+    os.chown(work, owner.pw_uid, owner.pw_gid)
+    os.mkdir(inputs)
+fd = os.open(inputs, flags | os.O_DIRECTORY)
+meta = os.fstat(fd)
+if meta.st_uid != os.geteuid() or meta.st_mode & 0o022:
+    raise ValueError()
+os.fchmod(fd, 0o700)
+try:
+    for name in os.listdir(fd):
+        os.unlink(name, dir_fd=fd)
+    for name, text in state["attachments"]:
+        with os.fdopen(os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=fd), "wb") as f:
+            f.write(text.encode("utf-8"))
+            os.fchmod(f.fileno(), 0o444)
+finally:
+    os.fchmod(fd, 0o555)
+    os.close(fd)
+
+if os.geteuid() == 0:
+    os.setgroups([])
+    os.setgid(owner.pw_gid)
+    os.setuid(owner.pw_uid)
+if os.geteuid() != owner.pw_uid:
+    raise ValueError()
+
+def replace(parent, name, data, mode):
+    temp = ".navi-" + os.urandom(16).hex()
+    with os.fdopen(os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode, dir_fd=parent), "wb") as f:
+        f.write(data)
+    os.replace(temp, name, src_dir_fd=parent, dst_dir_fd=parent)
+
+def merge(parent, wanted):
+    for name in os.listdir(parent):
+        current = os.stat(name, dir_fd=parent, follow_symlinks=False)
+        target = wanted.get(name)
+        if current.st_dev != device:
+            raise ValueError()
+        if stat.S_ISDIR(current.st_mode):
+            if name in excluded:
+                if target is not None:
+                    raise ValueError()
+                continue
+            if isinstance(target, dict):
+                continue
+            if not shutil.rmtree.avoids_symlink_attacks:
+                raise ValueError()
+            os.fchdir(parent)
+            shutil.rmtree(name)
+        elif stat.S_ISREG(current.st_mode) and current.st_nlink == 1:
+            if not isinstance(target, bytes):
+                os.unlink(name, dir_fd=parent)
+                continue
+            with os.fdopen(os.open(name, flags, dir_fd=parent), "rb") as f:
+                if not os.path.samestat(current, os.fstat(f.fileno())):
+                    raise ValueError()
+                if f.read(len(target) + 1) != target:
+                    replace(parent, name, target, 0o600 | (current.st_mode & 0o100))
+            del wanted[name]
+        else:
+            raise ValueError()
+    for name, target in wanted.items():
+        if isinstance(target, bytes):
+            replace(parent, name, target, 0o600)
+            continue
+        try:
+            os.mkdir(name, dir_fd=parent)
+        except FileExistsError:
+            pass
+        child = os.open(name, flags | os.O_DIRECTORY, dir_fd=parent)
+        try:
+            if os.fstat(child).st_dev != device:
+                raise ValueError()
+            merge(child, target)
+        finally:
+            os.close(child)
+
+fd = os.open(work, flags | os.O_DIRECTORY)
+device = os.fstat(fd).st_dev
+try:
+    merge(fd, tree)
+finally:
+    os.close(fd)
+`,
+    reuse,
+  );
 }
 
 // Run unprivileged. Open each child relative to its parent's pinned descriptor.

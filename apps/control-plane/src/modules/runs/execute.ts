@@ -1,6 +1,7 @@
 import { agentEvent } from "@navi/protocol/internal";
 import { bodyLimit, type Step } from "@navi/protocol/public";
 import type { FastifyBaseLogger } from "fastify";
+import { recordSandbox } from "../../infrastructure/postgres/sandbox.ts";
 import {
   append,
   attachTrace,
@@ -117,6 +118,11 @@ export async function execute(lease: Lease, logger: FastifyBaseLogger) {
       }
       await deltas.boundary();
       controller.signal.throwIfAborted();
+      if (event.type === "sandbox") {
+        if (!input.target?.cloud || !(await recordSandbox(lease, event.sandbox)))
+          throw new Error("Invalid sandbox binding");
+        continue;
+      }
       if (event.type === "tool.progress") continue;
       if (event.type === "steering") {
         await markSteering(lease, event.id, event.status);

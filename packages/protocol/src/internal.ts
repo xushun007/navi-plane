@@ -7,6 +7,8 @@ import {
   fileName,
   plan,
   prompt,
+  sandboxAction,
+  sandboxResource,
   step,
   target,
   traceRef,
@@ -52,6 +54,16 @@ const harnessState = z
   .nullable();
 const publication = z.strictObject({ workspaceVersion: z.uuid(), harnessState });
 export type Publication = z.infer<typeof publication>;
+export const sandboxInfo = sandboxResource
+  .pick({ cpu: true, memoryMB: true, startedAt: true, idleSeconds: true, retentionSeconds: true })
+  .extend({ id: sandboxAction.shape.id, state: z.enum(["running", "paused", "released"]) });
+export type SandboxInfo = z.infer<typeof sandboxInfo>;
+export const sandboxRequest = sandboxAction.extend({
+  target: target.unwrap(),
+  sessionId: z.uuid(),
+  action: z.enum(["inspect", "pause", "resume", "destroy"]),
+});
+export type SandboxRequest = z.infer<typeof sandboxRequest>;
 export const execution = prompt
   .extend({
     projectSource: z.array(artifact).min(1).max(5).optional(),
@@ -59,6 +71,7 @@ export const execution = prompt
     history: recoveryHistory.optional(),
     runId: z.uuid().optional(),
     runtimeId: z.uuid().optional(),
+    sandboxId: sandboxAction.shape.id.optional(),
     sessionId: z.uuid(),
     target,
     workspaceVersion: z.uuid().nullable(),
@@ -71,6 +84,7 @@ export const execution = prompt
   );
 export type Execution = z.infer<typeof execution>;
 export const agentEvent = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("sandbox"), sandbox: sandboxInfo }),
   z.object({ type: z.literal("steering"), id: z.uuid(), status: z.enum(["accepted", "applied"]) }),
   z.object({ type: z.literal("plan"), plan }),
   z.object({ type: z.literal("context"), context: contextReport }),
@@ -96,7 +110,7 @@ export const agentEvent = z.discriminatedUnion("type", [
 ]);
 export type AgentEvent = z.infer<typeof agentEvent>;
 
-export const executionProtocol = "workspace-v1-steering";
+export const executionProtocol = "workspace-v1-session-sandbox";
 export const runtimeHealth = capabilities.extend({
   executionProtocol: z.literal(executionProtocol),
   project: traceRef.shape.project.optional(),

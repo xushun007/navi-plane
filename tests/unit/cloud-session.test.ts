@@ -144,3 +144,62 @@ it("discards an invalid checkpoint and hides provider diagnostics", async () => 
     await session.close();
   }
 });
+
+it("disconnects without destroying a bound guest and reconciles fresh input on reconnect", async () => {
+  const { guest, controller } = fixture();
+  const info = {
+    id: "sbx-example",
+    state: "running" as const,
+    idleSeconds: 1800,
+    retentionSeconds: 604800,
+  };
+  const report = vi.fn();
+  const sessionId = crypto.randomUUID();
+  const first = cloudSession(config, controller.signal, async () => ({ ...guest, info }), {
+    sessionId,
+    report,
+  });
+  await first.run("write", state, []);
+  await first.close();
+  expect(report).toHaveBeenCalledWith(info);
+  expect(guest.close).not.toHaveBeenCalled();
+  const second = cloudSession(
+    config,
+    controller.signal,
+    async (_, binding) => {
+      expect(binding?.id).toBe(info.id);
+      return { ...guest, info, reused: true };
+    },
+    { sessionId, report, id: info.id },
+  );
+  await second.run("bad", state, [["new.txt", "text"]]);
+  await second.close();
+  expect(guest.close).not.toHaveBeenCalled();
+  const [body, , path] = guest.upload.mock.calls[1];
+  expect(JSON.parse(body).attachments).toEqual([["new.txt", "text"]]);
+  expect(path).toMatch(/^\/tmp\/navi-[a-f0-9-]+\.json$/);
+});
+
+it("cleans up an unbound allocation on failed restore but keeps an existing guest", async () => {
+  for (const reused of [false, true]) {
+    const { guest, controller } = fixture();
+    const info = {
+      id: "sbx-existing",
+      state: "running" as const,
+      idleSeconds: 1800,
+      retentionSeconds: 604800,
+    };
+    const report = vi.fn();
+    guest.upload.mockRejectedValueOnce(Error("upload"));
+    const session = cloudSession(
+      config,
+      controller.signal,
+      async () => ({ ...guest, info, reused }),
+      { sessionId: crypto.randomUUID(), id: reused ? info.id : undefined, report },
+    );
+    await expect(session.run("write", state, [])).rejects.toMatchObject({ reason: "restore" });
+    await session.close();
+    expect(guest.close).toHaveBeenCalledTimes(reused ? 0 : 1);
+    expect(report).not.toHaveBeenCalled();
+  }
+});

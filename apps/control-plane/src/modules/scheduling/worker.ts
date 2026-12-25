@@ -2,12 +2,25 @@ import { setTimeout as wait } from "node:timers/promises";
 import type { FastifyBaseLogger } from "fastify";
 import { claim, reconcile } from "../../infrastructure/postgres/store.ts";
 import { execute } from "../runs/execute.ts";
+import { sweepSandboxes } from "../sandboxes/lifecycle.ts";
 
 export async function work(signal: AbortSignal, log: FastifyBaseLogger) {
   const active = new Set<Promise<void>>();
   let nextCheck = 0;
+  let nextSweep = 0;
   while (!signal.aborted) {
     try {
+      if (performance.now() >= nextSweep) {
+        nextSweep = Number.POSITIVE_INFINITY;
+        void sweepSandboxes()
+          .then((failed) => {
+            if (failed) log.warn({ failed }, "sandbox.sweep_incomplete");
+          })
+          .catch(() => log.warn("sandbox.sweep_failed"))
+          .finally(() => {
+            nextSweep = performance.now() + 30000;
+          });
+      }
       if (performance.now() >= nextCheck) {
         for (const run of await reconcile()) log.warn(run, "run.lease_expired");
         nextCheck = performance.now() + 1000;

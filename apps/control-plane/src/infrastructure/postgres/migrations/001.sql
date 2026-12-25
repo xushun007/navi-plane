@@ -28,6 +28,16 @@ CREATE TABLE IF NOT EXISTS sessions (
 CREATE UNIQUE INDEX IF NOT EXISTS session_owner_creation_key ON sessions(tenant_id,owner_id,creation_key);
 CREATE INDEX IF NOT EXISTS session_owner_updated ON sessions(tenant_id,owner_id,updated DESC);
 
+-- Management reservations serialize cloud operations with Run admission without
+-- holding a database transaction open during remote provisioning or teardown.
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS sandbox jsonb;
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS sandbox_due timestamptz;
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS sandbox_op uuid;
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS sandbox_until timestamptz;
+CREATE INDEX IF NOT EXISTS sandbox_due_idx ON sessions(sandbox_due) WHERE sandbox_due IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS sandbox_binding ON sessions((sandbox->>'id'))
+  WHERE sandbox->>'state' IN ('running','paused');
+
 CREATE TABLE IF NOT EXISTS runs (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
  "sessionId" uuid NOT NULL REFERENCES sessions(id),

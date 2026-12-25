@@ -1,19 +1,82 @@
+import { type SandboxInfo, type SandboxRequest, sandboxInfo } from "@navi/protocol/internal";
+import type { Sandbox } from "e2b";
 import type { E2BConfig } from "./config.ts";
 import { SandboxFailure } from "./failure.ts";
 import type { Guest } from "./session.ts";
 
 // Do not inherit process-wide SDK overrides or install API credentials inside a guest.
-export async function createE2B(config: E2BConfig): Promise<Guest> {
+function options(config: E2BConfig) {
   if (process.env.E2B_SANDBOX_URL) throw new Error("Unexpected E2B guest override");
-  const { Sandbox, CommandExitError, AuthenticationError, RateLimitError, ServiceBusyError } =
-    await import("e2b");
-  const sandbox = await Sandbox.create(config.template, {
+  return {
     apiKey: config.apiKey,
     apiUrl: config.apiUrl,
     domain: config.domain,
     debug: false,
     retries: 0,
     requestTimeoutMs: 30000,
+  };
+}
+
+async function inspect(config: E2BConfig, sessionId: string, id: string): Promise<SandboxInfo> {
+  const { E2B, SandboxNotFoundError } = await import("e2b");
+  const client = new E2B(options(config));
+  const policy = {
+    id,
+    idleSeconds: config.idleSeconds,
+    retentionSeconds: config.retentionSeconds ?? 604800,
+  };
+  try {
+    const info = await client.Sandbox.getInfo(id);
+    if (info.sandboxId !== id || info.metadata.naviSession !== sessionId)
+      throw new Error("Sandbox ownership mismatch");
+    return sandboxInfo.parse({
+      ...policy,
+      state: info.state,
+      cpu: info.cpuCount,
+      memoryMB: info.memoryMB,
+      startedAt: info.startedAt.getTime(),
+    });
+  } catch (error) {
+    if (error instanceof SandboxNotFoundError) return { ...policy, state: "released" };
+    throw error;
+  }
+}
+
+export async function manageE2B(config: E2BConfig, { sessionId, id, action }: SandboxRequest) {
+  const { E2B } = await import("e2b");
+  const client = new E2B(options(config));
+  const info = await inspect(config, sessionId, id);
+  if (info.state === "released" || action === "inspect") return info;
+  if (action === "destroy") {
+    await client.Sandbox.kill(id);
+    return { ...info, state: "released" as const };
+  }
+  if (action === "pause" && info.state === "running") await client.Sandbox.pause(id);
+  if (action === "resume" && info.state === "paused")
+    await client.Sandbox.connect(id, { timeoutMs: config.idleSeconds * 1000 });
+  const updated = await inspect(config, sessionId, id);
+  if (updated.state !== (action === "pause" ? "paused" : "running"))
+    throw new Error("Sandbox transition unconfirmed");
+  return updated;
+}
+
+export type Binding = { sessionId: string; id?: string; report: (info: SandboxInfo) => void };
+export async function createE2B(config: E2BConfig, binding?: Binding): Promise<Guest> {
+  const { E2B, AuthenticationError, RateLimitError, ServiceBusyError } = await import("e2b");
+  const { Sandbox } = new E2B(options(config));
+  if (binding?.id) {
+    const current = await inspect(config, binding.sessionId, binding.id);
+    if (current.state !== "released") {
+      const sandbox = await Sandbox.connect(current.id, { timeoutMs: config.idleSeconds * 1000 });
+      return adapter(sandbox, { ...current, state: "running" }, true);
+    }
+    binding.report(current);
+  }
+  const sandbox = await Sandbox.create(config.template, {
+    ...(binding && {
+      metadata: { naviSession: binding.sessionId },
+      lifecycle: { onTimeout: "pause" as const },
+    }),
     timeoutMs: config.idleSeconds * 1000,
     network: {
       allowPublicTraffic: false,
@@ -34,18 +97,31 @@ export async function createE2B(config: E2BConfig): Promise<Guest> {
       throw new SandboxFailure("provider_busy");
     throw new SandboxFailure("create");
   });
+  try {
+    const info = binding ? await inspect(config, binding.sessionId, sandbox.sandboxId) : undefined;
+    if (info && info.state !== "running") throw new Error("Not running");
+    return adapter(sandbox, info, false);
+  } catch (error) {
+    await sandbox.kill().catch(() => false);
+    throw error;
+  }
+}
+function adapter(sandbox: Sandbox, info: SandboxInfo | undefined, reused: boolean): Guest {
   return {
+    info,
+    reused,
     renew(seconds, signal) {
       return sandbox.setTimeout(seconds * 1000, { signal, requestTimeoutMs: 10000 });
     },
-    async upload(data, signal) {
-      await sandbox.files.write("/tmp/.navi-restore.json", data, {
+    async upload(data, signal, path = "/tmp/.navi-restore.json") {
+      await sandbox.files.write(path, data, {
         user: "root",
         signal,
         requestTimeoutMs: 30000,
       });
     },
     async run(command, options) {
+      const { CommandExitError } = await import("e2b");
       const guard = new AbortController();
       const signal = AbortSignal.any([options.signal, guard.signal]);
       let size = 0;
@@ -55,7 +131,8 @@ export async function createE2B(config: E2BConfig): Promise<Guest> {
         else options.progress?.();
       }
       try {
-        const result = await sandbox.commands.run(command, {
+        const handle = await sandbox.commands.run(command, {
+          background: true,
           user: options.user,
           cwd: options.cwd,
           signal,
@@ -63,8 +140,18 @@ export async function createE2B(config: E2BConfig): Promise<Guest> {
           onStdout: received,
           onStderr: received,
         });
-        signal.throwIfAborted();
-        return result;
+        const stop = () => {
+          void handle.kill().catch(() => false);
+        };
+        if (signal.aborted) stop();
+        else signal.addEventListener("abort", stop, { once: true });
+        try {
+          const result = await handle.wait();
+          signal.throwIfAborted();
+          return result;
+        } finally {
+          signal.removeEventListener("abort", stop);
+        }
       } catch (error) {
         signal.throwIfAborted();
         if (error instanceof CommandExitError)

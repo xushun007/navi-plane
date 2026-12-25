@@ -14,6 +14,7 @@ import { Button } from "../../shared/ui/Button";
 import { Plane } from "../../shared/ui/Plane";
 import { ArtifactWorkspace, useArtifactPanel } from "../artifacts/ArtifactWorkspace";
 import { Chat } from "../chat/Chat";
+import { SandboxButton } from "../sandbox/SandboxButton";
 
 function activeSession() {
   return session.shape.id.safeParse(location.hash.slice(1)).data ?? "";
@@ -213,6 +214,7 @@ function Workspace({ actor }: { actor: Identity }) {
               工作区
             </Button>
           )}
+          {current?.target?.cloud && <SandboxButton key={active} sessionId={active} />}
           {panel.minimized && (
             <Button variant="outline" title={panel.minimized} onClick={panel.restore}>
               返回文件

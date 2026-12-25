@@ -21,7 +21,8 @@ const config = z.object({
     .min(1)
     .max(256)
     .regex(/^[\w.\-/:]+$/),
-  idleSeconds: z.coerce.number().int().min(60).max(86400),
+  idleSeconds: z.coerce.number().int().min(300).max(86400),
+  retentionSeconds: z.coerce.number().int().min(300).max(604800).optional(),
   maxConcurrent: z.coerce.number().int().positive().safe(),
   allowInternet: z.enum(["true", "false"]).transform((v) => v === "true"),
 });
@@ -47,7 +48,8 @@ export function parseSandbox(env: NodeJS.ProcessEnv): E2BConfig | undefined {
     apiUrl: env.SANDBOX_API_URL?.trim(),
     domain: env.SANDBOX_DOMAIN?.trim(),
     template: env.SANDBOX_TEMPLATE ?? "code-interpreter-v1",
-    idleSeconds: env.SANDBOX_IDLE_TIMEOUT_SECONDS ?? 900,
+    idleSeconds: env.SANDBOX_IDLE_TIMEOUT_SECONDS ?? 1800,
+    retentionSeconds: env.SANDBOX_RETENTION_SECONDS ?? 604800,
     maxConcurrent: env.SANDBOX_MAX_CONCURRENT ?? 3,
     allowInternet: env.SANDBOX_ALLOW_INTERNET ?? "false",
   });
@@ -55,5 +57,7 @@ export function parseSandbox(env: NodeJS.ProcessEnv): E2BConfig | undefined {
     const fields = result.error.issues.map((issue) => issue.path[0]).join(", ");
     throw new Error(`Invalid E2B sandbox configuration (${fields})`);
   }
+  if ((result.data.retentionSeconds ?? 604800) <= result.data.idleSeconds)
+    throw new Error("Invalid E2B sandbox configuration (retentionSeconds)");
   return result.data;
 }

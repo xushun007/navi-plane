@@ -3,6 +3,9 @@ export function transfers() {
   let notify: (() => void) | undefined;
   let last = 0;
   return {
+    wake() {
+      notify?.();
+    },
     received() {
       if (Date.now() - last < 5000 || !notify) return;
       last = Date.now();

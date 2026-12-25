@@ -32,7 +32,7 @@ import { artifacts } from "../files/artifacts.ts";
 const client = postgres(process.env.DATABASE_URL || "postgres://navi@127.0.0.1:55437/postgres", {
   onnotice: () => {},
 });
-const db = drizzle(client);
+export const db = drizzle(client);
 await client.begin(async (tx) => {
   await tx`SELECT pg_advisory_xact_lock(4311006)`;
   const schema = new URL("./migrations/001.sql", import.meta.url);
@@ -42,12 +42,12 @@ export const closeStore = () => client.end();
 const now = sql`extract(epoch from clock_timestamp())*1000`;
 export type Lease = { id: string; fence: string };
 // Public reads and mutations are scoped through the immutable parent session.
-const visible = (actor: Principal) =>
+export const visible = (actor: Principal) =>
   sql`s.tenant_id=${actor.tenantId} AND s.owner_id=${actor.ownerId}`;
 const visibleRun = (actor: Principal) =>
   sql`EXISTS (SELECT 1 FROM sessions s WHERE s.id=runs."sessionId" AND ${visible(actor)})`;
 const deadline = sql`clock_timestamp()+interval '15 seconds'`;
-const owned = (lease: Lease) =>
+export const owned = (lease: Lease) =>
   sql`id=${lease.id} AND status='RUNNING' AND fence=${lease.fence} AND lease_until>clock_timestamp()`;
 
 export async function claim(id?: string): Promise<Lease | undefined> {
@@ -92,7 +92,8 @@ async function contextFor(sessionId: string) {
 
 export async function loadInput(lease: Lease) {
   const [row] =
-    await db.execute(sql`SELECT r.*,s.target,s.workspace_version,s.harness_state,s.work_checkpoint,s.tenant_id,s.owner_id FROM
+    await db.execute(sql`SELECT r.*,s.target,s.workspace_version,s.harness_state,s.work_checkpoint,
+ CASE WHEN s.sandbox->>'state' IN ('running','paused') THEN s.sandbox->>'id' END AS sandbox_id,s.tenant_id,s.owner_id FROM
  (SELECT * FROM runs WHERE ${owned(lease)} AND NOT dispatched) r
  JOIN sessions s ON s.id=r."sessionId"`);
   if (!row) return;
@@ -154,6 +155,7 @@ export async function loadInput(lease: Lease) {
     workspaceVersion: row.workspace_version,
     harnessState: row.harness_state,
     workCheckpoint: row.work_checkpoint ?? undefined,
+    sandboxId: row.sandbox_id ?? undefined,
     history: row.target ? await contextFor(data.sessionId) : undefined,
   });
 }
@@ -397,12 +399,14 @@ export const submit = (
 ) =>
   db.transaction(async (tx) => {
     let id: string;
+    let managingSandbox = false;
     if (typeof destination === "string") {
       id = destination;
       const [parent] = await tx.execute(
-        sql`SELECT id FROM sessions s WHERE id=${id} AND ${visible(actor)} FOR UPDATE`,
+        sql`SELECT id,sandbox_until>clock_timestamp() AS reserved FROM sessions s WHERE id=${id} AND ${visible(actor)} FOR UPDATE`,
       );
       if (!parent) return null;
+      managingSandbox = !!parent.reserved;
     } else {
       // The unique key serializes concurrent first messages across control planes.
       const [row] =
@@ -436,6 +440,7 @@ export const submit = (
         return "KEY_CONFLICT" as const;
       return { data };
     }
+    if (managingSandbox) return "SESSION_BUSY" as const;
     // The session lock serializes new prompts. A replay above must still return
     // its original receipt even though the accepted continuation is now newer.
     if (continueFrom) {

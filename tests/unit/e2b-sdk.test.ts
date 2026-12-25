@@ -2,7 +2,7 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import { expect, it, vi } from "vitest";
 import type { E2BConfig } from "../../apps/agent-server/src/sandbox/config.ts";
-import { checkE2B, createE2B } from "../../apps/agent-server/src/sandbox/e2b.ts";
+import { checkE2B, createE2B, manageE2B } from "../../apps/agent-server/src/sandbox/e2b.ts";
 
 type Call = { request: string; authenticated: boolean; body: unknown };
 
@@ -19,6 +19,20 @@ async function withApi(test: (config: E2BConfig, calls: Call[]) => Promise<void>
       authenticated: req.headers["x-api-key"] === apiKey,
       body: raw ? JSON.parse(raw) : null,
     });
+    if (req.method === "GET" && req.url === "/sandboxes/sb-unit" && status === 201) {
+      res.writeHead(200, { "Content-Type": "application/json" }).end(
+        JSON.stringify({
+          sandboxID: "sb-unit",
+          metadata: { naviSession: "owned" },
+          state: "running",
+          cpuCount: 2,
+          memoryMB: 2048,
+          startedAt: new Date().toISOString(),
+          envdVersion: "0.5.1",
+        }),
+      );
+      return;
+    }
     if (req.method === "GET") {
       res
         .writeHead(status, { "Content-Type": "application/json" })
@@ -136,4 +150,31 @@ it("reports rejected credentials without the provider response", async () => {
   await withApi(async (config) => {
     await expect(createE2B(config)).rejects.toMatchObject({ reason: "auth" });
   }, 401);
+});
+
+it("checks provider metadata before reconnecting or destroying a session guest", async () => {
+  await withApi(async (config, calls) => {
+    const binding = { sessionId: "owned", report: vi.fn() };
+    const guest = await createE2B(config, binding);
+    expect(calls[0].body).toMatchObject({ autoPause: true, metadata: { naviSession: "owned" } });
+    expect(guest.info).toMatchObject({ id: "sb-unit", state: "running", cpu: 2, memoryMB: 2048 });
+    const target = {
+      model: "cloud",
+      ref: "b".repeat(64),
+      sandbox: true,
+      cloud: { allowInternet: false },
+    };
+    await expect(
+      createE2B(config, { ...binding, sessionId: "different", id: "sb-unit" }),
+    ).rejects.toThrow("ownership");
+    await expect(
+      manageE2B(config, { id: "sb-unit", sessionId: "different", action: "destroy", target }),
+    ).rejects.toThrow("ownership");
+    expect(calls.slice(1).every((call) => call.request === "GET /sandboxes/sb-unit")).toBe(true);
+    expect(
+      (await manageE2B(config, { id: "sb-unit", sessionId: "owned", action: "destroy", target }))
+        .state,
+    ).toBe("released");
+    expect(calls.at(-1)?.request).toBe("DELETE /sandboxes/sb-unit");
+  });
 });
