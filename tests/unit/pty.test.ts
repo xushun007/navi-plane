@@ -9,7 +9,11 @@ import {
   type TerminalProvider,
   terminalSession,
 } from "../../apps/agent-server/src/sandbox/terminal.ts";
-import { verifyWork, WorkConflict } from "../../apps/agent-server/src/sandbox/terminal-e2b.ts";
+import {
+  UnconfirmedPty,
+  verifyWork,
+  WorkConflict,
+} from "../../apps/agent-server/src/sandbox/terminal-e2b.ts";
 import {
   openWorkState,
   prepareWorkspace,
@@ -179,4 +183,19 @@ it("expires idle terminals despite renewals and saves before notifying the contr
     { type: "closed" },
   ]);
   expect(pty.stop).toHaveBeenCalledOnce();
+});
+
+it("never publishes a final checkpoint or closed frame after an unconfirmed stop", async () => {
+  const pty = fixture();
+  pty.stop.mockRejectedValueOnce(Error("private provider error"));
+  const events = await exchange(async () => pty, [request, { type: "close" }]);
+  expect(events).toEqual([{ type: "ready" }, { type: "error", code: "TERMINAL_UNCONFIRMED" }]);
+  expect(pty.checkpoint).not.toHaveBeenCalled();
+});
+it("keeps an unknown PTY creation outcome fenced", async () => {
+  expect(
+    await exchange(async () => {
+      throw new UnconfirmedPty();
+    }, [request]),
+  ).toEqual([{ type: "error", code: "TERMINAL_UNCONFIRMED" }]);
 });

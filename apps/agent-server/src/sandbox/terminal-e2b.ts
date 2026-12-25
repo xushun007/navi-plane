@@ -7,6 +7,7 @@ import type { TerminalProvider } from "./terminal.ts";
 import { captureCommand, decodeSnapshot } from "./transfer.ts";
 
 export class WorkConflict extends Error {}
+export class UnconfirmedPty extends Error {}
 
 // A terminal attaches to the live guest. Never restore an old snapshot over it
 // or silently replace editor changes that have yet to reach the guest.
@@ -43,16 +44,20 @@ export const openTerminal: TerminalProvider = async (request: TerminalOpen, outp
   };
   verifyWork(work.state, await capture());
   signal.throwIfAborted();
-  const handle = await sandbox.pty.create({
-    user: "user",
-    cwd: "/work",
-    cols: 80,
-    rows: 24,
-    onData: output,
-    timeoutMs: 0,
-    requestTimeoutMs: 15000,
-    envs: { ...packageEnvironment(config), HISTFILE: "/dev/null" },
-  });
+  const handle = await sandbox.pty
+    .create({
+      user: "user",
+      cwd: "/work",
+      cols: 80,
+      rows: 24,
+      onData: output,
+      timeoutMs: 0,
+      requestTimeoutMs: 15000,
+      envs: { ...packageEnvironment(config), HISTFILE: "/dev/null" },
+    })
+    .catch(() => {
+      throw new UnconfirmedPty();
+    });
   const options = { requestTimeoutMs: 10000, signal };
   return {
     idleSeconds: config.idleSeconds,

@@ -111,7 +111,7 @@ export const agentEvent = z.discriminatedUnion("type", [
 ]);
 export type AgentEvent = z.infer<typeof agentEvent>;
 
-export const executionProtocol = "workspace-v1-terminal";
+export const executionProtocol = "workspace-v1-terminal-fenced";
 export const runtimeHealth = capabilities.extend({
   executionProtocol: z.literal(executionProtocol),
   project: traceRef.shape.project.optional(),

@@ -16,6 +16,7 @@ const labels = {
 const errors: Record<string, string> = {
   SANDBOX_CHANGED: "沙箱已变更，请返回资源面板核对实例。",
   SESSION_BUSY: "会话正忙，请在任务或其他终端结束后重试。",
+  TERMINAL_UNCONFIRMED: "无法确认远程终端已停止，最近的修改可能未保存。请返回云沙箱面板核对实例。",
   TERMINAL_UNAVAILABLE: "无法连接沙箱，请返回资源面板核对运行状态。",
   TERMINAL_IDLE: "终端因空闲断开，请核对工作区文件。",
   TERMINAL_PROTOCOL: "终端通信异常，请刷新页面后重新连接。",
