@@ -3,6 +3,7 @@ import { workspaceReply, workspaceRequest } from "@navi/protocol/internal";
 import { type WorkEntry, workPath } from "@navi/protocol/public";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import type { z } from "zod";
+import { compareWork } from "./changes.ts";
 import type { shellState } from "./work-file.ts";
 import { openWorkState, WorkspaceError } from "./workspace.ts";
 
@@ -42,15 +43,38 @@ export async function workspaceHandler(req: FastifyRequest, reply: FastifyReply)
   const input = parsed.data;
   if (input.action === "edit") return reply.code(403).send({ code: "READ_ONLY" });
   try {
-    const workspace = await openWorkState(input);
+    const workspace = await openWorkState(input, { allowEmpty: input.action === "restore" });
     const { entries } = describe(workspace?.state ?? { files: [], directories: [] });
+    if (input.action === "restore") {
+      if (!workspace) throw new WorkspaceError();
+      return workspaceReply.parse({ action: "restore", checkpoint: await workspace.save() });
+    }
+    if (input.action === "compare") {
+      const end = await openWorkState({ ...input, workCheckpoint: input.end });
+      if (!end) throw new WorkspaceError();
+      describe(end.state);
+      const result = compareWork(
+        workspace?.state ?? { files: [], directories: [] },
+        end.state,
+        input.path,
+      );
+      if (!result) return reply.code(404).send();
+      return workspaceReply.parse({ action: "compare", result });
+    }
     if (input.action === "list")
       return workspaceReply.parse({ action: "list", entries: [...entries.values()] });
     const entry = entries.get(input.path);
     const file = workspace?.state.files.find(([name]) => name === `/work/${input.path}`);
     if (!workspace || !entry || !file) return reply.code(404).send();
     return workspaceReply.parse({ action: "read", data: file[1] });
-  } catch {
+  } catch (error) {
+    if (
+      (input.action === "compare" || input.action === "restore") &&
+      error instanceof Error &&
+      "code" in error &&
+      error.code === "ENOENT"
+    )
+      return reply.code(410).send();
     return reply.code(503).send();
   }
 }

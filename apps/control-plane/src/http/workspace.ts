@@ -1,8 +1,13 @@
 import { type WorkspaceRequest, workspaceReply } from "@navi/protocol/internal";
-import { workRead } from "@navi/protocol/public";
+import { workPath, workRead, workRestore } from "@navi/protocol/public";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { getWorkspace, workspaceVersion } from "../infrastructure/postgres/store.ts";
+import {
+  commitWorkspace,
+  getWorkspace,
+  workHistory,
+  workspaceVersion,
+} from "../infrastructure/postgres/store.ts";
 import { headers, probe } from "../modules/scheduling/registry.ts";
 
 import { sendDownload } from "./download.ts";
@@ -24,7 +29,7 @@ async function access(request: Exclude<WorkspaceRequest, { action: "edit" }>) {
       });
       if (!res.ok) {
         await res.body?.cancel();
-        if ([400, 404, 413].includes(res.status)) return res.status;
+        if ([400, 404, 410, 413].includes(res.status)) return res.status;
       } else {
         const result = workspaceReply.parse(await res.json());
         if (result.action === request.action) return result;
@@ -48,6 +53,44 @@ export function registerWorkspace(app: FastifyInstance) {
       running: state.running,
       entries: result.entries,
     };
+  });
+
+  const changes = `${base}/changes/:runId`;
+  const selection = params.extend({ runId: z.uuid() });
+  app.get(changes, async (req, reply) => {
+    reply.header("Cache-Control", "no-store");
+    const { id, runId } = selection.parse(req.params);
+    const { path } = z.strictObject({ path: workPath.optional() }).parse(req.query);
+    const history = await workHistory(req.principal, id, runId);
+    if (!history) return reply.code(404).send();
+    const result = await access({ action: "compare", ...history.before, end: history.end, path });
+    if (typeof result === "number") return reply.code(result).send();
+    if (result.action !== "compare") return reply.code(503).send();
+    if (path) return result.result;
+    const state = await getWorkspace(req.principal, id);
+    if (!state) return reply.code(404).send();
+    return { changes: result.result, version: workspaceVersion(state.ref), running: state.running };
+  });
+  app.post(`${changes}/restore`, async (req, reply) => {
+    const { id, runId } = selection.parse(req.params);
+    const { version, point } = workRestore.parse(req.body);
+    const state = await getWorkspace(req.principal, id);
+    if (!state) return reply.code(404).send();
+    if (state.running) return reply.code(409).send({ code: "SESSION_BUSY" });
+    if (workspaceVersion(state.ref) !== version)
+      return reply.code(409).send({ code: "STALE_VERSION" });
+    const history = await workHistory(req.principal, id, runId);
+    if (!history) return reply.code(404).send();
+    const result = await access({
+      ...history.before,
+      action: "restore",
+      ...(point === "after" ? { workCheckpoint: history.end } : {}),
+    });
+    if (typeof result === "number") return reply.code(result).send();
+    if (result.action !== "restore") return reply.code(503).send();
+    const conflict = await commitWorkspace(req.principal, state.ref, result.checkpoint);
+    if (conflict) return reply.code(409).send({ code: conflict });
+    return { version: workspaceVersion({ ...state.ref, workCheckpoint: result.checkpoint }) };
   });
 
   app.put(`${base}/file`, (_req, reply) => reply.code(403).send({ code: "READ_ONLY" }));

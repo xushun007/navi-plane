@@ -13,6 +13,7 @@ import { DocumentViewer } from "./DocumentViewer";
 import { isHtmlArtifact } from "./readSource";
 import { VersionViewer } from "./VersionViewer";
 
+const ChangesPanel = lazy(() => import("../workspace/ChangesPanel"));
 const WorkspacePanel = lazy(() => import("../workspace/WorkspacePanel"));
 type Document = { file: FileInfo; href: string; project?: FileInfo[]; sourceFile?: string };
 export type ArtifactSelection = Document & {
@@ -25,6 +26,7 @@ export type ArtifactSelection = Document & {
 const Selection = createContext<ArtifactSelection | null>(null);
 const Panel = createContext<{
   visible: boolean;
+  changes: (url: string, path?: string) => void;
   workspace?: string;
   live?: string;
   preview: (id: string) => void;
@@ -55,10 +57,12 @@ export function ArtifactWorkspace({ children }: { children: ReactNode }) {
   const [selection, select] = useState<ArtifactSelection | null>(null);
   const [navigation, navigate] = useState(0);
   const [workspace, browse] = useState<string>();
+  const [comparison, compare] = useState<{ url: string; path?: string }>();
   const [live, preview] = useState<string>();
   const [lastBash, syncBash] = useState<{ session: string; step: string }>();
   const [revision, sync] = useState("");
   const close = useCallback(() => {
+    compare(undefined);
     preview(undefined);
     browse(undefined);
     select(null);
@@ -83,7 +87,11 @@ export function ArtifactWorkspace({ children }: { children: ReactNode }) {
     <>
       <Panel.Provider
         value={{
-          visible: !!(document || workspace || live) && !minimized,
+          changes: (url, path) => {
+            close();
+            compare({ url, path });
+          },
+          visible: !!(comparison || document || workspace || live) && !minimized,
           live,
           preview: (id) => {
             if (live === id) minimize(false);
@@ -98,7 +106,7 @@ export function ArtifactWorkspace({ children }: { children: ReactNode }) {
             if (workspace === id) minimize(false);
             else if (close()) browse(id);
           },
-          minimized: minimized ? document?.file.name : undefined,
+          minimized: minimized ? (comparison ? "工作区变更" : document?.file.name) : undefined,
           open,
           close,
           restore: () => minimize(false),
@@ -106,7 +114,17 @@ export function ArtifactWorkspace({ children }: { children: ReactNode }) {
       >
         <Selection.Provider value={selection}>{children}</Selection.Provider>
       </Panel.Provider>
-      {workspace ? (
+      {comparison ? (
+        <Suspense fallback={<div role="status">正在加载变更…</div>}>
+          <ChangesPanel
+            key={comparison.url}
+            {...comparison}
+            close={close}
+            minimized={minimized}
+            minimize={() => minimize(true)}
+          />
+        </Suspense>
+      ) : workspace ? (
         <Suspense fallback={<div role="status">正在加载工作区…</div>}>
           <WorkspacePanel
             key={workspace}

@@ -111,6 +111,7 @@ export const steeringItem = steerInput.extend({
 });
 export type SteeringItem = z.infer<typeof steeringItem>;
 export const run = z.object({
+  workChanges: z.boolean().optional(),
   steering: z.array(steeringItem).default([]),
   plan: plan.default([]),
   artifact: artifactRef.nullish(),

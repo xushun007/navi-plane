@@ -64,6 +64,15 @@ CREATE TABLE IF NOT EXISTS runs (
  artifact jsonb,
  UNIQUE ("sessionId", request_key)
 );
+-- Capture the first parent and the last fenced Bash checkpoint together.
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT FROM pg_attribute
+    WHERE attrelid='runs'::regclass AND attname='work_end' AND NOT attisdropped) THEN
+    ALTER TABLE runs ADD COLUMN work_base uuid, ADD COLUMN work_start uuid,
+      ADD COLUMN work_end uuid, ADD COLUMN "workChanges" boolean NOT NULL DEFAULT false;
+  END IF;
+END $$;
 -- Older v1 runs have no recorded plan or steering. Avoid an exclusive table lock
 -- on every control-plane restart once the column exists.
 DO $$
@@ -127,7 +136,7 @@ LANGUAGE sql STABLE AS $$
     'text',r.text,'answer',r.answer,'thinking',r.thinking,
     'files',r.files,'steps',r.steps,'plan',r.plan,'steering',r.steering,'usage',r.usage,'feedback',r.feedback,
     'status',r.status,'failure',r.failure,'sequence',r.sequence,
-    'started',r.started,'finished',r.finished
+    'workChanges',r."workChanges",'started',r.started,'finished',r.finished
   )
 $$;
 

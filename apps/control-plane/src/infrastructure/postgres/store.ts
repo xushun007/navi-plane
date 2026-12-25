@@ -367,11 +367,16 @@ export async function updateSteps(lease: Lease, steps: Step[], checkpoint?: stri
   }
   await db.transaction(async (tx) => {
     // Match submit and succeed. Recheck ownership after waiting for the session.
-    const [session] = await tx.execute(sql`SELECT s.id FROM sessions s JOIN
+    const [session] =
+      await tx.execute(sql`SELECT s.id,s.workspace_version,s.work_checkpoint FROM sessions s JOIN
       (SELECT "sessionId" FROM runs WHERE ${owned(lease)}) r ON s.id=r."sessionId"
       FOR UPDATE OF s`);
     if (!session) return;
-    const [changed] = await tx.execute(sql`${update} RETURNING "sessionId"`);
+    const [changed] =
+      await tx.execute(sql`UPDATE runs SET steps=${JSON.stringify(steps)}::jsonb, sequence=sequence+1,
+        work_base=CASE WHEN work_end IS NULL THEN ${session.workspace_version}::uuid ELSE work_base END,
+        work_start=CASE WHEN work_end IS NULL THEN ${session.work_checkpoint}::uuid ELSE work_start END,
+        work_end=${checkpoint},"workChanges"=true WHERE ${owned(lease)} RETURNING "sessionId"`);
     if (changed)
       await tx.execute(
         sql`UPDATE sessions SET work_checkpoint=${checkpoint} WHERE id=${changed.sessionId}`,
@@ -780,4 +785,19 @@ export async function commitWorkspace(actor: Principal, ref: WorkspaceRef, check
       ) RETURNING id`);
     if (!saved) return "SESSION_BUSY";
   });
+}
+
+export async function workHistory(actor: Principal, sessionId: string, runId: string) {
+  const [row] = await db.execute<{
+    workspaceVersion: string | null;
+    workCheckpoint: string | null;
+    end: string;
+  }>(sql`
+ SELECT r.work_base AS "workspaceVersion",r.work_start AS "workCheckpoint",r.work_end AS "end"
+ FROM sessions s JOIN runs r ON s.id=r."sessionId"
+ WHERE s.id=${sessionId} AND r.id=${runId} AND r.status<>'RUNNING' AND r.work_end IS NOT NULL AND ${visible(actor)}`);
+  if (row) {
+    const { end, ...start } = row;
+    return { before: { sessionId, ...start }, end };
+  }
 }

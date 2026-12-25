@@ -296,6 +296,20 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         expect(blocked.json()).toEqual({ code: "READ_ONLY" });
         expect(await listWork()).toEqual(state);
         expect((await readWork(state.version)).body).toBe("5050\n");
+        const changes = `${work}/changes/${draft.data.id}`;
+        expect((await history())[0].workChanges).toBe(true);
+        expect((await app.inject(changes)).json().changes).toContainEqual(
+          expect.objectContaining({ path: "amount.js", kind: "added" }),
+        );
+        const restore = async (point: string) =>
+          app.inject({
+            url: `${changes}/restore`,
+            method: "POST",
+            payload: { point, version: (await listWork()).version },
+          });
+        expect((await restore("before")).statusCode).toBe(200);
+        expect((await listWork()).entries).toEqual([]);
+        expect((await restore("after")).statusCode).toBe(200);
         const next = await start("restore-file-request", draft.data.sessionId);
         expect((await store.loadInput(next.lease))?.workCheckpoint).toBeTruthy();
         await execute(next.lease, app.log);

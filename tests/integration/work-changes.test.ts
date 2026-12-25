@@ -1,0 +1,142 @@
+import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { mkdtemp, rm } from "node:fs/promises";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, it, vi } from "vitest";
+import { bashSession } from "../../apps/agent-server/src/tools/bash/bash.ts";
+import { prepareWorkspace } from "../../apps/agent-server/src/workspace/workspace.ts";
+import { localPrincipal as actor } from "../../apps/control-plane/src/http/identity.ts";
+
+it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
+  "compares fenced Bash changes across runs and restores only a matching idle work version",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "navi-changes-"));
+    const server = createServer().listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const addr = server.address();
+    if (!addr || typeof addr === "string") throw Error();
+    server.close();
+    const endpoint = `http://127.0.0.1:${addr.port}`;
+    const token = randomUUID();
+    vi.stubEnv("DATABASE_URL", process.env.NAVI_TEST_DATABASE_URL);
+    vi.stubEnv("AGENT_URLS", endpoint);
+    vi.stubEnv("AGENT_TOKEN", token);
+    vi.stubEnv("NAVI_USERS", "");
+    vi.stubEnv("LOG_LEVEL", "silent");
+    vi.stubEnv("NAVI_DATA_DIR", root);
+    const agent = spawn(process.execPath, ["--import", "tsx", "apps/agent-server/src/index.ts"], {
+      env: {
+        HOME: root,
+        PATH: process.env.PATH,
+        AGENT_PORT: String(addr.port),
+        AGENT_TOKEN: token,
+        NAVI_DATA_DIR: root,
+        LOG_LEVEL: "silent",
+      },
+      stdio: "inherit",
+    });
+    const store = await import("../../apps/control-plane/src/infrastructure/postgres/store.ts");
+    const { app } = await import("../../apps/control-plane/src/http/app.ts");
+    try {
+      await vi.waitFor(
+        async () =>
+          expect(
+            (
+              await fetch(`${endpoint}/capabilities`, {
+                headers: { Authorization: `Bearer ${token}` },
+              })
+            ).ok,
+          ).toBe(true),
+        { timeout: 10000 },
+      );
+      const { id } = await store.createSession(actor, {
+        model: "fixture",
+        ref: "b".repeat(64),
+        sandbox: true,
+      });
+      async function begin() {
+        const result = await store.submit(actor, id, "change", randomUUID());
+        if (!result || typeof result === "string") throw Error("submit");
+        const lease = await store.claim(result.data.id);
+        if (!lease) throw Error("claim");
+        const input = await store.loadInput(lease);
+        if (!input) throw Error("input");
+        const run = await prepareWorkspace(input);
+        const bash = bashSession(run.cwd, [], new AbortController().signal);
+        const write = async (command: string) => {
+          expect(await bash(command)).toMatchObject({ exitCode: 0, stderr: "" });
+          const key = await run.checkpoint();
+          if (!key) throw Error("missing checkpoint");
+          await store.updateSteps(
+            lease,
+            [{ id: randomUUID(), tool: "bash", status: "success" }],
+            key,
+          );
+        };
+        return { lease, run, write, bash };
+      }
+      const first = await begin();
+      await first.write("echo original > notes; echo old > removed");
+      await store.succeed(first.lease, {
+        workspaceVersion: await first.run.snapshot(),
+        harnessState: null,
+      });
+      await first.run.discard();
+      const second = await begin();
+      await second.write("echo intermediate > notes");
+      await second.write("echo revised > notes; mv removed image && echo AP8= | base64 -d > image");
+      const url = `/v1/sessions/${id}/workspace/changes/${second.lease.id}`;
+      expect((await app.inject(url)).statusCode).toBe(404);
+      await store.finish(second.lease, "INTERRUPTED");
+      await second.run.discard();
+      await store.updateSteps(second.lease, [], randomUUID());
+      expect((await store.getRun(actor, second.lease.id))?.workChanges).toBe(true);
+      expect(
+        await store.workHistory({ ...actor, ownerId: "other" }, id, second.lease.id),
+      ).toBeUndefined();
+      const state = (await app.inject(url)).json();
+      expect(state.changes).toMatchObject([
+        { path: "image", format: "binary", lines: null },
+        { path: "notes", kind: "modified", lines: { added: 1, deleted: 1 } },
+        { path: "removed", kind: "deleted" },
+      ]);
+      expect((await app.inject(`${url}?path=notes`)).json()).toEqual({
+        before: "original\n",
+        after: "revised\n",
+      });
+      const restore = (version: string, point: string) =>
+        app.inject({ url: `${url}/restore`, method: "POST", payload: { version, point } });
+      expect((await restore(state.version, "before")).statusCode).toBe(200);
+      expect((await restore(state.version, "after")).statusCode).toBe(409);
+      const third = await begin();
+      try {
+        expect((await third.bash("cat notes removed")).stdout).toBe("original\nold\n");
+        expect((await restore((await app.inject(url)).json().version, "after")).statusCode).toBe(
+          409,
+        );
+      } finally {
+        await store.finish(third.lease, "INTERRUPTED");
+        await third.run.discard();
+      }
+      const version = (await app.inject(url)).json().version;
+      expect((await restore(version, "after")).statusCode).toBe(200);
+      const fourth = await begin();
+      try {
+        expect((await fourth.bash("cat notes")).stdout).toBe("revised\n");
+      } finally {
+        await store.finish(fourth.lease, "INTERRUPTED");
+        await fourth.run.discard();
+      }
+    } finally {
+      await app.close();
+      await store.closeStore();
+      if (agent.exitCode === null && agent.kill()) await once(agent, "exit");
+      vi.unstubAllEnvs();
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  25000,
+);

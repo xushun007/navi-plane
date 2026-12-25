@@ -31,3 +31,30 @@ export const workEdit = workRead.extend({
     .max(2097152)
     .refine((v) => !v.includes("\0") && !/\p{Cs}/u.test(v)),
 });
+
+export const workChanges = z
+  .array(
+    z.strictObject({
+      path: workPath,
+      kind: z.enum(["added", "deleted", "modified"]),
+      format: z.enum(["text", "binary", "large", "directory"]),
+      lines: z
+        .strictObject({ added: z.int().nonnegative(), deleted: z.int().nonnegative() })
+        .nullable(),
+    }),
+  )
+  .max(512);
+export type WorkChange = z.infer<typeof workChanges>[number];
+export const workComparison = z.strictObject({
+  version: workVersion,
+  running: z.boolean(),
+  changes: workChanges,
+});
+export const workSources = z.strictObject({
+  before: z.string().max(262144),
+  after: z.string().max(262144),
+});
+export const workRestore = z.strictObject({
+  version: workVersion,
+  point: z.enum(["before", "after"]),
+});

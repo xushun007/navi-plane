@@ -18,7 +18,7 @@ import {
   traceRef,
   usage,
 } from "./public.ts";
-import { workEdit, workEntries, workPath } from "./workspace.ts";
+import { workChanges, workEdit, workEntries, workPath, workSources } from "./workspace.ts";
 // Private control-to-agent data. Never include recovery text in public Run snapshots.
 export const contextWindow = 16;
 export const answerPreview = 1500;
@@ -131,12 +131,16 @@ const workRef = z.strictObject({
 });
 export const workspaceRequest = z.discriminatedUnion("action", [
   workRef.extend({ action: z.literal("list") }),
+  workRef.extend({ action: z.literal("compare"), end: z.uuid(), path: workPath.optional() }),
+  workRef.extend({ action: z.literal("restore") }),
   workRef.extend({ action: z.literal("read"), path: workPath }),
   workRef.extend({ action: z.literal("edit"), path: workPath, content: workEdit.shape.content }),
 ]);
 export type WorkspaceRequest = z.infer<typeof workspaceRequest>;
 export const workspaceReply = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("list"), entries: workEntries }),
+  z.strictObject({ action: z.literal("compare"), result: z.union([workChanges, workSources]) }),
+  z.strictObject({ action: z.literal("restore"), checkpoint: z.uuid() }),
   z.strictObject({ action: z.literal("read"), data: z.base64().max(2796204) }),
   z.strictObject({ action: z.literal("edit"), checkpoint: z.uuid(), entries: workEntries }),
 ]);
