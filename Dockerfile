@@ -4,5 +4,5 @@ WORKDIR /app
 COPY --chown=node:node . .
 RUN chown node:node /app
 USER node
-RUN mkdir -p apps/agent-server/.local && pnpm install --frozen-lockfile
+RUN mkdir -p apps/agent-server/.local apps/control-plane/.local && pnpm install --frozen-lockfile
 ENV HOST=0.0.0.0

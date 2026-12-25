@@ -7,6 +7,9 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'Incompatible NaviPlane database. Use a new empty database and workspace volume. See docs/workspace.md';
   END IF;
+  IF EXISTS (SELECT FROM pg_attribute WHERE attrelid=to_regclass('run_files') AND attname='data' AND NOT attisdropped) THEN
+    RAISE EXCEPTION 'Migrate inline artifacts offline first. See docs/development.md';
+  END IF;
 END $$;
 
 CREATE TABLE IF NOT EXISTS sessions (
@@ -66,7 +69,8 @@ CREATE TABLE IF NOT EXISTS run_files (
  id uuid PRIMARY KEY,
  run_id uuid NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
  name text NOT NULL,
- data bytea NOT NULL CHECK(octet_length(data) BETWEEN 1 AND 5242880)
+ bytes integer NOT NULL CHECK(bytes BETWEEN 1 AND 5242880),
+ sha256 text NOT NULL CHECK(sha256 ~ '^[0-9a-f]{64}$')
 );
 
 -- Revision 1 is the immutable file recorded on the successful run.

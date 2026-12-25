@@ -37,6 +37,7 @@ services:
   agent-b:
     <<: *agent
   control:
+    volumes: [artifacts:/app/apps/control-plane/.local]
     build: .
     command: pnpm --filter @navi/control-plane dev
     depends_on:
@@ -62,4 +63,5 @@ services:
       CONTROL_URL: http://control:4311
 volumes:
   pgdata:
+  artifacts:
   sdkdata:

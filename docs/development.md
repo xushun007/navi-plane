@@ -36,10 +36,24 @@ docker compose logs -f control agent agent-b
 
 | 数据 | 源码启动 | Compose |
 | --- | --- | --- |
-| PostgreSQL 会话、消息、附件、产物和事件 | `.local/db` 或指定数据库 | `pgdata` 卷 |
+| PostgreSQL 会话、消息、文件元数据和事件 | `.local/db` 或指定数据库 | `pgdata` 卷 |
+| 附件、产物及手工版本内容 | `apps/control-plane/.local/artifacts` 或 `NAVI_ARTIFACT_DIR` | `artifacts` 卷 |
 | SDK 会话记录和工作区 | `apps/agent-server/.local/sessions/<sessionId>` | `sdkdata` 卷 |
 
-备份或迁移时先等待执行结束，停止应用写入，再一起保留数据库和 SDK 数据。单独恢复数据库可以读取历史消息，但可能无法续接 SDK 会话。两种启动方式默认使用各自的存储。会话、文件和 SDK 历史以明文保存在本机，仅适用于受信任的单用户环境。
+备份或迁移时先等待执行结束，停止应用写入，再一起保留数据库、文件目录和 SDK 数据。单独恢复数据库可以读取历史消息，但可能无法续接 SDK 会话。两种启动方式默认使用各自的存储。会话、文件和 SDK 历史以明文保存在本机，仅适用于受信任的单用户环境。
+
+### 转换仍含 run_files.data 的工作区 v1 数据库
+
+控制面拒绝直接打开仍含内联文件的数据库。已采用工作区 v1 的环境，先停止写入，确认没有 RUNNING 任务，备份并恢复到独立数据库副本。检查可用磁盘空间，保留原库和工作卷。更早的会话结构参见[升级与恢复](workspace.md#升级与恢复)。
+
+在源码根目录将 `DATABASE_URL` 安全设置为**副本**地址，指定父目录已存在的全新绝对路径，执行一次转换。脚本会排他锁表，校验历史清单，分批写出和回读文件，全部通过后在副本中删除 data 列。脚本无法判断指定地址是否为副本。
+
+```sh
+export NAVI_ARTIFACT_DIR="$PWD/.local/artifacts-v1"
+pnpm artifacts:migrate --offline-copy
+```
+
+失败时数据库事务回滚，已写文件可能保留，核查后换新目录再试。成功后使用同一个数据库和文件目录启动所有控制面，核对下载、历史版本和续聊。Compose 部署须将导出的会话子目录放在控制面卷的 artifacts 子目录中，确保 node 用户可读写。回滚须恢复原代码和配套备份。变更后产生的新数据不会自动同步到原库。
 
 ## 检查
 

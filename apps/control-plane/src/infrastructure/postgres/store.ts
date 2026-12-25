@@ -24,6 +24,8 @@ import postgres from "postgres";
 import type { Principal } from "../../http/identity.ts";
 import type { NodeInfo } from "../../modules/scheduling/registry.ts";
 
+import { artifacts } from "../files/artifacts.ts";
+
 const client = postgres(process.env.DATABASE_URL || "postgres://navi@127.0.0.1:55437/postgres", {
   onnotice: () => {},
 });
@@ -268,18 +270,28 @@ function prepareFile(name: string, data: Buffer, kind: FileInfo["kind"]) {
   return { info, data };
 }
 type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
-async function insertFiles(tx: Transaction, id: string, files: ReturnType<typeof prepareFile>[]) {
-  for (const { info, data } of files)
+type PreparedFile = ReturnType<typeof prepareFile>;
+async function persistFiles(sessionId: string, files: PreparedFile[]) {
+  for (const { info, data } of files) await artifacts.put({ sessionId, ...info }, data);
+}
+async function insertFiles(tx: Transaction, id: string, files: PreparedFile[]) {
+  for (const { info } of files)
     await tx.execute(
-      sql`INSERT INTO run_files(id,run_id,name,data) VALUES (${info.id},${id},${info.name},${data})`,
+      sql`INSERT INTO run_files(id,run_id,name,bytes,sha256) VALUES (${info.id},${id},${info.name},${info.bytes},${info.sha256})`,
     );
 }
 export async function download(actor: Principal, sessionId: string, fileId: string) {
   const [file] = await db.execute(
-    sql`SELECT f.data,f.name FROM run_files f JOIN runs r ON f.run_id=r.id JOIN sessions s ON s.id=r."sessionId" WHERE ${visible(actor)} AND r."sessionId"=${sessionId} AND f.id=${fileId}`,
+    sql`SELECT f.id,f.bytes,f.sha256,f.name,s.id AS session FROM run_files f JOIN runs r ON f.run_id=r.id JOIN sessions s ON s.id=r."sessionId" WHERE ${visible(actor)} AND r."sessionId"=${sessionId} AND f.id=${fileId}`,
   );
-  if (!file || typeof file.name !== "string" || !Buffer.isBuffer(file.data)) return null;
-  return { name: file.name, data: file.data };
+  if (!file || typeof file.name !== "string") return null;
+  const data = await artifacts.get({
+    sessionId: String(file.session),
+    id: String(file.id),
+    bytes: Number(file.bytes),
+    sha256: String(file.sha256),
+  });
+  return { name: file.name, data };
 }
 export async function updateSteps(lease: Lease, steps: Step[], checkpoint?: string) {
   const update = sql`UPDATE runs SET steps=${JSON.stringify(steps)}::jsonb,sequence=sequence+1 WHERE ${owned(lease)}`;
@@ -388,6 +400,7 @@ export const submit = (
     );
     if (!created) return "SESSION_BUSY" as const;
     const data = run.parse(created);
+    await persistFiles(id, inputs);
     await insertFiles(tx, data.id, inputs);
     await tx.execute(
       sql`UPDATE sessions SET updated=now(), title=CASE WHEN title='新会话' THEN left(${text},32) ELSE title END WHERE id=${id}`,
@@ -436,6 +449,8 @@ export async function succeed(
         }
       }
     }
+    // Recheck the lease after file I/O. Only committed metadata exposes a file.
+    await persistFiles(String(bound.id), outputs);
     const [completed] = await tx.execute(
       sql`UPDATE runs SET status='SUCCEEDED',files=files || ${JSON.stringify(outputs.map((output) => output.info))}::jsonb,usage=${usage ? JSON.stringify(usage) : null}::jsonb,finished=${now},sequence=sequence+1 WHERE ${owned(lease)} RETURNING "sessionId"`,
     );
@@ -511,7 +526,7 @@ async function htmlHistory(
   if (!root) return null;
   const original = fileInfo.parse(root.metadata);
   const rows = await tx.execute(sql`
-      SELECT f.id,f.name,octet_length(f.data) AS bytes,'output' AS kind,v.sha256
+      SELECT f.id,f.name,f.bytes,'output' AS kind,v.sha256
       FROM html_revisions v JOIN run_files f ON f.id=v.file_id
       WHERE v.original=${fileId} ORDER BY v.version`);
   const files = [original, ...rows.map((row) => fileInfo.parse(row))];
@@ -540,6 +555,7 @@ export function versions(
     const [busy] = await tx.execute(sql`SELECT id FROM runs WHERE "sessionId"=${sessionId}
         AND status='RUNNING' AND artifact->>'fileId'=${original.id}`);
     if (busy) return "busy";
+    await persistFiles(sessionId, [next]);
     await insertFiles(tx, runId, [next]);
     await insertRevision(tx, fileId, files.length + 1, next.info);
     return [...files, next.info];
@@ -579,11 +595,11 @@ async function projectChain(
     sql`SELECT files FROM project_revisions WHERE original=${fileId} ORDER BY version`,
   );
   const history = projectHistory.parse([source.project, ...revisions.map((r) => r.files)]);
-  return { history, entry: source.file.name, runId: String(original.id), fileId };
+  return { sessionId, history, entry: source.file.name, runId: String(original.id), fileId };
 }
 async function writeProject(
   tx: Transaction,
-  { history, runId, fileId }: NonNullable<Awaited<ReturnType<typeof projectChain>>>,
+  { sessionId, history, runId, fileId }: NonNullable<Awaited<ReturnType<typeof projectChain>>>,
   edit: ProjectEdit,
 ) {
   const head = history[history.length - 1];
@@ -596,6 +612,7 @@ async function writeProject(
   if (!updates.length) return history;
   if (edit.baseVersion !== history.length) return "conflict" as const;
   const next = head.map((file) => updates.find((u) => u.info.name === file.name)?.info ?? file);
+  await persistFiles(sessionId, updates);
   await insertFiles(tx, runId, updates);
   await tx.execute(sql`INSERT INTO project_revisions(original,version,files)
       VALUES (${fileId},${history.length + 1},${JSON.stringify(next)}::jsonb)`);
