@@ -54,13 +54,35 @@ function checkResources(node: Element) {
 // This assembles source only. Always use staticPreview or the sandboxed
 // interactivePreview for display, never inject the result into the application.
 export function projectSource(entry: string, files: Record<string, string>): string {
+  return assemble(entry, (name) => {
+    if (!Object.hasOwn(files, name) || typeof files[name] !== "string")
+      throw new Error(`项目缺少文件：${name}`);
+    return files[name];
+  });
+}
+
+// Discover dependencies through the same parser and resource checks used for assembly.
+// Only return a document after all referenced sources have passed those checks.
+export async function loadPage(source: string, load: (name: string) => Promise<string>) {
+  const names = new Set<string>();
+  const entry = "index.html";
+  const document = assemble(entry, (name) => {
+    if (name === entry) return source;
+    names.add(name);
+    return "";
+  });
+  if (!names.size) return document;
+  const files: Record<string, string> = { [entry]: source };
+  for (const name of names) files[name] = await load(name);
+  return projectSource(entry, files);
+}
+
+function assemble(entry: string, resolve: (name: string) => string) {
   function read(path: string, suffix: RegExp) {
     const name = path.trim().replace(/^\.\//, "");
     if (!fileName.safeParse(name).success || /[:?#%]/.test(name) || !suffix.test(name))
       throw new Error(external);
-    if (!Object.hasOwn(files, name) || typeof files[name] !== "string")
-      throw new Error(`项目缺少文件：${name}`);
-    return files[name];
+    return resolve(name);
   }
   const source = read(entry, /\.html?$/i);
   // Count expanded references, not only unique files, before serialization.

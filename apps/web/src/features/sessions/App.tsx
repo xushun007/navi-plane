@@ -1,5 +1,13 @@
 import { type Capabilities, type Identity, type Session, session } from "@navi/protocol/public";
-import { Activity, MessageSquare, PanelLeft, Plus, Search, UserRound } from "lucide-react";
+import {
+  Activity,
+  FolderOpen,
+  MessageSquare,
+  PanelLeft,
+  Plus,
+  Search,
+  UserRound,
+} from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../../shared/api/api";
 import { Button } from "../../shared/ui/Button";
@@ -193,6 +201,18 @@ function Workspace({ actor }: { actor: Identity }) {
             <PanelLeft size={18} />
           </Button>
           <span>{title}</span>
+          {(current?.target?.sandbox || current?.target?.agent?.tools.includes("bash")) && (
+            <Button
+              variant="ghost"
+              aria-label="工作区"
+              title="查看沙箱文件 /work"
+              aria-pressed={panel.workspace === active && panel.visible}
+              onClick={() => panel.browse(active)}
+            >
+              <FolderOpen size={17} />
+              工作区
+            </Button>
+          )}
           {panel.minimized && (
             <Button variant="outline" title={panel.minimized} onClick={panel.restore}>
               返回文件

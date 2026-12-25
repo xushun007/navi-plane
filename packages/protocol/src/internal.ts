@@ -12,6 +12,7 @@ import {
   traceRef,
   usage,
 } from "./public.ts";
+import { workEdit, workEntries, workPath } from "./workspace.ts";
 // Private control-to-agent data. Never include recovery text in public Run snapshots.
 export const contextWindow = 16;
 export const answerPreview = 1500;
@@ -104,3 +105,21 @@ export const runtimeHealth = capabilities.extend({
   active: z.number().int().nonnegative(),
 });
 export type RuntimeHealth = z.infer<typeof runtimeHealth>;
+
+const workRef = z.strictObject({
+  sessionId: z.uuid(),
+  workspaceVersion: z.uuid().nullable(),
+  workCheckpoint: z.uuid().nullable(),
+});
+export const workspaceRequest = z.discriminatedUnion("action", [
+  workRef.extend({ action: z.literal("list") }),
+  workRef.extend({ action: z.literal("read"), path: workPath }),
+  workRef.extend({ action: z.literal("edit"), path: workPath, content: workEdit.shape.content }),
+]);
+export type WorkspaceRequest = z.infer<typeof workspaceRequest>;
+export const workspaceReply = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("list"), entries: workEntries }),
+  z.strictObject({ action: z.literal("read"), data: z.base64().max(2796204) }),
+  z.strictObject({ action: z.literal("edit"), checkpoint: z.uuid(), entries: workEntries }),
+]);
+export type WorkspaceReply = z.infer<typeof workspaceReply>;

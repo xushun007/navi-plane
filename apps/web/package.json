@@ -10,10 +10,13 @@
   "dependencies": {
     "@assistant-ui/react": "^0.15.45",
     "@assistant-ui/react-markdown": "^0.14.29",
+    "@codemirror/commands": "6.11.2",
     "@codemirror/merge": "6.12.1",
     "@codemirror/state": "6.7.6",
     "@codemirror/view": "6.44.4",
     "@codesandbox/sandpack-react": "^2.20.0",
+    "@headless-tree/core": "1.8.1",
+    "@headless-tree/react": "1.8.1",
     "@navi/protocol": "workspace:*",
     "@radix-ui/react-slot": "^1.5.4",
     "acorn": "^8.19.2",

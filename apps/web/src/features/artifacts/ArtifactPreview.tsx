@@ -37,23 +37,37 @@ export function StaticView({ source, compact = false }: { source: string; compac
   );
 }
 
-function Preview({ source }: { source: string }) {
+type PreviewProps = { source: string; embedded?: "html" | "react" };
+
+function Preview({ source, embedded }: PreviewProps) {
   const [mode, setMode] = useState<Mode>("static");
   const [instance, reset] = useState(0);
   const running = mode === "interactive";
   return (
     <>
       <div className="artifact-tools artifact-modes">
-        <div className="artifact-switch">
-          <button type="button" aria-pressed={mode === "static"} onClick={() => setMode("static")}>
-            <Eye size={16} />
-            预览
-          </button>
-          <button type="button" aria-pressed={mode === "source"} onClick={() => setMode("source")}>
-            <Code2 size={16} />
-            源码
-          </button>
-        </div>
+        {embedded ? (
+          <span style={{ marginRight: "auto" }}>{embedded === "react" ? "React" : "HTML"}</span>
+        ) : (
+          <div className="artifact-switch">
+            <button
+              type="button"
+              aria-pressed={mode === "static"}
+              onClick={() => setMode("static")}
+            >
+              <Eye size={16} />
+              预览
+            </button>
+            <button
+              type="button"
+              aria-pressed={mode === "source"}
+              onClick={() => setMode("source")}
+            >
+              <Code2 size={16} />
+              源码
+            </button>
+          </div>
+        )}
         {running ? (
           <>
             <button type="button" onClick={() => reset(instance + 1)}>
@@ -74,7 +88,14 @@ function Preview({ source }: { source: string }) {
           )
         )}
       </div>
-      {mode === "static" && <StaticView source={source} />}
+      {mode === "static" &&
+        (embedded === "react" ? (
+          <p className="artifact-hint">
+            点击「运行交互预览」并确认后，即可在沙箱内查看 React 组件。
+          </p>
+        ) : (
+          <StaticView source={source} />
+        ))}
       {mode === "source" && (
         <pre>
           <code>{source}</code>
@@ -118,7 +139,7 @@ function Preview({ source }: { source: string }) {
   );
 }
 
-export function ArtifactPreview({ source }: { source: string }) {
+export function ArtifactPreview(props: PreviewProps) {
   // An edit must never inherit a previous document's consent.
-  return <Preview key={source} source={source} />;
+  return <Preview key={props.source} {...props} />;
 }

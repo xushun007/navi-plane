@@ -12,10 +12,11 @@ import {
   NotebookPen,
   Square,
 } from "lucide-react";
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "../../shared/ui/Button";
 import { Hero } from "../../shared/ui/Plane";
 import { ArtifactInput, useArtifactDraft } from "../artifacts/ArtifactDraft";
+import { useArtifactPanel } from "../artifacts/ArtifactWorkspace";
 import { FilePicker, PendingFiles } from "../attachments/Files";
 import { ContextDetails } from "../runs/ContextReport";
 import { runActivity } from "../runs/RunProgress";
@@ -86,6 +87,13 @@ export function Chat({ id, pendingId, details, onSent, target, configured }: Pro
     onSent,
     draft,
   );
+  const { sync } = useArtifactPanel();
+  const shellSteps = latest?.steps.filter(
+    (step) => step.tool === "bash" && step.status !== "running",
+  ).length;
+  useEffect(() => {
+    sync([id, latest?.id, latest?.status, shellSteps, disconnected].join("/"));
+  }, [sync, id, latest?.id, latest?.status, shellSteps, disconnected]);
   const empty = !latest;
   const steering = useSteering(
     runtime.thread.composer,

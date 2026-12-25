@@ -96,6 +96,37 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       expect((await call(0, `${task}/feedback`, "PUT", { value: "down" })).statusCode).toBe(200);
       for (const i of [1, 2])
         expect((await call(i, `/runs/${created[i].id}/cancel`, "POST")).statusCode).toBe(200);
+      const bound = await store.createSession(accounts[0], {
+        model: "fixture",
+        ref: "b".repeat(64),
+        sandbox: true,
+      });
+      const work = `/sessions/${bound.id}/workspace`;
+      const state = await store.getWorkspace(accounts[0], bound.id);
+      if (!state) throw new Error("Missing workspace");
+      const file = { version: store.workspaceVersion(state.ref), path: "main.ts" };
+      expect((await call(0, work)).statusCode).toBe(503);
+      for (const i of [1, 2]) {
+        expect((await call(i, work)).statusCode).toBe(404);
+        expect((await call(i, `${work}/file?${new URLSearchParams(file)}`)).statusCode).toBe(404);
+        expect(
+          (await call(i, `${work}/file`, "PUT", { ...file, content: "other" })).statusCode,
+        ).toBe(404);
+        expect(await store.commitWorkspace(accounts[i], state.ref, randomUUID())).toBe(
+          "STALE_VERSION",
+        );
+      }
+      // A prompt accepted while a new snapshot was being staged must win.
+      const submitted = await store.submit(accounts[0], bound.id, "race", randomUUID());
+      if (!submitted || typeof submitted === "string") throw new Error("Missing prompt");
+      try {
+        expect(await store.commitWorkspace(accounts[0], state.ref, randomUUID())).toBe(
+          "SESSION_BUSY",
+        );
+        expect((await store.getWorkspace(accounts[0], bound.id))?.ref).toEqual(state.ref);
+      } finally {
+        await store.cancelRun(accounts[0], submitted.data.id);
+      }
       // Restart must preserve the scoped idempotency index.
       vi.resetModules();
       const next = await import("../../apps/control-plane/src/infrastructure/postgres/store.ts");

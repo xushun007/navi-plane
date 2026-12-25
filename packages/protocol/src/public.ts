@@ -148,3 +148,4 @@ export const capabilities = z.object({
 });
 export type Capabilities = z.infer<typeof capabilities>;
 export * from "./projects.ts";
+export * from "./workspace.ts";

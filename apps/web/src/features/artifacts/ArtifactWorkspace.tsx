@@ -1,11 +1,20 @@
 import type { FileInfo } from "@navi/protocol/public";
-import { createContext, type ReactNode, useCallback, useContext, useState } from "react";
+import {
+  createContext,
+  lazy,
+  type ReactNode,
+  Suspense,
+  useCallback,
+  useContext,
+  useState,
+} from "react";
 import { ProjectVersions } from "../projects/ProjectVersions";
 import type { ProjectStatus } from "../projects/ProjectViewer";
 import { MarkdownViewer } from "./MarkdownViewer";
 import { isMarkdown } from "./readSource";
 import { VersionViewer } from "./VersionViewer";
 
+const WorkspacePanel = lazy(() => import("../workspace/WorkspacePanel"));
 type Document = { file: FileInfo; href: string; project?: FileInfo[]; sourceFile?: string };
 export type ArtifactSelection = Document & {
   fileId: string;
@@ -19,6 +28,9 @@ export type ArtifactSelection = Document & {
 const Selection = createContext<ArtifactSelection | null>(null);
 const Panel = createContext<{
   visible: boolean;
+  workspace?: string;
+  browse: (id: string) => void;
+  sync: (revision: string) => void;
   minimized?: string;
   open: (doc: Document) => void;
   close: () => boolean;
@@ -41,11 +53,16 @@ export function ArtifactWorkspace({ children }: { children: ReactNode }) {
   const [selection, select] = useState<ArtifactSelection | null>(null);
   const [projectStatus, setProjectStatus] = useState<ProjectStatus>();
   const [navigation, navigate] = useState(0);
-  const dirty = selection?.dirty || projectStatus?.dirty;
-  const saving = selection?.saving || projectStatus?.saving;
+  const [workspace, browse] = useState<string>();
+  const [revision, sync] = useState("");
+  const [workStatus, onStatus] = useState({ dirty: false, saving: false });
+  const dirty = workStatus.dirty || selection?.dirty || projectStatus?.dirty;
+  const saving = workStatus.saving || selection?.saving || projectStatus?.saving;
   const close = useCallback(() => {
     if (saving || (dirty && !window.confirm("放弃未保存的修改？"))) return false;
     setProjectStatus(undefined);
+    browse(undefined);
+    onStatus({ dirty: false, saving: false });
     select(null);
     setDocument(undefined);
     minimize(false);
@@ -68,7 +85,13 @@ export function ArtifactWorkspace({ children }: { children: ReactNode }) {
     <>
       <Panel.Provider
         value={{
-          visible: !!document && !minimized,
+          visible: !!(document || workspace) && !minimized,
+          workspace,
+          sync,
+          browse: (id) => {
+            if (workspace === id) minimize(false);
+            else if (close()) browse(id);
+          },
           minimized: minimized ? document?.file.name : undefined,
           open,
           close,
@@ -77,7 +100,19 @@ export function ArtifactWorkspace({ children }: { children: ReactNode }) {
       >
         <Selection.Provider value={selection}>{children}</Selection.Provider>
       </Panel.Provider>
-      {document && isMarkdown(document.file.name) ? (
+      {workspace ? (
+        <Suspense fallback={<div role="status">正在加载工作区…</div>}>
+          <WorkspacePanel
+            key={workspace}
+            id={workspace}
+            revision={revision}
+            onStatus={onStatus}
+            close={close}
+            minimized={minimized}
+            minimize={() => minimize(true)}
+          />
+        </Suspense>
+      ) : document && isMarkdown(document.file.name) ? (
         <MarkdownViewer
           key={document.file.id}
           {...document}
