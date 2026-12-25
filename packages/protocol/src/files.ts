@@ -53,6 +53,7 @@ export const uploads = z
 export const artifactRef = z.strictObject({
   fileId: z.uuid().toLowerCase(),
   baseId: z.uuid().toLowerCase(),
+  projectVersion: z.number().int().positive().optional(),
 });
 export type ArtifactRef = z.infer<typeof artifactRef>;
 export const fileInfo = z.object({
@@ -82,7 +83,7 @@ export const artifact = z.object({
 export type Artifact = z.infer<typeof artifact>;
 export const step = z.object({
   id: z.uuid(),
-  tool: z.enum(["extract", "save", "calculate", "bash", "review"]),
+  tool: z.enum(["extract", "save", "calculate", "bash", "review", "read", "edit"]),
   status: z.enum(["running", "success", "failed"]),
   name: fileName.optional(),
   command: z.string().max(2100).optional(),

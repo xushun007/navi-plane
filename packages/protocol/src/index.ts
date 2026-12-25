@@ -127,6 +127,7 @@ export const recoveryHistory = z.object({
 });
 export type RecoveryHistory = z.infer<typeof recoveryHistory>;
 export const execution = prompt.extend({
+  projectSource: z.array(artifact).min(1).max(5).optional(),
   artifactSource: artifact.extend({ name: fileName.regex(/\.html$/i) }).optional(),
   history: recoveryHistory.optional(),
   runId: z.uuid().optional(),

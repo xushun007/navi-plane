@@ -6,6 +6,8 @@ import "./run-progress.css";
 export const toolLabels = {
   extract: "解析附件",
   save: "生成文件",
+  read: "读取项目",
+  edit: "拟定修改",
   calculate: "计算",
   bash: "执行 Bash",
   review: "复盘执行记录",
