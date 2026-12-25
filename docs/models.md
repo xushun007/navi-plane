@@ -62,3 +62,9 @@ RUN_IDLE_TIMEOUT_MS=240000 RUN_TOTAL_TIMEOUT_MS=3600000 pnpm dev:pool
 Compose 可在根目录 `.env` 中设置，等待在途任务结束后运行 `docker compose up -d --no-deps --force-recreate control`。这些设置不改变[排队与租约](scheduling.md)或 [Agent Server 排空时限](draining.md)。
 
 超时时，控制面中止请求，记录 `run.timeout`，其中 `timeout` 为 `idle` 或 `total`，`timeoutMs` 为对应的配置值，`stage` 区分连接和读取事件。仍持有有效租约的 Run 会进入 `INTERRUPTED`，`failure` 分别为 `idle_timeout` 或 `total_timeout`，保留已持久化输出，不自动重试。中止请求无法撤回已产生的费用或外部操作。
+
+## 真实模型自动验收
+
+仅在批准付费并确认目标地址后，在同一 shell 安全注入专用的 `MODEL_API_KEY`、`MODEL_NAME` 和 HTTPS `MODEL_BASE_URL`，运行 `NAVI_LIVE_PROVIDER=1 pnpm test:provider`。默认跳过。测试使用 Claude SDK，发出两轮合成提示，包含随机标记、工具定义和工具结果，可能产生多次计费请求。使用独立临时会话，不加载业务历史，不启用 Bash。测试结束清理本地临时目录，远端数据保留由供应商控制。
+
+通过条件为首轮收到多个正文片段，下一轮通过 SDK 续接并调用 save_file 写出上一轮的随机标记。验收只记录日期、提交、模型名和通过情况。禁止上传凭证、完整对话或原始日志。失败后先核实费用与执行状态，禁止自动重试。
