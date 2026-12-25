@@ -20,6 +20,7 @@ import { FilePicker, PendingFiles } from "../attachments/Files";
 import { ContextDetails } from "../runs/ContextReport";
 import { runActivity } from "../runs/RunProgress";
 import { Message } from "./Message";
+import { SteerButton, useSteering } from "./Steering";
 import { labels, useChat } from "./useChat";
 
 const examples = [
@@ -86,6 +87,12 @@ export function Chat({ id, pendingId, details, onSent, target, configured }: Pro
     draft,
   );
   const empty = !latest;
+  const steering = useSteering(
+    runtime.thread.composer,
+    latest,
+    sdk,
+    available && !disconnected && !pending,
+  );
 
   const input = useRef<HTMLTextAreaElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
@@ -225,15 +232,26 @@ export function Chat({ id, pendingId, details, onSent, target, configured }: Pro
           )}
           {id && <ArtifactInput draft={draft} busy={pending || Boolean(running) || !available} />}
           {error && <p role="alert">{error}</p>}
-          <ComposerPrimitive.AttachmentDropzone>
+          {steering.notice}
+          <ComposerPrimitive.AttachmentDropzone disabled={steering.active}>
             <ComposerPrimitive.Root className="composer">
               <PendingFiles />
               <ComposerPrimitive.Input
                 ref={input}
-                placeholder={empty ? "给 Navi 发送消息…" : "继续对话…"}
-                aria-label="输入消息"
+                addAttachmentOnPaste={!steering.active}
+                cancelOnEscape={!steering.active}
+                readOnly={steering.busy}
+                onKeyDown={steering.keyDown}
+                placeholder={
+                  steering.active
+                    ? "追加指令，调整当前任务…"
+                    : empty
+                      ? "给 Navi 发送消息…"
+                      : "继续对话…"
+                }
+                aria-label={steering.active ? "追加指令" : "输入消息"}
                 title="Enter 发送，Shift + Enter 换行"
-                submitMode="enter"
+                submitMode={steering.active || steering.busy ? "none" : "enter"}
                 unstable_insertNewlineOnTouchEnter
                 minRows={empty ? 2 : 1}
                 maxRows={8}
@@ -241,7 +259,7 @@ export function Chat({ id, pendingId, details, onSent, target, configured }: Pro
                 autoFocus={window.matchMedia("(pointer:fine)").matches}
               />
               <div className="toolbar">
-                <FilePicker />
+                {!steering.active && <FilePicker />}
                 <Box size={16} />
                 {id ? (
                   <span className="agent-name" title={name}>
@@ -282,12 +300,19 @@ export function Chat({ id, pendingId, details, onSent, target, configured }: Pro
                     )}
                   </select>
                 )}
+                {steering.active && (
+                  <SteerButton
+                    disabled={!steering.enabled}
+                    busy={steering.busy}
+                    onSend={steering.send}
+                  />
+                )}
                 {running ? (
                   <ComposerPrimitive.Cancel aria-label="停止">
                     <Square size={14} fill="currentColor" />
                   </ComposerPrimitive.Cancel>
                 ) : (
-                  <ComposerPrimitive.Send aria-label="发送">
+                  <ComposerPrimitive.Send aria-label="发送" disabled={steering.busy}>
                     <ArrowUp size={20} />
                   </ComposerPrimitive.Send>
                 )}
@@ -313,7 +338,7 @@ export function Chat({ id, pendingId, details, onSent, target, configured }: Pro
             </div>
           )}
         </div>
-        <footer>{info}</footer>
+        <footer>{steering.active ? "追加文字不停止任务，模型可能在后续步骤中处理。" : info}</footer>
       </ThreadPrimitive.Root>
     </AssistantRuntimeProvider>
   );

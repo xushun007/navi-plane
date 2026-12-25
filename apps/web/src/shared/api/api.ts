@@ -4,7 +4,9 @@ import {
   identity,
   type Run,
   run,
+  type SteerInput,
   session,
+  steeringItem,
   submissionConflict,
   submissionReceipt,
   type Upload,
@@ -80,5 +82,18 @@ export const api = {
         body: JSON.stringify({ value }),
       }),
     ),
+  steer: async (runId: string, input: SteerInput) => {
+    const response = await fetch(`/v1/runs/${runId}/steer`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+      signal: AbortSignal.timeout(15000),
+    });
+    if (response.status === 409 || response.status === 404) return null;
+    if (!response.ok) throw new Error("未收到追加指令确认");
+    const item = steeringItem.parse(await response.json());
+    if (item.id !== input.id || item.text !== input.text) throw new Error("指令回执不匹配");
+    return item;
+  },
   cancel: (id: string) => request(`runs/${id}/cancel`, { method: "POST" }),
 };

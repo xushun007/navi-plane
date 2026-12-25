@@ -10,6 +10,7 @@ import { Reasoning, RunContext } from "../runs/Reasoning";
 import { ModelProgress, RunProgress } from "../runs/RunProgress";
 import { TaskPlan } from "../runs/TaskPlan";
 import { Actions, type Rate, Recovery } from "./Actions";
+import { SteeringHistory } from "./Steering";
 import { labels } from "./useChat";
 
 export const Message = memo(function Message({
@@ -65,6 +66,7 @@ export const Message = memo(function Message({
           <MessagePrimitive.Parts components={{ Text: Markdown, Reasoning }} />
         </div>
       </RunContext.Provider>
+      {run.steering.length > 0 && <SteeringHistory run={run} />}
       <Files run={run} kind="output" />
       <div className="message-actions">
         {run.status === "RUNNING" ? (
