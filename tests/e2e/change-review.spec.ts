@@ -7,14 +7,16 @@ test.beforeAll(async () => {
   vite = await createServer({
     root: "apps/web",
     configFile: false,
+    cacheDir: "node_modules/.vite-review-test",
     server: { host: "127.0.0.1", port: 0, hmr: false, watch: null },
     logLevel: "error",
     optimizeDeps: {
       noDiscovery: true,
       include: [
         "react",
-        "react-dom/client",
+        "react/jsx-dev-runtime",
         "react/jsx-runtime",
+        "react-dom/client",
         "@codemirror/merge",
         "@codemirror/view",
         "@codemirror/state",
