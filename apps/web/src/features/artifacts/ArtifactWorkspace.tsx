@@ -26,6 +26,11 @@ const Selection = createContext<ArtifactSelection | null>(null);
 const Panel = createContext<{
   visible: boolean;
   workspace?: string;
+  live?: string;
+  preview: (id: string) => void;
+  collapse: () => void;
+  lastBash?: { session: string; step: string };
+  syncBash: (value: { session: string; step: string }) => void;
   browse: (id: string) => void;
   sync: (revision: string) => void;
   minimized?: string;
@@ -50,8 +55,11 @@ export function ArtifactWorkspace({ children }: { children: ReactNode }) {
   const [selection, select] = useState<ArtifactSelection | null>(null);
   const [navigation, navigate] = useState(0);
   const [workspace, browse] = useState<string>();
+  const [live, preview] = useState<string>();
+  const [lastBash, syncBash] = useState<{ session: string; step: string }>();
   const [revision, sync] = useState("");
   const close = useCallback(() => {
+    preview(undefined);
     browse(undefined);
     select(null);
     setDocument(undefined);
@@ -75,7 +83,15 @@ export function ArtifactWorkspace({ children }: { children: ReactNode }) {
     <>
       <Panel.Provider
         value={{
-          visible: !!(document || workspace) && !minimized,
+          visible: !!(document || workspace || live) && !minimized,
+          live,
+          preview: (id) => {
+            if (live === id) minimize(false);
+            else if (close()) preview(id);
+          },
+          collapse: () => minimize(true),
+          lastBash,
+          syncBash,
           workspace,
           sync,
           browse: (id) => {

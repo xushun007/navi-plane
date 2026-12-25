@@ -32,6 +32,7 @@ import { agentCapabilities, headers, probe } from "../modules/scheduling/registr
 import { sendDownload } from "./download.ts";
 import { registerEvents } from "./events.ts";
 import { installIdentity } from "./identity.ts";
+import { registerPreview } from "./preview.ts";
 import { registerSandbox } from "./sandbox.ts";
 import { registerTerminal } from "./terminal.ts";
 import { registerWorkspace } from "./workspace.ts";
@@ -202,5 +203,6 @@ app.get("/v1/runs/:id/trace", async (req, reply) => {
 });
 registerTerminal(app);
 registerWorkspace(app);
+registerPreview(app);
 registerSandbox(app);
 await registerEvents(app);

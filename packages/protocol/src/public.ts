@@ -199,3 +199,25 @@ export const terminalServer = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("closed") }),
 ]);
 export type TerminalServer = z.infer<typeof terminalServer>;
+
+// Only user application ports. Never expose the guest's envd control channel.
+export const previewPort = z
+  .int()
+  .min(1024)
+  .max(65535)
+  .refine((port) => port !== 49983);
+export const previewRequest = z.strictObject({ port: previewPort.optional() });
+export const previewInactive = z.strictObject({
+  state: z.enum(["idle", "paused", "unavailable", "disabled"]),
+});
+export const previewResult = z.discriminatedUnion("state", [
+  previewInactive,
+  z.strictObject({
+    state: z.literal("ready"),
+    port: previewPort,
+    url: z.url(),
+    expiresAt: z.int().positive(),
+  }),
+]);
+export type PreviewRequest = z.infer<typeof previewRequest>;
+export type PreviewResult = z.infer<typeof previewResult>;

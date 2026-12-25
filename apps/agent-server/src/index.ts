@@ -5,6 +5,7 @@ import {
   type Execution,
   execution,
   executionProtocol,
+  previewLookup,
   sandboxRequest,
 } from "@navi/protocol/internal";
 import { serviceLogger } from "@navi/protocol/logging";
@@ -17,6 +18,7 @@ import { execute } from "./execution/runner.ts";
 import { SteeringInbox } from "./execution/steering.ts";
 import { initTracing } from "./observability/tracing.ts";
 import { manageE2B } from "./sandbox/e2b.ts";
+import { lookupPreview, previewSocket } from "./sandbox/preview.ts";
 import { terminalSession } from "./sandbox/terminal.ts";
 import { workspaceHandler } from "./workspace/api.ts";
 
@@ -54,6 +56,28 @@ await app.register(websocket, {
 });
 app.get("/terminal", { websocket: true }, (socket) => terminalSession(socket));
 app.post("/workspace", workspaceHandler);
+app.get("/preview/socket", { websocket: true }, (socket, req) => {
+  try {
+    const header = req.headers["x-navi-preview"];
+    if (typeof header !== "string") return socket.close(1008);
+    const request = previewLookup.parse(
+      JSON.parse(Buffer.from(header, "base64url").toString("utf8")),
+    );
+    const config = loadRegistry().resolve(request.target)?.cloud;
+    if (!config || !request.port) return socket.close(1008);
+    previewSocket(socket, config, request);
+  } catch {
+    socket.close(1008);
+  }
+});
+app.post("/preview", async (req, reply) => {
+  reply.header("Cache-Control", "no-store");
+  const parsed = previewLookup.safeParse(req.body);
+  if (!parsed.success) return reply.code(400).send();
+  const config = loadRegistry().resolve(parsed.data.target)?.cloud;
+  if (!config) return reply.code(404).send();
+  return lookupPreview(config, parsed.data);
+});
 app.post("/sandbox", async (req, reply) => {
   const parsed = sandboxRequest.safeParse(req.body);
   if (!parsed.success) return reply.code(400).send();

@@ -1,0 +1,88 @@
+.live-trigger {
+  position: relative;
+}
+.live-trigger:has(i),
+.live-trigger[aria-pressed="true"] {
+  background: #e6edff;
+  color: #245de8;
+}
+.live-trigger i {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #15996b;
+  box-shadow: 0 0 0 2px white;
+}
+.live-frame {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  justify-content: center;
+  background: #eff2f8;
+}
+.live-frame iframe {
+  background: white;
+}
+.live-frame[data-mobile="true"] iframe {
+  max-width: 390px;
+  box-shadow: 0 0 16px #263b641a;
+}
+.live-port {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 16px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+.live-port input {
+  font: inherit;
+  width: 78px;
+  padding: 7px 9px;
+  border: 1px solid #ced7ea;
+  border-radius: 8px;
+  margin-left: 4px;
+}
+.live-port output {
+  margin-left: auto;
+  color: #168061;
+  font-variant-numeric: tabular-nums;
+}
+.live-notice {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  margin: auto;
+  text-align: center;
+  max-width: 365px;
+  padding: 24px;
+}
+.live-notice p {
+  font-size: 14px;
+  color: #52617b;
+  line-height: 1.7;
+}
+#root:has(> .artifact-dialog[open]) header:has(.live-trigger) bdi {
+  display: none;
+}
+#root:has(> .artifact-dialog[open])
+  header:has(.live-trigger)
+  :is([aria-label="工作区"], [aria-controls="execution-info"]) {
+  font-size: 0;
+  gap: 0;
+}
+@media (max-width: 1060px) {
+  .live-trigger bdi {
+    display: none;
+  }
+}
+@media (max-width: 520px) {
+  header:has(.live-trigger) :is([aria-label="工作区"], [aria-controls="execution-info"]) {
+    font-size: 0;
+    gap: 0;
+  }
+}

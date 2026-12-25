@@ -92,7 +92,14 @@ export function Chat({ id, pendingId, details, onSent, target, configured }: Pro
     onSent,
     draft,
   );
-  const { sync } = useArtifactPanel();
+  const { sync, syncBash } = useArtifactPanel();
+  const cloud = !!selected?.cloud;
+  const lastBash = latest?.steps.findLast(
+    (step) => step.tool === "bash" && step.status === "success",
+  )?.id;
+  useEffect(() => {
+    if (id && cloud && lastBash) syncBash({ session: id, step: lastBash });
+  }, [id, cloud, lastBash, syncBash]);
   const shellSteps = latest?.steps.filter(
     (step) => step.tool === "bash" && step.status !== "running",
   ).length;

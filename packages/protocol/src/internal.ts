@@ -6,6 +6,9 @@ import {
   contextReport,
   fileName,
   plan,
+  previewInactive,
+  previewPort,
+  previewRequest,
   prompt,
   sandboxAction,
   sandboxResource,
@@ -153,3 +156,14 @@ export const terminalEvent = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("checkpoint"), checkpoint: z.uuid() }),
 ]);
 export type TerminalEvent = z.infer<typeof terminalEvent>;
+
+export const previewLookup = sandboxRequest
+  .omit({ action: true })
+  .extend(previewRequest.shape)
+  .strict();
+export type PreviewLookup = z.infer<typeof previewLookup>;
+export const previewEndpoint = z.discriminatedUnion("state", [
+  previewInactive,
+  z.strictObject({ state: z.literal("ready"), port: previewPort }),
+]);
+export type PreviewEndpoint = z.infer<typeof previewEndpoint>;

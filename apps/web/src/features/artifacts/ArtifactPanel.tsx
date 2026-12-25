@@ -6,10 +6,19 @@ export type PanelProps = { close: () => void; minimized: boolean; minimize: () =
 type Props = PanelProps & {
   title: string;
   controls: ReactNode;
+  minimizeLabel?: string;
   children: ReactNode;
 };
 
-export function ArtifactPanel({ close, minimized, minimize, title, controls, children }: Props) {
+export function ArtifactPanel({
+  close,
+  minimized,
+  minimize,
+  minimizeLabel = "收起文件",
+  title,
+  controls,
+  children,
+}: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [full, expand] = useState(false);
   const [narrow, setNarrow] = useState(innerWidth < 880);
@@ -80,7 +89,12 @@ export function ArtifactPanel({ close, minimized, minimize, title, controls, chi
       <div className="artifact-tools artifact-heading">
         <strong title={title}>{title}</strong>
         {controls}
-        <button type="button" onClick={minimize} aria-label="收起文件" title="收起文件，返回对话">
+        <button
+          type="button"
+          onClick={minimize}
+          aria-label={minimizeLabel}
+          title={`${minimizeLabel}，返回对话`}
+        >
           <PanelRightClose size={17} />
         </button>
         {!narrow && (

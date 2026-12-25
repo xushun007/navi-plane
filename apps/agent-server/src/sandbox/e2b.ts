@@ -18,7 +18,28 @@ function options(config: E2BConfig) {
   };
 }
 
-async function inspect(config: E2BConfig, sessionId: string, id: string): Promise<SandboxInfo> {
+// Retain bound SDK handles for private command streams. Discovery must not
+// call connect on a paused guest or accidentally extend its lifetime.
+const connections = new Map<string, Sandbox>();
+function key(config: E2BConfig, sessionId: string, id: string) {
+  return JSON.stringify([config.apiUrl, config.domain, sessionId, id]);
+}
+
+function remember(config: E2BConfig, sessionId: string, sandbox: Sandbox) {
+  const name = key(config, sessionId, sandbox.sandboxId);
+  connections.delete(name);
+  const oldest = connections.keys().next();
+  if (connections.size >= 128 && !oldest.done) connections.delete(oldest.value);
+  connections.set(name, sandbox);
+  return sandbox;
+}
+
+async function inspect(
+  config: E2BConfig,
+  sessionId: string,
+  id: string,
+  requestTimeoutMs = 30000,
+): Promise<SandboxInfo> {
   const { E2B, SandboxNotFoundError } = await import("e2b");
   const client = new E2B(options(config));
   const policy = {
@@ -27,9 +48,10 @@ async function inspect(config: E2BConfig, sessionId: string, id: string): Promis
     retentionSeconds: config.retentionSeconds ?? 604800,
   };
   try {
-    const info = await client.Sandbox.getInfo(id);
+    const info = await client.Sandbox.getInfo(id, { requestTimeoutMs });
     if (info.sandboxId !== id || info.metadata.naviSession !== sessionId)
       throw new Error("Sandbox ownership mismatch");
+    if (info.state !== "running") connections.delete(key(config, sessionId, id));
     return sandboxInfo.parse({
       ...policy,
       state: info.state,
@@ -38,7 +60,10 @@ async function inspect(config: E2BConfig, sessionId: string, id: string): Promis
       startedAt: info.startedAt.getTime(),
     });
   } catch (error) {
-    if (error instanceof SandboxNotFoundError) return { ...policy, state: "released" };
+    if (error instanceof SandboxNotFoundError) {
+      connections.delete(key(config, sessionId, id));
+      return { ...policy, state: "released" };
+    }
     throw error;
   }
 }
@@ -50,11 +75,16 @@ export async function manageE2B(config: E2BConfig, { sessionId, id, action }: Sa
   if (info.state === "released" || action === "inspect") return info;
   if (action === "destroy") {
     await client.Sandbox.kill(id);
+    connections.delete(key(config, sessionId, id));
     return { ...info, state: "released" as const };
   }
   if (action === "pause" && info.state === "running") await client.Sandbox.pause(id);
   if (action === "resume" && info.state === "paused")
-    await client.Sandbox.connect(id, { timeoutMs: config.idleSeconds * 1000 });
+    remember(
+      config,
+      sessionId,
+      await client.Sandbox.connect(id, { timeoutMs: config.idleSeconds * 1000 }),
+    );
   const updated = await inspect(config, sessionId, id);
   if (updated.state !== (action === "pause" ? "paused" : "running"))
     throw new Error("Sandbox transition unconfirmed");
@@ -69,6 +99,7 @@ export async function createE2B(config: E2BConfig, binding?: Binding): Promise<G
     const current = await inspect(config, binding.sessionId, binding.id);
     if (current.state !== "released") {
       const sandbox = await Sandbox.connect(current.id, { timeoutMs: config.idleSeconds * 1000 });
+      remember(config, binding.sessionId, sandbox);
       return adapter(sandbox, { ...current, state: "running" }, true, config);
     }
     binding.report(current);
@@ -120,6 +151,7 @@ export async function createE2B(config: E2BConfig, binding?: Binding): Promise<G
       );
       if (check.exitCode !== 0) throw new SandboxFailure("restore");
     }
+    if (binding) remember(config, binding.sessionId, sandbox);
     return guest;
   } catch (error) {
     await sandbox.kill().catch(() => false);
@@ -218,5 +250,45 @@ export async function connectTerminal(
   const info = await inspect(config, sessionId, id);
   if (info.state !== "running") throw new Error("Sandbox unavailable");
   const { E2B } = await import("e2b");
-  return new E2B(options(config)).Sandbox.connect(id, { timeoutMs: config.idleSeconds * 1000 });
+  return remember(
+    config,
+    sessionId,
+    await new E2B(options(config)).Sandbox.connect(id, { timeoutMs: config.idleSeconds * 1000 }),
+  );
+}
+
+export async function previewGuest(config: E2BConfig, sessionId: string, id: string) {
+  const info = await inspect(config, sessionId, id, 5000);
+  if (info.state !== "running") return info.state;
+  const sandbox = connections.get(key(config, sessionId, id));
+  if (!sandbox) return;
+  return {
+    run: adapter(sandbox, info, true, config).run,
+    async stream(command: string, output: (chunk: string) => void, signal: AbortSignal) {
+      const handle = await sandbox.commands.run(command, {
+        user: "user",
+        cwd: "/",
+        background: true,
+        stdin: true,
+        onStdout: output,
+        onStderr: () => {
+          throw new Error("Guest tunnel failed");
+        },
+        timeoutMs: 0,
+        requestTimeoutMs: 10000,
+        signal,
+      });
+      return {
+        write: (input: Buffer) => handle.sendStdin(input, { signal, requestTimeoutMs: 10000 }),
+        wait: () => handle.wait(),
+        stop: async () => {
+          try {
+            await handle.kill();
+          } finally {
+            await handle.disconnect();
+          }
+        },
+      };
+    },
+  };
 }

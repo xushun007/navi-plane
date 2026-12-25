@@ -4,9 +4,10 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "dev": "node --env-file-if-exists=../../.local/control.env --import tsx src/index.ts"
+    "dev": "NAVI_PREVIEW=${NAVI_PREVIEW:-1} node --env-file-if-exists=../../.local/control.env --import tsx src/index.ts"
   },
   "dependencies": {
+    "@fastify/http-proxy": "11.7.2",
     "@fastify/websocket": "11.3.8",
     "@navi/protocol": "workspace:*",
     "drizzle-orm": "^0.45.4",
