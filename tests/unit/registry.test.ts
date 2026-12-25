@@ -13,7 +13,13 @@ it("filters by model ref, rotates equal candidates, and drops failed probes", as
     "../../apps/control-plane/src/modules/scheduling/registry.ts"
   );
   const target = { model: "fixture", ref: "a".repeat(64) };
-  const first = { runtimeId: randomUUID(), active: 0, capacity: 1, target };
+  const first = {
+    executionProtocol: "workspace-v1",
+    runtimeId: randomUUID(),
+    active: 0,
+    capacity: 1,
+    target,
+  };
   const second = { ...first, runtimeId: randomUUID(), target: { ...target, ref: "b".repeat(64) } };
   let offline = false;
   vi.stubGlobal(
@@ -30,6 +36,8 @@ it("filters by model ref, rotates equal candidates, and drops failed probes", as
   offline = true;
   expect(await candidatesFor(target)).toEqual([]);
   expect(await agentCapabilities()).toEqual({ target: second.target, agents: [] });
+  second.executionProtocol = "unsupported";
+  expect(await candidatesFor(null)).toEqual([]);
   expect(() => addresses("http://one,http://one/")).toThrow();
   expect(() => addresses("http://user@one")).toThrow();
 });
@@ -42,6 +50,7 @@ it("deduplicates agent versions for selection while retaining all matching repli
   const agent = { id: "writer", name: "Writer", description: "", tools: [] };
   const version = { model: "fixture", ref: "f".repeat(64), agent };
   const nodes = ["one", "two"].map(() => ({
+    executionProtocol: "workspace-v1",
     runtimeId: randomUUID(),
     active: 0,
     capacity: 1,
@@ -67,13 +76,13 @@ it("deduplicates agent versions for selection while retaining all matching repli
 it.each([false, true])(
   "keeps sandbox bindings across probe order and outages (reverse=%s)",
   async (reverse) => {
-    const { versionSandbox } = await import("../../packages/protocol/src/internal.ts");
     const plain = { ref: "e".repeat(64), model: "fixture" };
-    const sandbox = versionSandbox({ ...plain, sandbox: true });
+    const sandbox = { ...plain, ref: "f".repeat(64), sandbox: true };
     const nodes = [plain, sandbox].map((target) => ({
       target,
       active: 0,
       capacity: 1,
+      executionProtocol: "workspace-v1",
       runtimeId: randomUUID(),
     }));
     const urls = ["http://plain", "http://sandbox"];

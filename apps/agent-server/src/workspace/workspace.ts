@@ -28,7 +28,7 @@ export async function checkedEntry(path: string, device?: number) {
 
 // The configured storage parent is trusted. Below it, inspect each directory
 // before creating children. Never chmod a path that could dereference a symlink.
-export async function directory(path: string, device?: number) {
+async function directory(path: string, device?: number) {
   try {
     await mkdir(path, { mode: 0o700 });
   } catch (error) {
@@ -38,7 +38,6 @@ export async function directory(path: string, device?: number) {
   if (!stat.isDirectory()) throw new WorkspaceError();
 
   if (device !== undefined && (stat.mode & 0o077) !== 0) {
-    // Older SDK versions create .claude with 0755.
     const handle = await open(
       path,
       constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
@@ -96,11 +95,12 @@ export async function prepareWorkspace(input: Input, signal?: AbortSignal) {
   const device = await directory(root);
   for (const path of [base, snapshots, attempts]) await directory(path, device);
 
-  // Never fall back to legacy files if a published snapshot has gone missing.
-  const source = version ? join(snapshots, version) : base;
-  if (source === base) {
-    await directory(join(base, "workspace"), device);
-  } else if (!(await checkedEntry(source, device)).isDirectory()) throw new WorkspaceError();
+  const source = version ? join(snapshots, version) : null;
+  if (source) {
+    if (!(await checkedEntry(source, device)).isDirectory()) throw new WorkspaceError();
+    const marker = await checkedEntry(join(source, ".navi-v1"), device);
+    if (!marker.isFile() || marker.nlink !== 1 || marker.size !== 0) throw new WorkspaceError();
+  }
 
   const home = await mkdtemp(join(attempts, "run-"));
   const cwd = join(home, "workspace");
@@ -109,7 +109,8 @@ export async function prepareWorkspace(input: Input, signal?: AbortSignal) {
   let lastDigest: string | undefined;
   const discard = () => rm(home, { recursive: true, force: true, maxRetries: 3 });
   try {
-    await copyTree(join(source, "workspace"), cwd, device, signal);
+    if (source) await copyTree(join(source, "workspace"), cwd, device, signal);
+    else await mkdir(cwd, { mode: 0o700 });
     signal?.throwIfAborted();
     if (input.workCheckpoint) {
       await directory(drafts, device);

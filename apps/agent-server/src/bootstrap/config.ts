@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { parseEnv } from "node:util";
-import { versionSandbox } from "@navi/protocol/internal";
 import { type AgentTarget, agentProfile, matchesTarget, type Target } from "@navi/protocol/public";
 import { z } from "zod";
 import { rates } from "../harness/claude/usage.ts";
@@ -72,13 +71,13 @@ function environment(): NodeJS.ProcessEnv {
 export function describe(provider: Provider | null) {
   if (!provider) return null;
   const { model, baseURL } = provider;
-  return versionSandbox({
+  return {
     model,
     ...(provider.sandbox ? { sandbox: true } : {}),
     ref: createHash("sha256")
-      .update(JSON.stringify([baseURL, model]))
+      .update(JSON.stringify(["default-v1", baseURL, model, Boolean(provider.sandbox)]))
       .digest("hex"),
-  });
+  };
 }
 
 const definition = agentProfile

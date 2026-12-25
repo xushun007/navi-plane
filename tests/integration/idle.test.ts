@@ -2,7 +2,7 @@ import { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { channel } from "node:diagnostics_channel";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
@@ -53,6 +53,13 @@ it("reaps each SDK process and resumes the persisted session with its workspace 
       };
       let publication: Publication | null = null;
       for await (const event of claude(input, new AbortController(), provider)) {
+        if (!prior && event.type === "context") {
+          const [attempt] = await readdir(join(root, sessionId, "attempts"));
+          await writeFile(
+            join(root, sessionId, "attempts", attempt, "workspace", "marker.txt"),
+            sessionId,
+          );
+        }
         if (event.type === "done") publication = event.publication;
       }
       expect(launches).toBe(before + 1);
@@ -61,9 +68,6 @@ it("reaps each SDK process and resumes the persisted session with its workspace 
       return publication;
     }
     const base = join(root, sessionId);
-    const legacy = join(base, "workspace");
-    await mkdir(legacy, { recursive: true, mode: 0o700 });
-    await writeFile(join(legacy, "marker.txt"), sessionId);
     const marker = (id: string) => join(base, "snapshots", id, "workspace", "marker.txt");
     const first = await turn("remember-916", null);
     expect(await readFile(marker(first.workspaceVersion), "utf8")).toBe(sessionId);

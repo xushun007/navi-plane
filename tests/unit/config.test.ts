@@ -92,7 +92,6 @@ it("only enables the general sandbox from server policy and respects restricted 
   expect(plain.resolve(target)).toBeNull();
   expect(plain.capabilities.target?.ref).not.toBe(target.ref);
   expect(restricted.resolve({ ...target, sandbox: false })).toBeNull();
-  expect(restricted.resolve({ ...target, sandboxVersion: undefined })).toBeNull();
 });
 
 it("sets reasoning effort for default and named agents without changing the session target", () => {

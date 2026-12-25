@@ -96,7 +96,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       expect((await call(0, `${task}/feedback`, "PUT", { value: "down" })).statusCode).toBe(200);
       for (const i of [1, 2])
         expect((await call(i, `/runs/${created[i].id}/cancel`, "POST")).statusCode).toBe(200);
-      // Startup replays every migration. Re-creating the legacy global index would now fail.
+      // Restart must preserve the scoped idempotency index.
       vi.resetModules();
       const next = await import("../../apps/control-plane/src/infrastructure/postgres/store.ts");
       try {

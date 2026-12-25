@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { localPrincipal } from "../../http/identity.ts";
@@ -25,24 +26,14 @@ describe.skipIf(!url)("PostgreSQL run leases", () => {
     await sql.end();
     vi.unstubAllEnvs();
   });
-  it("upgrades only explicit legacy sandbox bindings while preserving receipts", async () => {
-    for (const sandbox of [false, true]) {
-      const target = { model: "model", ref: "a".repeat(64), ...(sandbox ? { sandbox: true } : {}) };
-      const key = randomUUID();
-      const result = await store.submit(localPrincipal, target, "legacy", key);
-      if (!result || typeof result === "string") throw Error("Missing submission");
-      const lease = await store.claim(result.data.id);
-      if (!lease) throw Error("Missing lease");
-      const input = await store.loadInput(lease);
-      const listed = (await store.listSessions(localPrincipal)).find(
-        (s) => s.id === result.data.sessionId,
-      );
-      expect(listed?.target).toEqual(input?.target);
-      expect(input?.target?.sandboxVersion).toBe(sandbox ? 1 : undefined);
-      expect(input?.target?.ref === target.ref).toBe(!sandbox);
-      expect((await store.receipt(localPrincipal, key))?.target).toEqual(target);
-      await store.cancelRun(localPrincipal, lease.id);
-    }
+  it("rejects an incompatible Session table before applying the baseline", async () => {
+    const baseline = await readFile(new URL("./migrations/001.sql", import.meta.url), "utf8");
+    await expect(
+      sql.begin(async (tx) => {
+        await tx`CREATE TEMP TABLE sessions(id uuid) ON COMMIT DROP`;
+        await tx.unsafe(baseline);
+      }),
+    ).rejects.toThrow("Incompatible NaviPlane database");
   });
   async function submit() {
     const session = await store.createSession(localPrincipal, null);
@@ -52,25 +43,16 @@ describe.skipIf(!url)("PostgreSQL run leases", () => {
     if (!result || typeof result === "string") throw new Error("Run rejected");
     return result.data.id;
   }
-  it("reads legacy native pointers and publishes a workspace without native history", async () => {
+  it("publishes a workspace without native history", async () => {
     const id = await submit();
     const lease = await store.claim(id);
     if (!lease) throw Error("Missing lease");
-    const legacy = randomUUID();
-    const [parent] =
-      await sql`UPDATE sessions SET sdk_id=${legacy},versioned_workspace=true WHERE id=(SELECT "sessionId" FROM runs WHERE id=${id}) RETURNING id`;
-    expect(await store.loadInput(lease)).toMatchObject({
-      workspaceVersion: legacy,
-      harnessState: { format: "claude-v1", ref: legacy },
-    });
-    await sql`UPDATE sessions SET versioned_workspace=false WHERE id=${parent.id}`;
-    expect(await store.loadInput(lease)).toMatchObject({
-      workspaceVersion: null,
-      harnessState: { format: "claude-v1", ref: legacy },
-    });
+    const parent = await store.loadInput(lease);
+    if (!parent) throw Error("Missing input");
+    expect(parent).toMatchObject({ workspaceVersion: null, harnessState: null });
     const publication = { workspaceVersion: randomUUID(), harnessState: null };
     expect(await store.succeed(lease, publication)).toBe(true);
-    const result = await store.submit(localPrincipal, parent.id, "next", randomUUID());
+    const result = await store.submit(localPrincipal, parent.sessionId, "next", randomUUID());
     if (!result || typeof result === "string") throw Error("Missing next run");
     const next = await store.claim(result.data.id);
     if (!next) throw Error("Missing lease");
@@ -113,7 +95,7 @@ describe.skipIf(!url)("PostgreSQL run leases", () => {
     await store.finish(next, "INTERRUPTED");
     expect((await store.getRun(localPrincipal, id))?.status).toBe("INTERRUPTED");
   });
-  it("publishes missing context only with a fenced SDK success and repairs legacy forks", async () => {
+  it("publishes missing context only with a fenced SDK success", async () => {
     const target = { model: "fixture", ref: "e".repeat(64) };
     const parent = await store.createSession(localPrincipal, target);
     async function begin(text: string) {
@@ -161,7 +143,7 @@ describe.skipIf(!url)("PostgreSQL run leases", () => {
       ...pointer,
       history: { total: 2, gaps: 0 },
     });
-    // Before this migration, later SDK successes did not recover a missing first turn.
+    // A pending gap must survive until a successful publication consumes it.
     await sql`UPDATE runs SET context_handled=false WHERE id=${original.id}`;
     expect(await store.loadInput(next)).toMatchObject({
       ...pointer,

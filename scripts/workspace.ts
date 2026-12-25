@@ -48,14 +48,11 @@ async function inspect(path: string, version: string, device: number) {
   const { ino } = await directory(path, device);
   const usage = await measure(path, device);
   const entries = await readdir(path);
-  const modern = entries.includes(".navi-v1");
-  if (modern) {
-    const marker = await check(join(path, ".navi-v1"), device);
-    if (!marker.isFile() || marker.size) throw new Error("Invalid snapshot marker");
-  }
+  const marker = await check(join(path, ".navi-v1"), device);
+  if (!marker.isFile() || marker.size) throw new Error("Invalid snapshot marker");
   await directory(join(path, "workspace"), device);
-  if (modern && entries.length === 2) return { version, ino, ...usage, transcript: null, modern };
-  if (entries.length !== (modern ? 3 : 2) || !entries.includes(".claude"))
+  if (entries.length === 2) return { version, ino, ...usage, transcript: null };
+  if (entries.length !== 3 || !entries.includes(".claude"))
     throw new Error("Unknown snapshot layout");
   let parent = join(path, ".claude");
   for (const name of ["projects", null]) {
@@ -65,16 +62,11 @@ async function inspect(path: string, version: string, device: number) {
   }
   const files = await readdir(parent);
   const transcript = files[0]?.slice(0, -6);
-  if (
-    files.length !== 1 ||
-    !files[0].endsWith(".jsonl") ||
-    !uuid(transcript) ||
-    (!modern && transcript !== version)
-  )
+  if (files.length !== 1 || !files[0].endsWith(".jsonl") || !uuid(transcript))
     throw new Error("Unknown transcript");
   const file = await check(join(parent, files[0]), device);
   if (!file.isFile() || !file.size) throw new Error("Missing transcript");
-  return { version, ino, ...usage, transcript, modern };
+  return { version, ino, ...usage, transcript };
 }
 
 async function inspectDraft(path: string, version: string, device: number) {
@@ -126,25 +118,17 @@ async function plan(
     // Submission and publication both lock this row. Read active Runs in a
     // separate statement after the lock, using a fresh READ COMMITTED snapshot.
     const [row] =
-      await tx`SELECT sdk_id,workspace_version,harness_state,work_checkpoint,versioned_workspace FROM sessions WHERE id=${id}
+      await tx`SELECT workspace_version,harness_state,work_checkpoint FROM sessions WHERE id=${id}
       ${apply ? tx`FOR UPDATE SKIP LOCKED` : tx``}`;
-    const pointer = row?.workspace_version ?? (row?.versioned_workspace ? row.sdk_id : null);
-    const currentVersion = versions.find((v) => v.version === pointer);
-    const transcript = row?.workspace_version
-      ? row.harness_state?.format === "claude-v1"
-        ? row.harness_state.ref
-        : null
-      : row?.sdk_id;
-    const verified =
-      currentVersion &&
-      currentVersion.modern === Boolean(row?.workspace_version) &&
-      currentVersion.transcript === transcript;
+    const pointer = row?.workspace_version;
+    const transcript = row?.harness_state?.format === "claude-v1" ? row.harness_state.ref : null;
+    const verified = versions.some((v) => v.version === pointer && v.transcript === transcript);
     const hasDraft =
       row?.work_checkpoint && draftVersions.some((v) => v.version === row.work_checkpoint);
     if (
       !row ||
       (!verified && !hasDraft) ||
-      ((row.workspace_version || row.versioned_workspace) && !verified) ||
+      (row.workspace_version && !verified) ||
       (row.work_checkpoint && !hasDraft)
     )
       return { reason: "unverified", items: [] };

@@ -1,13 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { runEvent } from "@navi/protocol/events";
-import {
-  answerPreview,
-  contextWindow,
-  execution,
-  type Publication,
-  versionSandbox,
-} from "@navi/protocol/internal";
+import { answerPreview, contextWindow, execution, type Publication } from "@navi/protocol/internal";
 import type { Artifact, ArtifactRef, FileInfo, Step, Upload } from "@navi/protocol/public";
 import {
   artifactRef,
@@ -36,29 +30,8 @@ const client = postgres(process.env.DATABASE_URL || "postgres://navi@127.0.0.1:5
 const db = drizzle(client);
 await client.begin(async (tx) => {
   await tx`SELECT pg_advisory_xact_lock(4311006)`;
-  for (const file of [
-    "001.sql",
-    "002.sql",
-    "003.sql",
-    "004.sql",
-    "005.sql",
-    "006.sql",
-    "007.sql",
-    "008.sql",
-    "009.sql",
-    "010.sql",
-    "011.sql",
-    "012.sql",
-    "013.sql",
-    "014.sql",
-    "015.sql",
-    "016.sql",
-    "017.sql",
-    "018.sql",
-    "019.sql",
-    "020.sql",
-  ])
-    await tx.unsafe(await readFile(new URL(`./migrations/${file}`, import.meta.url), "utf8"));
+  const schema = new URL("./migrations/001.sql", import.meta.url);
+  await tx.unsafe(await readFile(schema, "utf8"));
 });
 export const closeStore = () => client.end();
 const now = sql`extract(epoch from clock_timestamp())*1000`;
@@ -111,7 +84,7 @@ async function contextFor(sessionId: string) {
 
 export async function loadInput(lease: Lease) {
   const [row] =
-    await db.execute(sql`SELECT r.*,s.target,s.workspace_version,s.harness_state,s.sdk_id,s.work_checkpoint,s.versioned_workspace,s.tenant_id,s.owner_id FROM
+    await db.execute(sql`SELECT r.*,s.target,s.workspace_version,s.harness_state,s.work_checkpoint,s.tenant_id,s.owner_id FROM
  (SELECT * FROM runs WHERE ${owned(lease)} AND NOT dispatched) r
  JOIN sessions s ON s.id=r."sessionId"`);
   if (!row) return;
@@ -162,8 +135,6 @@ export async function loadInput(lease: Lease) {
       throw new Error("Invalid saved HTML version");
     artifactSource = { name: file.name, content: file.data.toString("utf8") };
   }
-  const legacy = row.workspace_version === null;
-  if (legacy && row.versioned_workspace && !row.sdk_id) throw new Error("Missing legacy workspace");
   return execution.parse({
     artifactSource,
     projectSource,
@@ -171,10 +142,9 @@ export async function loadInput(lease: Lease) {
     sessionId: data.sessionId,
     text: data.text,
     files,
-    target: row.target ? versionSandbox(session.shape.target.unwrap().parse(row.target)) : null,
-    workspaceVersion: legacy && row.versioned_workspace ? row.sdk_id : row.workspace_version,
-    harnessState:
-      legacy && row.sdk_id ? { format: "claude-v1", ref: row.sdk_id } : row.harness_state,
+    target: row.target,
+    workspaceVersion: row.workspace_version,
+    harnessState: row.harness_state,
     workCheckpoint: row.work_checkpoint ?? undefined,
     history: row.target ? await contextFor(data.sessionId) : undefined,
   });
@@ -233,8 +203,7 @@ export const listSessions = async (actor: Principal) =>
       await db.execute(
         sql`SELECT id,title,target FROM sessions s WHERE ${visible(actor)} ORDER BY updated DESC`,
       ),
-    )
-    .map((s) => (s.target ? { ...s, target: versionSandbox(s.target) } : s));
+    );
 export const createSession = async (actor: Principal, target: Target) =>
   session.parse(
     (
@@ -468,7 +437,7 @@ export async function succeed(
       await tx.execute(
         sql`UPDATE sessions SET workspace_version=${publication.workspaceVersion},
         harness_state=${publication.harnessState ? JSON.stringify(publication.harnessState) : null}::jsonb,
-        sdk_id=NULL,versioned_workspace=true,work_checkpoint=NULL WHERE id=${completed.sessionId}`,
+        work_checkpoint=NULL WHERE id=${completed.sessionId}`,
       );
       // The unique active Run and transaction fence publication together.
       if (publication.harnessState)

@@ -32,24 +32,47 @@ afterEach(async () => {
   await rm(parent, { recursive: true, force: true });
 });
 
-function legacy(sessionId: string, resume: string = randomUUID()) {
-  return { sessionId, workspaceVersion: null, harnessState: { format: "claude-v1", ref: resume } };
+function snapshotInput(sessionId: string, ref: string = randomUUID()) {
+  return { sessionId, workspaceVersion: randomUUID(), harnessState: { format: "claude-v1", ref } };
 }
-
-it("forks private attempt directories and upgrades old workspaces without sharing files", async () => {
-  const id = randomUUID();
-  const previous = randomUUID();
-  const base = join(root, id);
-  const project = join(base, ".claude", "projects", "legacy");
+async function fixture(id: string, ref = randomUUID()) {
+  const input = snapshotInput(id, ref);
+  const base = join(root, id, "snapshots", input.workspaceVersion);
+  const project = join(base, ".claude", "projects", "test");
   await mkdir(project, { recursive: true, mode: 0o700 });
   await mkdir(join(base, "workspace"), { mode: 0o700 });
+  await writeFile(join(base, ".navi-v1"), "");
+  return { input, base, project };
+}
+
+it("starts without importing files or native history from the session root", async () => {
+  const sessionId = randomUUID();
+  const dir = join(root, sessionId, "workspace");
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  await writeFile(join(dir, "unpublished"), "ignore");
+  const attempt = await prepareWorkspace({ sessionId, workspaceVersion: null, harnessState: null });
+  expect(await readdir(attempt.cwd)).toEqual([]);
+  expect(await readdir(attempt.config)).toEqual([]);
+  await attempt.discard();
+});
+
+it("rejects a snapshot without a completion marker", async () => {
+  const { input, base } = await fixture(randomUUID());
+  await rm(join(base, ".navi-v1"));
+  await expect(prepareWorkspace(input)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it("forks private attempts from the committed snapshot without sharing files", async () => {
+  const id = randomUUID();
+  const previous = randomUUID();
+  const { input, base, project } = await fixture(id, previous);
   await writeFile(join(project, `${previous}.jsonl`), "prior");
   await writeFile(join(project, "other.jsonl"), "unpublished");
   await writeFile(join(base, "workspace", "state"), "apple");
-  const one = await prepareWorkspace(legacy(id.toUpperCase(), previous));
-  const two = await prepareWorkspace(legacy(id, previous));
+  const one = await prepareWorkspace({ ...input, sessionId: id.toUpperCase() });
+  const two = await prepareWorkspace(input);
   expect(one.home).not.toBe(two.home);
-  expect(await readdir(join(one.config, "projects", "legacy"))).toEqual([`${previous}.jsonl`]);
+  expect(await readdir(join(one.config, "projects", "test"))).toEqual([`${previous}.jsonl`]);
   for (const path of [one.home, one.cwd, one.config])
     expect((await stat(path)).mode & 0o777).toBe(0o700);
   const file = join(one.cwd, "state");
@@ -57,13 +80,13 @@ it("forks private attempt directories and upgrades old workspaces without sharin
   expect(await readFile(join(two.cwd, "state"), "utf8")).toBe("apple");
   expect(await readFile(join(base, "workspace", "state"), "utf8")).toBe("apple");
   const sdkId = randomUUID();
-  await writeFile(join(one.config, "projects", "legacy", `${sdkId}.jsonl`), "published");
+  await writeFile(join(one.config, "projects", "test", `${sdkId}.jsonl`), "published");
   const published = await one.snapshot(sdkId);
   await writeFile(file, "late");
   expect((await one.snapshot(sdkId)).workspaceVersion).not.toBe(published.workspaceVersion);
   const next = await prepareWorkspace({ sessionId: id, ...published });
   expect(await readFile(join(next.cwd, "state"), "utf8")).toBe("pear");
-  expect(await readdir(join(next.config, "projects", "legacy"))).toEqual([`${sdkId}.jsonl`]);
+  expect(await readdir(join(next.config, "projects", "test"))).toEqual([`${sdkId}.jsonl`]);
   await expect(
     prepareWorkspace({ sessionId: id, ...published, workspaceVersion: randomUUID() }),
   ).rejects.toMatchObject({ code: "ENOENT" });
@@ -71,9 +94,11 @@ it("forks private attempt directories and upgrades old workspaces without sharin
 
 it("rejects malformed session IDs and cancelled requests before creating a root", async () => {
   for (const id of ["../outside", "/tmp", "", `${randomUUID()}/..`]) {
-    await expect(prepareWorkspace(legacy(id))).rejects.toThrow(WorkspaceError);
+    await expect(prepareWorkspace(snapshotInput(id))).rejects.toThrow(WorkspaceError);
   }
-  await expect(prepareWorkspace(legacy(randomUUID()), AbortSignal.abort())).rejects.toMatchObject({
+  await expect(
+    prepareWorkspace(snapshotInput(randomUUID()), AbortSignal.abort()),
+  ).rejects.toMatchObject({
     name: "AbortError",
   });
   expect(await readdir(parent)).toEqual([]);
@@ -90,36 +115,48 @@ it.each([
   "workspace/nested/file",
 ])("rejects links at %s without touching the target", async (name) => {
   const id = randomUUID();
+  const input = snapshotInput(id);
   const home = join(root, id);
-  const path = name === "root" ? root : name === "home" ? home : join(home, name);
+  const base = join(home, "snapshots", input.workspaceVersion);
+  const path =
+    name === "root"
+      ? root
+      : name === "home"
+        ? home
+        : join(["attempts", "snapshots"].includes(name) ? home : base, name);
+  if (path.startsWith(`${base}/`)) {
+    await mkdir(base, { recursive: true, mode: 0o700 });
+    await writeFile(join(base, ".navi-v1"), "");
+    if (name.startsWith(".claude")) await mkdir(join(base, "workspace"), { mode: 0o700 });
+  }
   const other = join(parent, "outside");
   await mkdir(other);
   await mkdir(join(path, ".."), { recursive: true, mode: 0o700 });
   await symlink(other, path);
-  await expect(prepareWorkspace(legacy(id))).rejects.toThrow(WorkspaceError);
+  await expect(prepareWorkspace(input)).rejects.toThrow(WorkspaceError);
   expect(await readdir(other)).toEqual([]);
 });
 
 it("rejects hard-linked transcripts and writable shared directories", async () => {
   const id = randomUUID();
   const resume = randomUUID();
-  const input = legacy(id, resume);
-  const project = join(root, id, ".claude", "projects", "example");
-  await mkdir(project, { recursive: true, mode: 0o700 });
+  const { input, base, project } = await fixture(id, resume);
   const file = join(parent, "other-session");
   await writeFile(file, "other");
   const transcript = join(project, `${resume}.jsonl`);
   await link(file, transcript);
   await expect(prepareWorkspace(input)).rejects.toThrow(WorkspaceError);
   await rm(transcript);
-  await chmod(join(root, id, "workspace"), 0o777);
-  await expect(prepareWorkspace(legacy(id))).rejects.toThrow(WorkspaceError);
+  await chmod(join(base, "workspace"), 0o777);
+  await expect(prepareWorkspace(input)).rejects.toThrow(WorkspaceError);
   expect(await readFile(file, "utf8")).toBe("other");
 });
 
 it("rejects unsafe SDK IDs and links introduced by an attempt before publishing", async () => {
   const sessionId = randomUUID();
-  await expect(prepareWorkspace(legacy(sessionId, "../escape"))).rejects.toThrow(WorkspaceError);
+  await expect(prepareWorkspace(snapshotInput(sessionId, "../escape"))).rejects.toThrow(
+    WorkspaceError,
+  );
   expect(await readdir(parent)).toEqual([]);
   const attempt = await prepareWorkspace({ sessionId, workspaceVersion: null, harnessState: null });
   await expect(attempt.snapshot("../escape")).rejects.toThrow(WorkspaceError);

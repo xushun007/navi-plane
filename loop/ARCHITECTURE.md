@@ -33,9 +33,15 @@
 
 ## ARCH-003
 
-**已完成 · [ADR-003](ADR.md#adr-003)**　平台工作区版本、原生恢复引用、已确认的工作文件检查点分别管理。旧版快照仍可读取。新版本使用 [Claude 适配器](../apps/agent-server/src/harness/claude/workspace.ts) 处理原生记录，只有有效租约的成功事务才能推进指针。升级前请阅读[备份与回滚](../docs/workspace.md#升级与恢复)。
+**已完成 · [ADR-003](ADR.md#adr-003)**　平台工作区版本、原生恢复引用、已确认的工作文件检查点分别管理。历史兼容策略已由 [ADR-005](ADR.md#adr-005) 修订。新版本使用 [Claude 适配器](../apps/agent-server/src/harness/claude/workspace.ts) 处理原生记录，只有有效租约的成功事务才能推进指针。升级前请阅读[备份与回滚](../docs/workspace.md#升级与恢复)。
 
-**ARCH-002 与 ARCH-003 联合验收**　Lint、类型检查和构建通过。116 项单测、34 项集成测试、49 项 Playwright 回归通过。覆盖旧快照续接、无原生历史、非 UUID 引用、跨实例恢复、过期写入和清理。SDK 使用本地 Messages 服务，未接入外部模型供应商，未执行 Docker Compose 或生产回滚演练。
+**历史验收（ab72b5d，兼容策略调整前）**　Lint、类型检查和构建通过。116 项单测、34 项集成测试、49 项 Playwright 回归通过。覆盖旧快照续接、无原生历史、非 UUID 引用、跨实例恢复、过期写入和清理。SDK 使用本地 Messages 服务，未接入外部模型供应商，未执行 Docker Compose 或生产回滚演练。
+
+## ARCH-004
+
+**已完成 · [ADR-005](ADR.md#adr-005)**　移除旧会话指纹、目录和数据库转换路径。旧库拒绝启动，保留原数据。新部署使用独立空库与空工作卷，参见[重建说明](../docs/workspace.md#升级与恢复)。
+
+**验收**　Lint、类型检查、构建、118 项单测、34 项集成测试和 49 项浏览器测试通过。对调整前的隔离库启动控制面，确认拒绝启动且 PostgreSQL 导出的结构和数据未改变。SDK 使用本地 Messages 服务，未验证外部供应商及 Compose。
 
 ## 候选演进顺序
 
@@ -44,7 +50,7 @@
 | 顺序 | 当前耦合 | 最小改动 | 如何证明可替换 |
 | --- | --- | --- | --- |
 | 1 | [执行编排](../apps/control-plane/src/modules/runs/execute.ts) 直接处理 HTTP 和 NDJSON | 提取 AgentClient，将传输错误映射为明确的执行结果 | 测试客户端和 HTTP 客户端复用正常完成、截断、取消、超大帧用例 |
-| 2 | [派发事务](../apps/control-plane/src/infrastructure/postgres/store.ts#L183) 同时计算负载和授予许可 | 将候选排序提取为纯函数，事务内使用当次负载并复核截止时间 | 换排序策略无需改 SQL。双控制面争抢最后一个槽位仍只有一次授权 |
+| 2 | [派发事务](../apps/control-plane/src/infrastructure/postgres/store.ts#L153) 同时计算负载和授予许可 | 将候选排序提取为纯函数，事务内使用当次负载并复核截止时间 | 换排序策略无需改 SQL。双控制面争抢最后一个槽位仍只有一次授权 |
 | 3 | [Store](../apps/control-plane/src/infrastructure/postgres/store.ts) 混合迁移、输入组装、产物版本和状态写入 | 先分离初始化和只读查询，再按提交、检查点、完成划分事务入口 | 隔离 PostgreSQL 并发测试覆盖锁序、旧执行者、回滚。事件回放结果与公开快照一致 |
 | 4 | [Runner](../apps/agent-server/src/execution/runner.ts) 按目标是否为空选择 Claude 或 Fake，工具直接依赖 SDK | 统一执行事件和取消语义，隔离工具执行与 SDK 注册 | 两种实现运行同一套基础契约测试。新增测试 Harness 不修改 Run 状态机 |
 | 5 | [Web](../apps/web/src/features/chat/Chat.tsx) 写死 SDK 名称 | 从公开能力描述读取名称和支持的工具 | 更换 Harness 无需修改聊天组件。公开事件不包含恢复正文、凭据或内部路径 |

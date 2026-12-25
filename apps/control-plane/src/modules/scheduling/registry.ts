@@ -1,7 +1,7 @@
 import { type RuntimeHealth, runtimeHealth } from "@navi/protocol/internal";
 import { matchesTarget, type Target } from "@navi/protocol/public";
 
-export type NodeInfo = RuntimeHealth & { endpoint: string };
+export type NodeInfo = Omit<RuntimeHealth, "executionProtocol"> & { endpoint: string };
 export const headers = {
   "Content-Type": "application/json",
   Authorization: `Bearer ${process.env.AGENT_TOKEN || "local-demo"}`,
@@ -40,7 +40,6 @@ async function check(endpoint: string): Promise<NodeInfo | null> {
       return null;
     }
     const health = runtimeHealth.parse(await res.json());
-    if (health.target?.sandbox && !health.target.sandboxVersion) return null;
     return { ...health, endpoint };
   } catch {
     return null;

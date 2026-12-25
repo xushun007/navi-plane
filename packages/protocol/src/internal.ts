@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { z } from "zod";
 import { timing } from "./common.ts";
 import {
@@ -12,16 +11,6 @@ import {
   traceRef,
   usage,
 } from "./public.ts";
-// Normalize only trusted, persisted targets and local configuration. Keep original receipts intact.
-export function versionSandbox<T extends NonNullable<z.infer<typeof target>>>(value: T) {
-  if (!value.sandbox || value.agent || value.sandboxVersion) return value;
-  return {
-    ...value,
-    sandboxVersion: 1 as const,
-    ref: createHash("sha256").update(`sandbox-v1:${value.ref}`).digest("hex"),
-  };
-}
-
 // Private control-to-agent data. Never include recovery text in public Run snapshots.
 export const contextWindow = 16;
 export const answerPreview = 1500;
@@ -59,18 +48,23 @@ const harnessState = z
   .nullable();
 const publication = z.strictObject({ workspaceVersion: z.uuid(), harnessState });
 export type Publication = z.infer<typeof publication>;
-export const execution = prompt.extend({
-  projectSource: z.array(artifact).min(1).max(5).optional(),
-  artifactSource: artifact.extend({ name: fileName.regex(/\.html$/i) }).optional(),
-  history: recoveryHistory.optional(),
-  runId: z.uuid().optional(),
-  runtimeId: z.uuid().optional(),
-  sessionId: z.uuid(),
-  target,
-  workspaceVersion: z.uuid().nullable(),
-  harnessState,
-  workCheckpoint: z.uuid().optional(),
-});
+export const execution = prompt
+  .extend({
+    projectSource: z.array(artifact).min(1).max(5).optional(),
+    artifactSource: artifact.extend({ name: fileName.regex(/\.html$/i) }).optional(),
+    history: recoveryHistory.optional(),
+    runId: z.uuid().optional(),
+    runtimeId: z.uuid().optional(),
+    sessionId: z.uuid(),
+    target,
+    workspaceVersion: z.uuid().nullable(),
+    harnessState,
+    workCheckpoint: z.uuid().optional(),
+  })
+  .refine(
+    (input) => !input.harnessState || input.workspaceVersion !== null,
+    "Missing workspace version",
+  );
 export type Execution = z.infer<typeof execution>;
 export const agentEvent = z.discriminatedUnion("type", [
   z.object({ type: z.literal("context"), context: contextReport }),
@@ -96,7 +90,9 @@ export const agentEvent = z.discriminatedUnion("type", [
 ]);
 export type AgentEvent = z.infer<typeof agentEvent>;
 
+export const executionProtocol = "workspace-v1";
 export const runtimeHealth = capabilities.extend({
+  executionProtocol: z.literal(executionProtocol),
   project: traceRef.shape.project.optional(),
   runtimeId: z.uuid(),
   capacity: z.number().int().min(1).max(64),

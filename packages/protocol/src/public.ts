@@ -24,7 +24,6 @@ export const agentProfile = z.object({
 });
 const modelTarget = z.object({
   sandbox: z.boolean().optional(),
-  sandboxVersion: z.literal(1).optional(),
   model: z.string().min(1),
   ref: z.string().length(64),
 });
@@ -38,7 +37,6 @@ export function matchesTarget(a: Target, b: Target) {
     a.ref === b.ref &&
     a.model === b.model &&
     Boolean(a.sandbox) === Boolean(b.sandbox) &&
-    a.sandboxVersion === b.sandboxVersion &&
     a.agent?.id === b.agent?.id &&
     a.agent?.tools.join(",") === b.agent?.tools.join(",")
   );

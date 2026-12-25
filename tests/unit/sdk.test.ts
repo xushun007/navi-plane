@@ -1,4 +1,4 @@
-import { mkdtemp, rename, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
@@ -52,13 +52,7 @@ it("streams through the installed SDK and resumes its transcript against a local
       return publication;
     }
     const first = await turn("remember apple", null);
-    // Rebuild the legacy snapshot layout with a real SDK transcript.
-    if (!first.harnessState) throw Error("Missing native state");
-    const snapshots = join(dir, sessionId, "snapshots");
-    const legacy = first.harnessState.ref;
-    await rename(join(snapshots, first.workspaceVersion), join(snapshots, legacy));
-    await rm(join(snapshots, legacy, ".navi-v1"));
-    const next = await turn("which fruit?", { ...first, workspaceVersion: legacy });
+    const next = await turn("which fruit?", first);
     expect(next.workspaceVersion).not.toBe(next.harnessState?.ref);
     expect(next.workspaceVersion).not.toBe(first.workspaceVersion);
     expect(first.workspaceVersion).not.toBe(first.harnessState?.ref);

@@ -2,6 +2,8 @@
 
 [项目首页](../README.md) · [文档导航](README.md)
 
+已有旧环境请先阅读[新库与工作卷重建说明](workspace.md#升级与恢复)。本版不导入旧会话。
+
 ## 从源码启动
 
 在仓库根目录运行命令。准备 Node.js 24+、pnpm 11.16.0 和 PostgreSQL 17，确保终端能找到 `initdb` 和 `pg_ctl`。

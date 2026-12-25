@@ -7,7 +7,7 @@ test("selects an agent by version, preserves the binding and blocks unavailable 
 }) => {
   const sessionId = crypto.randomUUID();
   const target = { model: "default", ref: "a".repeat(64) };
-  const sandbox = { ...target, sandbox: true, sandboxVersion: 1, ref: "d".repeat(64) };
+  const sandbox = { ...target, sandbox: true, ref: "d".repeat(64) };
   const agent = { id: "writer", name: "文案助手", description: "精简文字并整理要点", tools: [] };
   const selected = { model: "model-b", ref: "b".repeat(64), agent };
   const next = { ...selected, ref: "c".repeat(64) };

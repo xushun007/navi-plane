@@ -42,10 +42,13 @@ it.skipIf(!url)(
         const file = join(project, `${key}.jsonl`);
         await mkdir(project, { recursive: true, mode: 0o700 });
         await mkdir(workspace, { mode: 0o700 });
+        const marker = join(dir, ".navi-v1");
+        await writeFile(marker, "");
         await writeFile(file, "{}");
         const date = new Date(Date.now() - age * 86400000);
         for (const path of [
           file,
+          marker,
           project,
           join(dir, ".claude", "projects"),
           join(dir, ".claude"),
@@ -61,7 +64,7 @@ it.skipIf(!url)(
       const keep = [await version(1), await version(0)];
       const apply = () => maintain(db, root, 30, true);
       expect((await apply()).deleted).toBe(0);
-      await db`UPDATE sessions SET sdk_id=${pointer},versioned_workspace=true WHERE id=${id}`;
+      await db`UPDATE sessions SET workspace_version=${pointer},harness_state=${db.json({ format: "claude-v1", ref: pointer })} WHERE id=${id}`;
       const { stdout } = await promisify(execFile)(
         process.execPath,
         ["--import", "tsx", "scripts/workspace-cli.ts"],
@@ -134,15 +137,15 @@ it.skipIf(!url)(
       await rm(bad);
       await db`UPDATE sessions SET work_checkpoint=${randomUUID()} WHERE id=${id}`;
       expect(await apply()).toMatchObject({ deleted: 0, skipped: 1 });
-      await db`UPDATE sessions SET work_checkpoint=${keys[0]},versioned_workspace=false,sdk_id=NULL WHERE id=${id}`;
+      await db`UPDATE sessions SET work_checkpoint=${keys[0]},workspace_version=NULL,harness_state=NULL WHERE id=${id}`;
       expect(await apply()).toMatchObject({ deleted: 1, deletedBytes: state.length });
       expect((await readdir(drafts)).sort()).toEqual([keys[0], keys[2], keys[3]].sort());
       expect(await readFile(join(drafts, keys[0]), "utf8")).toBe(state);
       // Newest-by-time and native IDs are never authoritative.
       const versionId = randomUUID();
       await rename(join(snapshots, pointer), join(snapshots, versionId));
-      await writeFile(join(snapshots, versionId, ".navi-v1"), "");
-      await db`UPDATE sessions SET workspace_version=${versionId},harness_state=${db.json({ format: "claude-v1", ref: randomUUID() })},versioned_workspace=true WHERE id=${id}`;
+
+      await db`UPDATE sessions SET workspace_version=${versionId},harness_state=${db.json({ format: "claude-v1", ref: randomUUID() })} WHERE id=${id}`;
       expect((await apply()).sessions[0].reason).toBe("unverified");
       await db`UPDATE sessions SET harness_state=${db.json({ format: "claude-v1", ref: pointer })} WHERE id=${id}`;
       expect((await apply()).sessions[0].reason).toBe("retained");

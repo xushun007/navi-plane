@@ -1,9 +1,0 @@
-ALTER TABLE runs ADD COLUMN IF NOT EXISTS files jsonb NOT NULL DEFAULT '[]';
-ALTER TABLE runs ADD COLUMN IF NOT EXISTS steps jsonb NOT NULL DEFAULT '[]';
-ALTER TABLE runs ADD COLUMN IF NOT EXISTS failure text;
-CREATE TABLE IF NOT EXISTS run_files (
- id uuid PRIMARY KEY,
- run_id uuid NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
- name text NOT NULL,
- data bytea NOT NULL CHECK(octet_length(data) BETWEEN 1 AND 5242880)
-);

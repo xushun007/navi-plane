@@ -4,7 +4,6 @@ import { join } from "node:path";
 import type { Execution, Publication } from "@navi/protocol/internal";
 import {
   checkedEntry,
-  directory,
   optionalEntry,
   prepareWorkspace,
   uuid,
@@ -49,9 +48,10 @@ export async function prepareClaudeWorkspace(input: Input, signal?: AbortSignal)
   const { source, home, device } = attempt;
   const config = join(home, ".claude");
   try {
-    if (!input.workspaceVersion) await directory(join(source, ".claude"), device);
-    if (resume) await copyTranscript(source, home, resume, device);
-    else await mkdir(config, { mode: 0o700 });
+    if (resume) {
+      if (!source) throw new WorkspaceError();
+      await copyTranscript(source, home, resume, device);
+    } else await mkdir(config, { mode: 0o700 });
     signal?.throwIfAborted();
     return {
       home,
