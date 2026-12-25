@@ -9,7 +9,7 @@ import { sandboxResource, target } from "@navi/protocol/public";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Principal } from "../../http/identity.ts";
-import { db, type Lease, owned, visible } from "./store.ts";
+import { db, type Lease, owned, visible, writable } from "./store.ts";
 
 const binding = sandboxInfo.extend({
   lastUsedAt: z.number(),
@@ -50,9 +50,7 @@ export async function recordSandbox(lease: Lease, info: SandboxInfo) {
       JOIN (SELECT "sessionId" FROM runs WHERE ${owned(lease)} AND dispatched) r
       ON s.id=r."sessionId" WHERE s.target->'cloud' IS NOT NULL AND ${free} FOR UPDATE OF s`);
     if (!row) return false;
-    const [owner] = await tx.execute(
-      sql`SELECT ${clock} AS ms FROM runs WHERE ${owned(lease)} FOR UPDATE`,
-    );
+    const [owner] = await tx.execute(sql`SELECT ${clock} AS ms FROM runs WHERE ${writable(lease)}`);
     if (!owner) return false;
     const current = observe(binding.nullable().parse(row.sandbox), info, Number(owner.ms), true);
     const [changed] = await tx.execute(sql`UPDATE sessions SET ${persist(current)}

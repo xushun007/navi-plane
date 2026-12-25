@@ -34,6 +34,13 @@
 
 ## P0 — M3 可靠性前提
 
+### LP-019 Run 等锁期间租约过期仍可写入
+- 状态: FIXED
+- 位置: store.ts、sandbox.ts
+- 问题: 锁等待前判断的执行权可能过期。
+- 验收: 仅持 Run 锁跨过截止时间，拒绝续租、派发、正文、检查点及成功发布。
+- 验证: fix(lp-019)，隔离 PostgreSQL 五个场景修复前均失败，修复后 22 项租约测试、181 项单测、Lint 和类型检查通过。
+
 ### LP-001 Run 执行无持久化队列
 - 状态: FIXED
 - 位置: `apps/control-plane/src/index.ts`（`void execute(...)`）、`execute.ts`
