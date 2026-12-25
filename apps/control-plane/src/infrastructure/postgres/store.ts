@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { runEvent } from "@navi/protocol/events";
-import { answerPreview, contextWindow, execution } from "@navi/protocol/internal";
+import { answerPreview, contextWindow, execution, versionSandbox } from "@navi/protocol/internal";
 import type { Artifact, ArtifactRef, FileInfo, Step, Upload } from "@navi/protocol/public";
 import {
   artifactRef,
@@ -162,7 +162,7 @@ export async function loadInput(lease: Lease) {
     sessionId: data.sessionId,
     text: data.text,
     files,
-    target: row.target,
+    target: row.target ? versionSandbox(session.shape.target.unwrap().parse(row.target)) : null,
     resume: row.sdk_id,
     workCheckpoint: row.work_checkpoint ?? undefined,
     versionedWorkspace: row.versioned_workspace,
@@ -223,7 +223,8 @@ export const listSessions = async (actor: Principal) =>
       await db.execute(
         sql`SELECT id,title,target FROM sessions s WHERE ${visible(actor)} ORDER BY updated DESC`,
       ),
-    );
+    )
+    .map((s) => (s.target ? { ...s, target: versionSandbox(s.target) } : s));
 export const createSession = async (actor: Principal, target: Target) =>
   session.parse(
     (

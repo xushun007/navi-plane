@@ -1,5 +1,5 @@
 import { AssistantRuntimeProvider, ComposerPrimitive, ThreadPrimitive } from "@assistant-ui/react";
-import { type Capabilities, type Target, totalTokens } from "@navi/protocol/public";
+import { type Capabilities, matchesTarget, type Target, totalTokens } from "@navi/protocol/public";
 import {
   ArrowDown,
   ArrowUp,
@@ -55,7 +55,8 @@ interface Props {
 export function Chat({ id, pendingId, details, onSent, target, configured }: Props) {
   const [choice, choose] = useState("fake");
   const { target: defaultModel, agents = [] } = configured;
-  const options = defaultModel ? [defaultModel, ...agents] : agents;
+  const defaults = configured.defaults ?? (defaultModel ? [defaultModel] : []);
+  const options: NonNullable<Target>[] = [...defaults, ...agents];
   const selected = id ? target : options.find((option) => option.ref === choice);
   const sdk = id ? Boolean(target) : choice !== "fake";
   const name = sdk
@@ -63,7 +64,7 @@ export function Chat({ id, pendingId, details, onSent, target, configured }: Pro
     : "演示 Agent";
   const available =
     (!id || target !== undefined) &&
-    (!sdk || options.some((option) => option.ref === selected?.ref));
+    (!sdk || options.some((option) => selected && matchesTarget(option, selected)));
   const info = !sdk
     ? "本地演示模式 · 上传文件可提取文字并下载"
     : available
@@ -205,7 +206,7 @@ export function Chat({ id, pendingId, details, onSent, target, configured }: Pro
           </div>
         )}
         <div className="column dock">
-          {selected && !selected.agent && options.find((o) => o.ref === selected.ref)?.sandbox && (
+          {selected && !selected.agent && selected.sandbox && available && (
             <div className="agent-info">
               <span>会话沙箱 · Bash · Python · JavaScript · 文件生成</span>
             </div>
@@ -254,11 +255,14 @@ export function Chat({ id, pendingId, details, onSent, target, configured }: Pro
                     onChange={(e) => choose(e.target.value)}
                   >
                     <option value="fake">演示 Agent</option>
-                    {defaultModel ? (
-                      <option value={defaultModel.ref}>{defaultModel.model}</option>
-                    ) : (
-                      !agents.length && <option value="sdk">Claude Agent SDK</option>
-                    )}
+                    {defaults.length
+                      ? defaults.map((model) => (
+                          <option value={model.ref} key={model.ref}>
+                            {model.model}
+                            {model.sandbox ? " · Bash" : ""}
+                          </option>
+                        ))
+                      : !agents.length && <option value="sdk">Claude Agent SDK</option>}
                     {agents.length > 0 && (
                       <optgroup label="Agent">
                         {agents.map(({ ref, agent }) => (

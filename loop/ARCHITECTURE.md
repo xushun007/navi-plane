@@ -27,11 +27,9 @@
 
 **2026-12-25 验收**　提交 `refactor(architecture): organize workspace modules and isolate protocol entry points`。Lint、类型检查和 Web 构建通过，构建保留大分包与第三方 use client 警告。111 项单测、32 项隔离 PostgreSQL 集成测试和 49 项 Playwright 测试通过。SDK 使用本地 Messages 测试服务，未调用真实模型供应商，未验证 Docker Compose。
 
-## 下一轮建议
+## ARCH-002
 
-**先验证默认模型的能力匹配。** [默认目标指纹](../apps/agent-server/src/bootstrap/config.ts#L71) 使用服务地址和模型名，[候选节点筛选](../apps/control-plane/src/modules/scheduling/registry.ts#L66) 按 ref 匹配。评审时用两组本地配置验证，同地址、同模型、不同 `NAVI_DEFAULT_SANDBOX` 会生成相同 ref。关闭 Bash 的目标可由开启 Bash 的实例解析。该验证覆盖配置解析，尚未验证真实双实例派发。
-
-建议按 [ADR-002](ADR.md#adr-002) 评审兼容性规则。验收时交换两台实例的注册顺序，再让匹配实例离线。核对 UI 声明、数据库中的会话绑定、实际派发节点和注册到模型的工具。缺少兼容节点时不得静默改变权限，旧会话的处理方式应有回归用例。
+**已完成 · [ADR-002](ADR.md#adr-002)**　默认模型的能力版本参与选择、会话绑定和派发。复现时两个同模型节点的 Bash 配置不同，旧 ref 相同。现以双节点 SDK 本地 Messages 请求核验真实工具列表，并覆盖注册顺序、节点离线、旧记录与浏览器选择。见[调度测试](../tests/unit/registry.test.ts)和[实例集成](../tests/integration/agents.test.ts)。
 
 ## 候选演进顺序
 

@@ -24,6 +24,7 @@ export const agentProfile = z.object({
 });
 const modelTarget = z.object({
   sandbox: z.boolean().optional(),
+  sandboxVersion: z.literal(1).optional(),
   model: z.string().min(1),
   ref: z.string().length(64),
 });
@@ -31,6 +32,18 @@ export const target = modelTarget.extend({ agent: agentProfile.optional() }).nul
 const agentTarget = modelTarget.extend({ agent: agentProfile });
 export type AgentTarget = z.infer<typeof agentTarget>;
 export type Target = z.infer<typeof target>;
+export function matchesTarget(a: Target, b: Target) {
+  if (!a || !b) return a === b;
+  return (
+    a.ref === b.ref &&
+    a.model === b.model &&
+    Boolean(a.sandbox) === Boolean(b.sandbox) &&
+    a.sandboxVersion === b.sandboxVersion &&
+    a.agent?.id === b.agent?.id &&
+    a.agent?.tools.join(",") === b.agent?.tools.join(",")
+  );
+}
+
 export const session = z.object({ id: z.uuid(), title: z.string(), target });
 export const usage = z.object({
   input: count,
@@ -101,6 +114,10 @@ export const submissionConflict = z.object({
 export type Session = z.infer<typeof session>;
 export type Run = z.infer<typeof run>;
 
-export const capabilities = z.object({ target, agents: z.array(agentTarget).optional() });
+export const capabilities = z.object({
+  target,
+  defaults: z.array(modelTarget).optional(),
+  agents: z.array(agentTarget).optional(),
+});
 export type Capabilities = z.infer<typeof capabilities>;
 export * from "./projects.ts";

@@ -7,6 +7,7 @@ test("selects an agent by version, preserves the binding and blocks unavailable 
 }) => {
   const sessionId = crypto.randomUUID();
   const target = { model: "default", ref: "a".repeat(64) };
+  const sandbox = { ...target, sandbox: true, sandboxVersion: 1, ref: "d".repeat(64) };
   const agent = { id: "writer", name: "文案助手", description: "精简文字并整理要点", tools: [] };
   const selected = { model: "model-b", ref: "b".repeat(64), agent };
   const next = { ...selected, ref: "c".repeat(64) };
@@ -25,7 +26,8 @@ test("selects an agent by version, preserves the binding and blocks unavailable 
   await page.route("**/v1/**", (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === "/v1/me") return route.fulfill({ json: { tenantId: "local", ownerId: "local" } });
-    if (path === "/v1/capabilities") return route.fulfill({ json: { target, agents } });
+    if (path === "/v1/capabilities")
+      return route.fulfill({ json: { target, defaults: [target, sandbox], agents } });
     if (path === "/v1/sessions")
       return route.fulfill({
         json: posts.length ? [{ id: sessionId, target: selected, title: "测试" }] : [],
@@ -40,7 +42,10 @@ test("selects an agent by version, preserves the binding and blocks unavailable 
   await page.goto("/");
   const picker = page.getByRole("combobox", { name: "选择模型" });
   await expect(picker).toHaveValue("fake");
+  await picker.selectOption(sandbox.ref);
+  await expect(page.getByText(/会话沙箱/)).toBeVisible();
   await picker.selectOption(target.ref);
+  await expect(page.getByText(/会话沙箱/)).toHaveCount(0);
   await expect(picker).toHaveValue(target.ref);
   await picker.selectOption(selected.ref);
   await expect(page.getByText(agent.description)).toBeVisible();

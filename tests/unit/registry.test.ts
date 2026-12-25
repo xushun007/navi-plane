@@ -63,3 +63,35 @@ it("deduplicates agent versions for selection while retaining all matching repli
   expect((await agentCapabilities(version.ref))?.target).toBeNull();
   expect(await candidatesFor(version)).toHaveLength(0);
 });
+
+it.each([false, true])(
+  "keeps sandbox bindings across probe order and outages (reverse=%s)",
+  async (reverse) => {
+    const { versionSandbox } = await import("../../packages/protocol/src/internal.ts");
+    const plain = { ref: "e".repeat(64), model: "fixture" };
+    const sandbox = versionSandbox({ ...plain, sandbox: true });
+    const nodes = [plain, sandbox].map((target) => ({
+      target,
+      active: 0,
+      capacity: 1,
+      runtimeId: randomUUID(),
+    }));
+    const urls = ["http://plain", "http://sandbox"];
+    vi.stubEnv("AGENT_URLS", (reverse ? [...urls].reverse() : urls).join(","));
+    let offline = false;
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url.startsWith(urls[1]) && offline) throw Error("offline");
+      return Response.json(nodes[Number(url.startsWith(urls[1]))]);
+    });
+    const { candidatesFor, agentCapabilities } = await import(
+      "../../apps/control-plane/src/modules/scheduling/registry.ts"
+    );
+    expect((await agentCapabilities())?.defaults).toHaveLength(2);
+    expect((await candidatesFor(plain)).map((n) => n.runtimeId)).toEqual([nodes[0].runtimeId]);
+    expect((await candidatesFor(sandbox)).map((n) => n.runtimeId)).toEqual([nodes[1].runtimeId]);
+    expect(await candidatesFor({ ...plain, sandbox: true })).toEqual([]);
+    offline = true;
+    expect(await candidatesFor(sandbox)).toEqual([]);
+    expect((await agentCapabilities(sandbox.ref))?.target).toBeNull();
+  },
+);

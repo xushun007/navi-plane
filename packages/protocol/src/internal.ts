@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import { timing } from "./common.ts";
 import {
@@ -11,6 +12,16 @@ import {
   traceRef,
   usage,
 } from "./public.ts";
+// Normalize only trusted, persisted targets and local configuration. Keep original receipts intact.
+export function versionSandbox<T extends NonNullable<z.infer<typeof target>>>(value: T) {
+  if (!value.sandbox || value.agent || value.sandboxVersion) return value;
+  return {
+    ...value,
+    sandboxVersion: 1 as const,
+    ref: createHash("sha256").update(`sandbox-v1:${value.ref}`).digest("hex"),
+  };
+}
+
 // Private control-to-agent data. Never include recovery text in public Run snapshots.
 export const contextWindow = 16;
 export const answerPreview = 1500;

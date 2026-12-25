@@ -25,6 +25,25 @@ describe.skipIf(!url)("PostgreSQL run leases", () => {
     await sql.end();
     vi.unstubAllEnvs();
   });
+  it("upgrades only explicit legacy sandbox bindings while preserving receipts", async () => {
+    for (const sandbox of [false, true]) {
+      const target = { model: "model", ref: "a".repeat(64), ...(sandbox ? { sandbox: true } : {}) };
+      const key = randomUUID();
+      const result = await store.submit(localPrincipal, target, "legacy", key);
+      if (!result || typeof result === "string") throw Error("Missing submission");
+      const lease = await store.claim(result.data.id);
+      if (!lease) throw Error("Missing lease");
+      const input = await store.loadInput(lease);
+      const listed = (await store.listSessions(localPrincipal)).find(
+        (s) => s.id === result.data.sessionId,
+      );
+      expect(listed?.target).toEqual(input?.target);
+      expect(input?.target?.sandboxVersion).toBe(sandbox ? 1 : undefined);
+      expect(input?.target?.ref === target.ref).toBe(!sandbox);
+      expect((await store.receipt(localPrincipal, key))?.target).toEqual(target);
+      await store.cancelRun(localPrincipal, lease.id);
+    }
+  });
   async function submit() {
     const session = await store.createSession(localPrincipal, null);
     const result = await store.submit(localPrincipal, session.id, "hello", randomUUID(), [
