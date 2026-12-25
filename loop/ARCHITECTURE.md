@@ -49,6 +49,20 @@
 
 **验收**　Lint、类型检查、构建、184 项单测、45 项隔离数据库及本地集成测试和 68 项浏览器测试通过。并行全量检查时 3 项 Bash 单测超过默认 5 秒，单独重跑完整单测通过。未验证真实云实例、付费模型、Docker 或跨主机部署。
 
+## ARCH-005
+
+**已完成 · [ADR-009](ADR.md#adr-009)**　基线 `2804563`。控制面经 [storage.ts](../apps/control-plane/src/storage.ts) 访问持久化操作。修改某一条规则时，可按下表找到对应入口。
+
+| 行为 | 规则或入口 | 持久化责任 |
+| --- | --- | --- |
+| 实例选择 | [scheduling.ts](../apps/control-plane/src/domain/scheduling.ts) | [leases.ts](../apps/control-plane/src/infrastructure/postgres/leases.ts) 在派发事务中读取负载，处理过期、满载与授权 |
+| 提交与重试 | [submission.ts](../apps/control-plane/src/domain/submission.ts) | [提交事务](../apps/control-plane/src/infrastructure/postgres/submission.ts) 先核对历史回执，再检查占用与版本 |
+| 模型输入 | [sources.ts](../apps/control-plane/src/domain/sources.ts) | [input.ts](../apps/control-plane/src/infrastructure/postgres/input.ts) 提供归属受限的文件读取和会话上下文 |
+| 步骤与发布 | [guards.ts](../apps/control-plane/src/infrastructure/postgres/guards.ts) | [progress.ts](../apps/control-plane/src/infrastructure/postgres/progress.ts) 原子保存步骤和检查点，[completion.ts](../apps/control-plane/src/infrastructure/postgres/completion.ts) 原子提交结果和版本指针 |
+| 沙箱与终端 | [sandbox.ts](../apps/control-plane/src/domain/sandbox.ts) | [沙箱操作](../apps/control-plane/src/infrastructure/postgres/sandbox.ts) 维护实例归属、占用令牌与续租 |
+
+**验收**　对照基线，原 store.ts 与 sandbox.ts 的 93 个 SQL 模板内容和出现次数一致，数据库结构未变。Lint、类型检查、构建、190 项单测、45 项隔离 PostgreSQL 及本地集成测试、68 项浏览器测试通过。首次并行检查有 1 项 Bash 单测超时，按原配置单独重跑完整单测通过。未验证真实模型、云沙箱和 Docker 部署。
+
 ## 候选演进顺序
 
 以下均为建议，按当前里程碑和可靠性问题调整。缺陷的优先级及修复状态由 loop 目录下的问题清单维护。
@@ -56,10 +70,8 @@
 | 顺序 | 当前耦合 | 最小改动 | 如何证明可替换 |
 | --- | --- | --- | --- |
 | 1 | [执行编排](../apps/control-plane/src/modules/runs/execute.ts) 直接处理 HTTP 和 NDJSON | 提取 AgentClient，将传输错误映射为明确的执行结果 | 测试客户端和 HTTP 客户端复用正常完成、截断、取消、超大帧用例 |
-| 2 | [派发事务](../apps/control-plane/src/infrastructure/postgres/store.ts#L153) 同时计算负载和授予许可 | 将候选排序提取为纯函数，事务内使用当次负载并复核截止时间 | 换排序策略无需改 SQL。双控制面争抢最后一个槽位仍只有一次授权 |
-| 3 | [Store](../apps/control-plane/src/infrastructure/postgres/store.ts) 混合迁移、输入组装、产物版本和状态写入 | 先分离初始化和只读查询，再按提交、检查点、完成划分事务入口 | 隔离 PostgreSQL 并发测试覆盖锁序、旧执行者、回滚。事件回放结果与公开快照一致 |
-| 4 | [Runner](../apps/agent-server/src/execution/runner.ts) 按目标是否为空选择 Claude 或 Fake，工具直接依赖 SDK | 统一执行事件和取消语义，隔离工具执行与 SDK 注册 | 两种实现运行同一套基础契约测试。新增测试 Harness 不修改 Run 状态机 |
-| 5 | [Web](../apps/web/src/features/chat/Chat.tsx) 写死 SDK 名称 | 从公开能力描述读取名称和支持的工具 | 更换 Harness 无需修改聊天组件。公开事件不包含恢复正文、凭据或内部路径 |
+| 2 | [Runner](../apps/agent-server/src/execution/runner.ts) 按目标是否为空选择 Claude 或 Fake，工具直接依赖 SDK | 统一执行事件和取消语义，隔离工具执行与 SDK 注册 | 两种实现运行同一套基础契约测试。新增测试 Harness 不修改 Run 状态机 |
+| 3 | [Web](../apps/web/src/features/chat/Chat.tsx) 写死 SDK 名称 | 从公开能力描述读取名称和支持的工具 | 更换 Harness 无需修改聊天组件。公开事件不包含恢复正文、凭据或内部路径 |
 
 ## 如何更新本页
 

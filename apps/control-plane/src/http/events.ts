@@ -2,8 +2,8 @@ import { EventEmitter } from "node:events";
 import { Readable } from "node:stream";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { eventPage, getRun, listenRuns, listenSteering } from "../infrastructure/postgres/store.ts";
 import { notifySteering } from "../modules/runs/steering.ts";
+import { eventPage, getRun, listenRuns, listenSteering } from "../storage.ts";
 import type { Principal } from "./identity.ts";
 
 const updates = new EventEmitter();

@@ -1,13 +1,13 @@
 import { type SandboxRequest, sandboxInfo } from "@navi/protocol/internal";
-import type { Principal } from "../../http/identity.ts";
+import type { Identity as Principal } from "@navi/protocol/public";
+import { resource } from "../../domain/sandbox.ts";
 import {
   abandonSandbox,
   confirmSandbox,
   dueSandboxes,
   readSandbox,
   reserveSandbox,
-  resource,
-} from "../../infrastructure/postgres/sandbox.ts";
+} from "../../storage.ts";
 import { candidatesFor, headers } from "../scheduling/registry.ts";
 
 async function invoke(request: SandboxRequest) {

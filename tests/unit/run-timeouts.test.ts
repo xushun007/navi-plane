@@ -11,12 +11,12 @@ const store = vi.hoisted(() => ({
     }),
   ),
   dispatch: vi.fn(async () => ({ runtimeId: "node", endpoint: "http://agent" })),
-  append: vi.fn(async () => [{}]),
+  append: vi.fn(async () => true),
   renew: vi.fn(async () => true),
   succeed: vi.fn(async () => true),
   finish: vi.fn(),
 }));
-vi.mock("../../apps/control-plane/src/infrastructure/postgres/store.ts", () => store);
+vi.mock("../../apps/control-plane/src/storage.ts", () => store);
 vi.mock("../../apps/control-plane/src/modules/scheduling/registry.ts", () => ({
   headers: {},
   candidatesFor: async () => [],
@@ -134,7 +134,7 @@ it("rejects a buffered completion if idle time expired during persistence", asyn
   store.append.mockImplementationOnce(
     () =>
       new Promise((resolve) => {
-        setTimeout(() => resolve([{}]), 3500);
+        setTimeout(() => resolve(true), 3500);
       }),
   );
   const run = await start();

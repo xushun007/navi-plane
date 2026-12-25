@@ -1,7 +1,6 @@
 import { agentEvent } from "@navi/protocol/internal";
 import { bodyLimit, type Step } from "@navi/protocol/public";
 import type { FastifyBaseLogger } from "fastify";
-import { recordSandbox } from "../../infrastructure/postgres/sandbox.ts";
 import {
   append,
   attachTrace,
@@ -11,12 +10,13 @@ import {
   loadInput,
   markSteering,
   markThinking,
+  recordSandbox,
   renew,
   succeed,
   updateContext,
   updatePlan,
   updateSteps,
-} from "../../infrastructure/postgres/store.ts";
+} from "../../storage.ts";
 import { candidatesFor, headers } from "../scheduling/registry.ts";
 import { deltaBatch } from "./delta-batch.ts";
 import { RunTimeout, watchExecution } from "./run-timeouts.ts";
@@ -60,10 +60,7 @@ export async function execute(lease: Lease, logger: FastifyBaseLogger) {
   let stage = "load";
   const controller = new AbortController();
   running.set(id, controller);
-  const deltas = deltaBatch(controller, async (text, type) => {
-    const rows = await append(lease, text, type);
-    return rows.length > 0;
-  });
+  const deltas = deltaBatch(controller, (text, type) => append(lease, text, type));
   let deadlines: ReturnType<typeof watchExecution> | undefined;
   let renewing = false;
   const timer = setInterval(async () => {

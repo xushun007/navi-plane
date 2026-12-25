@@ -1,39 +1,15 @@
 import { randomUUID } from "node:crypto";
-import {
-  type SandboxInfo,
-  type SandboxRequest,
-  sandboxInfo,
-  terminalOpen,
-} from "@navi/protocol/internal";
-import { sandboxResource, target } from "@navi/protocol/public";
+import { type SandboxInfo, type SandboxRequest, terminalOpen } from "@navi/protocol/internal";
+import { type Identity, target } from "@navi/protocol/public";
 import { sql } from "drizzle-orm";
-import { z } from "zod";
-import type { Principal } from "../../http/identity.ts";
-import { db, type Lease, owned, visible, writable } from "./store.ts";
+import { type Binding, binding, observe, resource } from "../../domain/sandbox.ts";
+import { db } from "./database.ts";
+import { type Lease, owned, visible, writable } from "./guards.ts";
 
-const binding = sandboxInfo.extend({
-  lastUsedAt: z.number(),
-  observedAt: z.number(),
-  activeMs: z.number(),
-});
-type Binding = z.infer<typeof binding>;
 const clock = sql`floor(extract(epoch FROM clock_timestamp())*1000)::float8`;
 const idle = sql`NOT EXISTS(SELECT FROM runs WHERE "sessionId"=s.id AND status='RUNNING')`;
 const free = sql`(s.sandbox_until IS NULL OR s.sandbox_until<=clock_timestamp())`;
 
-function elapsed(value: Binding, now: number) {
-  return value.activeMs + (value.state === "running" ? Math.max(0, now - value.observedAt) : 0);
-}
-function observe(previous: Binding | null, info: SandboxInfo, now: number, used: boolean) {
-  const prior = previous?.id === info.id ? previous : undefined;
-  return binding.parse({
-    ...prior,
-    ...info,
-    observedAt: now,
-    activeMs: prior ? elapsed(prior, now) : Math.max(0, now - (info.startedAt ?? now)),
-    lastUsedAt: used || !prior ? now : prior.lastUsedAt,
-  });
-}
 function persist(current: Binding) {
   const ttl =
     current.state === "running"
@@ -60,39 +36,7 @@ export async function recordSandbox(lease: Lease, info: SandboxInfo) {
   });
 }
 
-export function resource(
-  saved: Binding | null,
-  now: number,
-  busy: boolean,
-  unknown = false,
-  unconfirmed = false,
-) {
-  if (!saved)
-    return sandboxResource.parse({
-      state: "empty",
-      busy,
-      unconfirmed,
-      idleSeconds: 1800,
-      retentionSeconds: 604800,
-      activeMs: 0,
-    });
-  const { observedAt, ...data } = saved;
-  const activeMs = elapsed(saved, unknown ? observedAt : now);
-  // Mainland default compute reference rate. Excludes storage, traffic and discounts.
-  const estimatedCny =
-    data.cpu && data.memoryMB
-      ? (activeMs / 3600000) * (0.078 * data.cpu + (0.039 * data.memoryMB) / 1024)
-      : undefined;
-  return sandboxResource.parse({
-    ...data,
-    state: unknown ? "unknown" : data.state,
-    activeMs,
-    busy,
-    unconfirmed,
-    estimatedCny,
-  });
-}
-export async function readSandbox(actor: Principal, sessionId: string) {
+export async function readSandbox(actor: Identity, sessionId: string) {
   const [row] = await db.execute(sql`SELECT s.sandbox,s.target,s.sandbox_writer,${clock} AS ms,
     NOT (${idle} AND ${free}) AS busy FROM sessions s WHERE s.id=${sessionId} AND ${visible(actor)}`);
   if (!row) return;
@@ -107,7 +51,7 @@ export async function readSandbox(actor: Principal, sessionId: string) {
   };
 }
 
-export async function dueSandboxes() {
+export async function dueSandboxes(): Promise<{ id: string }[]> {
   return db.execute<{ id: string }>(sql`SELECT id FROM sessions s WHERE s.sandbox_due<=now()
     AND ${free} AND ${idle} ORDER BY s.sandbox_due LIMIT 16`);
 }
@@ -115,7 +59,7 @@ export async function dueSandboxes() {
 type Action = Pick<SandboxRequest, "id" | "action">;
 async function claimSandbox(
   sessionId: string,
-  manual?: { actor: Principal; command: Action | { action: "terminal"; id?: string } },
+  manual?: { actor: Identity; command: Action | { action: "terminal"; id?: string } },
 ) {
   return db.transaction(async (tx) => {
     const [row] =
@@ -153,7 +97,7 @@ async function claimSandbox(
 
 export async function reserveSandbox(
   sessionId: string,
-  manual?: { actor: Principal; command: Action },
+  manual?: { actor: Identity; command: Action },
 ) {
   const claim = await claimSandbox(sessionId, manual);
   if (typeof claim === "number") return claim;
@@ -166,7 +110,7 @@ export async function reserveSandbox(
 
 // The browser supplies only the session ID. Read all guest and volume pointers
 // under the same row lock as admission, including any pending manual edits.
-export async function reserveTerminal(actor: Principal, sessionId: string, expected?: string) {
+export async function reserveTerminal(actor: Identity, sessionId: string, expected?: string) {
   const claim = await claimSandbox(sessionId, {
     actor,
     command: { action: "terminal", id: expected },
@@ -241,6 +185,7 @@ export async function confirmSandbox(
     if (row) return resource(current, now, false, false, !released && !!locked.sandbox_writer);
   });
 }
+
 export async function abandonSandbox(sessionId: string, token: string) {
   await db.execute(sql`UPDATE sessions SET sandbox_until=NULL,sandbox_op=NULL,
     sandbox_writer=CASE WHEN sandbox_writer=${token} THEN NULL ELSE sandbox_writer END,

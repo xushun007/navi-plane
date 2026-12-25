@@ -4,13 +4,8 @@ import { sandboxAction, type TerminalServer, terminalClient } from "@navi/protoc
 import type { FastifyInstance } from "fastify";
 import WebSocket from "ws";
 import { z } from "zod";
-import {
-  abandonSandbox,
-  reserveTerminal,
-  type TerminalClaim,
-  updateTerminal,
-} from "../infrastructure/postgres/sandbox.ts";
 import { candidatesFor, headers } from "../modules/scheduling/registry.ts";
+import { abandonSandbox, reserveTerminal, type TerminalClaim, updateTerminal } from "../storage.ts";
 
 const params = z.object({ id: z.uuid() });
 const query = z.strictObject({ expected: sandboxAction.shape.id.optional() });

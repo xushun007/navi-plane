@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, it, vi } from "vitest";
+import { workspaceVersion } from "../../apps/control-plane/src/domain/workspace.ts";
 import { run, session } from "../../packages/protocol/src/index.ts";
 
 it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
@@ -19,7 +20,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
     vi.stubEnv("AGENT_URLS", "http://127.0.0.1:1");
     vi.stubEnv("LOG_LEVEL", "silent");
     const { app } = await import("../../apps/control-plane/src/http/app.ts");
-    const store = await import("../../apps/control-plane/src/infrastructure/postgres/store.ts");
+    const store = await import("../../apps/control-plane/src/storage.ts");
     const key = randomUUID();
     function call(
       i: number,
@@ -104,7 +105,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       const work = `/sessions/${bound.id}/workspace`;
       const state = await store.getWorkspace(accounts[0], bound.id);
       if (!state) throw new Error("Missing workspace");
-      const file = { version: store.workspaceVersion(state.ref), path: "main.ts" };
+      const file = { version: workspaceVersion(state.ref), path: "main.ts" };
       expect((await call(0, work)).statusCode).toBe(503);
       for (const i of [1, 2]) {
         expect((await call(i, work)).statusCode).toBe(404);
@@ -129,7 +130,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       }
       // Restart must preserve the scoped idempotency index.
       vi.resetModules();
-      const next = await import("../../apps/control-plane/src/infrastructure/postgres/store.ts");
+      const next = await import("../../apps/control-plane/src/storage.ts");
       try {
         expect(await next.receipt(accounts[0], key)).toMatchObject({ data: { id: first.id } });
         expect(await next.receipt({ tenantId: "local", ownerId: "local" }, key)).toBeNull();

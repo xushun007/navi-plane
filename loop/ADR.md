@@ -14,6 +14,7 @@
 | [ADR-006](#adr-006) | 分离文件内容与发布元数据 | 已采纳 | 2026-12-25 |
 | [ADR-007](#adr-007) | 获得行锁后验证 Run 写入权 | 已采纳 | 2026-12-25 |
 | [ADR-008](#adr-008) | 沙箱写入独占与异常隔离 | 已采纳 | 2026-12-25 |
+| [ADR-009](#adr-009) | Control Plane 领域规则与持久化职责 | 已采纳 | 2026-12-25 |
 
 ## ADR-001
 
@@ -47,7 +48,7 @@
 
 ### 分离工作区版本与 Harness 恢复引用
 
-**已采纳** · 2026-12-25 · [工作区格式与回滚](../docs/workspace.md) · [完成事务](../apps/control-plane/src/infrastructure/postgres/store.ts#L389)
+**已采纳** · 2026-12-25 · [工作区格式与回滚](../docs/workspace.md) · [完成事务](../apps/control-plane/src/infrastructure/postgres/completion.ts)
 
 **背景**　SDK UUID 同时标识原生会话和工作区快照。没有原生会话、使用其他标识格式的 Harness 难以复用现有发布与清理逻辑。
 
@@ -118,7 +119,7 @@
 
 **背景**　即使 WHERE 中使用数据库实时时钟，执行计划也可在等待行锁前判断租约。仅持锁而未修改行时，等待者可能沿用过期判断。
 
-**决策**　读路径用 owned 判断当前资格。所有依赖租约的写入用 [writable](../apps/control-plane/src/infrastructure/postgres/store.ts)，在物化 CTE 中按主键锁 Run，外层使用锁定行校验状态、fence 和数据库时间。跨表事务先锁 Session，再锁 Run。领取与过期协调使用 SKIP LOCKED，用户取消独立校验归属。
+**决策**　读路径用 owned 判断当前资格。所有依赖租约的写入用 [writable](../apps/control-plane/src/infrastructure/postgres/guards.ts)，在物化 CTE 中按主键锁 Run，外层使用锁定行校验状态、fence 和数据库时间。跨表事务先锁 Session，再锁 Run。领取与过期协调使用 SKIP LOCKED，用户取消独立校验归属。
 
 **代价与验证**　每次写入多一次单行锁定查询，保持单条 SQL 往返。锁后校验是授权时点，不承诺事务在截止前提交。租约测试覆盖等待跨越到期、取消、旧代次和并发提交。
 
@@ -133,6 +134,22 @@
 **决策**　PostgreSQL 的 sessions.sandbox_writer 记录可能持有沙箱写权限的 Run 或终端令牌。已有实例和 AgenticFS 在派发事务登记，新实例在记录绑定时登记。只有成功发布、确认终端关闭或确认对应实例释放才能清除占用。超时不充当释放确认。运行中仍返回 SESSION_BUSY，已结束但停止未确认则返回 SANDBOX_UNCONFIRMED，保留原回执、检查点和用户输入。管理操作仍使用独立的短期令牌。
 
 **代价与恢复**　异常时宁可暂缓复用。允许查看、暂停和按原策略释放，禁止唤醒、终端接入和新 Run。用户可核对后销毁实例，可能丢失尚未保存的文件与依赖。AgenticFS 在获得实例 ID 前失联时必须由管理员核对。见[调度文档](../docs/scheduling.md)。不承诺撤销外部写入或终止用户自行放到后台的所有进程。
+
+## ADR-009
+
+### Control Plane 领域规则与持久化职责
+
+**已采纳** · 2026-12-25 · 关联 ARCH-005、[ADR-007](#adr-007) 和 [ADR-008](#adr-008)
+
+**背景**　原 store.ts 同时负责启动数据库、计算负载、验证附件、接收请求、发布结果和项目审核。调度规则测试需要连接数据库，持久化代码还从 HTTP 层导入身份类型。
+
+**决策**　[domain](../apps/control-plane/src/domain/) 保存无需数据库的业务规则。HTTP 路由和任务编排通过 [storage.ts](../apps/control-plane/src/storage.ts) 调用具体操作。入口显式导出操作和必要类型，连接、事务对象、SQL 片段和无独立授权的辅助函数仅留在 [PostgreSQL 实现](../apps/control-plane/src/infrastructure/postgres/)。身份类型沿用共享协议。存储实现可以使用领域规则，禁止反向依赖 HTTP 或执行编排。
+
+**事务边界**　派发在同一事务读取权威负载，调用选择函数后复核排队截止时间、租约和占用。提交、检查点和成功发布各保留一个事务入口，内部版本和文件元数据操作复用调用方的事务。项目审核与版本写入同步提交。涉及 Session 与 Run 时先锁 Session，获得 Run 锁后校验写入权。
+
+**替换范围**　选择策略、请求等价判断、沙箱计时、工作区版本计算和执行输入校验可以独立测试。更换存储后端需重新实现原子提交、事件回放、通知、唯一约束与租约语义。保留 PostgreSQL 单一实现，暂不引入通用仓储框架。文件写入仍可能延长数据库锁等待，后续单独评估。
+
+**验证与回滚**　[依赖边界测试](../tests/unit/architecture.test.ts) 检查跨层导入，[领域测试](../tests/unit/control-plane-domain.test.ts) 使用内存数据，数据库和浏览器回归验证真实调用路径。本次不改变数据库结构、存储格式或对外协议。可单独回退本次重构，保留 ADR-007 和 ADR-008。
 
 ## 新增和修订
 

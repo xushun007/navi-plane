@@ -13,13 +13,13 @@ const node = {
 };
 const url = process.env.NAVI_TEST_DATABASE_URL;
 describe.skipIf(!url)("PostgreSQL run leases", () => {
-  let store: typeof import("./store.ts");
+  let store: typeof import("../../storage.ts");
   let sql: ReturnType<typeof postgres>;
   beforeAll(async () => {
     if (!url) throw new Error("Use an isolated test database");
     vi.stubEnv("DATABASE_URL", url);
     sql = postgres(url);
-    store = await import("./store.ts");
+    store = await import("../../storage.ts");
   });
   afterAll(async () => {
     await store.closeStore();
@@ -128,7 +128,7 @@ describe.skipIf(!url)("PostgreSQL run leases", () => {
     expect(await store.dispatch(old, [node])).toBe(undefined);
     expect(await store.dispatch(next, [node])).toBe(node);
     expect(await store.updatePlan(old, [{ title: "stale", status: "pending" }])).toBe(false);
-    await store.append(old, "stale", "delta");
+    expect(await store.append(old, "stale", "delta")).toBe(false);
     await store.markThinking(old, null);
     await store.updateSteps(old, [{ id: randomUUID(), tool: "save", status: "success" }]);
     await store.finish(old, "FAILED");
@@ -316,7 +316,8 @@ describe.skipIf(!url)("PostgreSQL run leases", () => {
     const id = await submit();
     const lease = await store.claim(id);
     if (!lease) throw new Error("No lease");
-    await store.cancelRun(localPrincipal, id);
+    expect(await store.cancelRun(localPrincipal, id)).toMatchObject({ runId: id });
+    expect(await store.cancelRun(localPrincipal, id)).toBeUndefined();
     expect((await store.eventPage(localPrincipal, id, 0))[0]).toMatchObject({
       type: "run.finished",
       run: { status: "CANCELLED" },
@@ -337,7 +338,7 @@ describe.skipIf(!url)("PostgreSQL run leases", () => {
       if (id !== live) await expire(id);
     }
     vi.resetModules();
-    const second = await import("./store.ts");
+    const second = await import("../../storage.ts");
     try {
       await Promise.all([store.reconcile(), second.reconcile()]);
       expect((await second.getRun(localPrincipal, live))?.status).toBe("RUNNING");
@@ -354,7 +355,7 @@ describe.skipIf(!url)("PostgreSQL run leases", () => {
   it("restores a committed request after restart and gives only one worker the lease", async () => {
     const id = await submit();
     vi.resetModules();
-    const other = await import("./store.ts");
+    const other = await import("../../storage.ts");
     try {
       const leases = await Promise.all([store.claim(), other.claim()]);
       const [winner] = leases.filter((l) => l !== undefined);

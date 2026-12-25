@@ -7,13 +7,13 @@ import { applyRunEvent } from "../../packages/protocol/src/index.ts";
 
 const url = process.env.NAVI_TEST_DATABASE_URL;
 describe.skipIf(!url)("batched PostgreSQL deltas", () => {
-  let store: typeof import("../../apps/control-plane/src/infrastructure/postgres/store.ts");
+  let store: typeof import("../../apps/control-plane/src/storage.ts");
   let sql: ReturnType<typeof postgres>;
   beforeAll(async () => {
     if (!url) throw new Error("Use an isolated database");
     vi.stubEnv("DATABASE_URL", url);
     sql = postgres(url);
-    store = await import("../../apps/control-plane/src/infrastructure/postgres/store.ts");
+    store = await import("../../apps/control-plane/src/storage.ts");
   });
   afterAll(async () => {
     await store.closeStore();
@@ -28,10 +28,7 @@ describe.skipIf(!url)("batched PostgreSQL deltas", () => {
     const lease = await store.claim(initial.id);
     if (!lease) throw new Error("Missing lease");
     const controller = new AbortController();
-    const batch = deltaBatch(
-      controller,
-      async (text, type) => (await store.append(lease, text, type)).length === 1,
-    );
+    const batch = deltaBatch(controller, (text, type) => store.append(lease, text, type));
     return { initial, lease, batch, controller };
   }
   it("reduces writes for long streams while preserving replay order and all text", async () => {

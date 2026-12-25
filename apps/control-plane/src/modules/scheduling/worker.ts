@@ -1,6 +1,6 @@
 import { setTimeout as wait } from "node:timers/promises";
 import type { FastifyBaseLogger } from "fastify";
-import { claim, reconcile } from "../../infrastructure/postgres/store.ts";
+import { claim, reconcile } from "../../storage.ts";
 import { execute } from "../runs/execute.ts";
 import { sweepSandboxes } from "../sandboxes/lifecycle.ts";
 

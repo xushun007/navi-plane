@@ -1,10 +1,11 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { parseEnv } from "node:util";
+import type { Identity as Principal } from "@navi/protocol/public";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 
-export type Principal = { tenantId: string; ownerId: string };
+export type { Principal };
 export const localPrincipal: Principal = Object.freeze({ tenantId: "local", ownerId: "local" });
 
 declare module "fastify" {

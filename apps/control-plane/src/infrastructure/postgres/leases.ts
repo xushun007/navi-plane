@@ -1,0 +1,75 @@
+import { sql } from "drizzle-orm";
+import { type NodeInfo, selectRuntime } from "../../domain/scheduling.ts";
+import { db, now } from "./database.ts";
+import { type Lease, writable } from "./guards.ts";
+import type { RunTransition } from "./runs.ts";
+
+const deadline = sql`clock_timestamp()+interval '15 seconds'`;
+
+export async function claim(id?: string): Promise<Lease | undefined> {
+  const [row] = await db.execute(sql`WITH candidate AS (
+ SELECT id FROM runs WHERE status='RUNNING' AND NOT dispatched
+ AND (lease_until IS NULL OR lease_until<=clock_timestamp())
+ ${id ? sql`AND id=${id}` : sql.raw("")}
+ ORDER BY started,id LIMIT 1 FOR UPDATE SKIP LOCKED
+ ) UPDATE runs r SET fence=fence+1,lease_until=${deadline}
+ FROM candidate WHERE r.id=candidate.id RETURNING r.id,r.fence::text`);
+  if (row) return { id: String(row.id), fence: String(row.fence) };
+}
+
+// Serialize only the database reservation. Never hold a lock across network I/O.
+export async function dispatch(lease: Lease, nodes: NodeInfo[]) {
+  return db.transaction(async (tx) => {
+    // Reserve before exposing a reusable guest or a persistent mount to the agent.
+    // Acquire Session before Run and before the global capacity lock.
+    const [guest] = await tx.execute(sql`SELECT s.id FROM sessions s
+      JOIN runs r ON r."sessionId"=s.id WHERE r.id=${lease.id}
+      AND (s.sandbox->>'state' IN ('running','paused') OR s.target->'cloud'->>'storage'='agenticfs')
+      FOR UPDATE OF s`);
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(4311007)`);
+    const load = await tx.execute(sql`SELECT "runtimeId", count(*)::int AS active
+ FROM runs WHERE status='RUNNING' AND dispatched GROUP BY "runtimeId"`);
+    const selected = selectRuntime(
+      nodes,
+      new Map(load.map((r) => [String(r.runtimeId), Number(r.active)])),
+    );
+    // Check after reservation contention. A slot appearing after the deadline
+    // must not revive an expired queue entry or interrupt an authorized run.
+    const expired =
+      await tx.execute(sql`UPDATE runs SET status='FAILED',failure='unavailable',finished=${now},sequence=sequence+1
+      WHERE ${writable(lease)} AND NOT dispatched AND started<=${now}-180000 RETURNING id`);
+    if (expired.length) return;
+    if (!selected) {
+      // No authorization was granted. Yield the slot so unrelated runs can progress.
+      await tx.execute(sql`UPDATE runs SET fence=fence+1,lease_until=clock_timestamp()+interval '1 second'
+ WHERE ${writable(lease)} AND NOT dispatched`);
+      return;
+    }
+    const rows = await tx.execute(
+      sql`UPDATE runs SET dispatched=true,"runtimeId"=${selected.runtimeId},sequence=sequence+1 WHERE ${writable(lease)} AND NOT dispatched RETURNING id`,
+    );
+    if (!rows.length) return;
+    if (guest) {
+      const [reserved] = await tx.execute(sql`UPDATE sessions SET sandbox_writer=${lease.id}
+        WHERE id=${guest.id} AND sandbox_writer IS NULL RETURNING id`);
+      if (!reserved) throw Error("Sandbox writer not released");
+    }
+    return selected;
+  });
+}
+
+export async function renew(lease: Lease) {
+  const rows = await db.execute(
+    sql`UPDATE runs SET lease_until=${deadline} WHERE ${writable(lease)} RETURNING id`,
+  );
+  return rows.length === 1;
+}
+
+// Once dispatch was authorized we cannot prove that retrying is safe.
+export async function reconcile(): Promise<RunTransition[]> {
+  return db.execute<RunTransition>(sql`WITH expired AS (
+    SELECT id FROM runs WHERE status='RUNNING' AND dispatched AND lease_until<=clock_timestamp()
+    ORDER BY lease_until LIMIT 100 FOR UPDATE SKIP LOCKED
+  ) UPDATE runs r SET status='INTERRUPTED',finished=${now},sequence=sequence+1
+    FROM expired WHERE r.id=expired.id RETURNING r.id AS "runId",r."sessionId",r."runtimeId",r.trace->>'id' AS "traceId"`);
+}

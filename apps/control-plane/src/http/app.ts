@@ -14,6 +14,8 @@ import {
 } from "@navi/protocol/public";
 import Fastify from "fastify";
 import { z } from "zod";
+import { cancel } from "../modules/runs/execute.ts";
+import { agentCapabilities, headers, probe } from "../modules/scheduling/registry.ts";
 import {
   cancelRun,
   createSession,
@@ -28,9 +30,7 @@ import {
   saveFeedback,
   submit,
   versions,
-} from "../infrastructure/postgres/store.ts";
-import { cancel } from "../modules/runs/execute.ts";
-import { agentCapabilities, headers, probe } from "../modules/scheduling/registry.ts";
+} from "../storage.ts";
 import { sendDownload } from "./download.ts";
 import { registerEvents } from "./events.ts";
 import { installIdentity } from "./identity.ts";
@@ -185,7 +185,7 @@ app.post("/v1/runs/:id/steer", async (req, reply) => {
 });
 app.post("/v1/runs/:id/cancel", async (req, reply) => {
   const { id } = params.parse(req.params);
-  const [row] = await cancelRun(req.principal, id);
+  const row = await cancelRun(req.principal, id);
   if (row) {
     req.log.info(row, "run.cancelled");
     cancel(id);

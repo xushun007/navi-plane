@@ -1,5 +1,5 @@
 import type { FastifyBaseLogger } from "fastify";
-import { type Lease, markSteering, pendingSteering } from "../../infrastructure/postgres/store.ts";
+import { type Lease, markSteering, pendingSteering } from "../../storage.ts";
 import { headers, type NodeInfo } from "../scheduling/registry.ts";
 
 const deliveries = new Map<string, () => void>();

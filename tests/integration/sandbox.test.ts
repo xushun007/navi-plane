@@ -87,10 +87,8 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
     vi.stubEnv("AGENT_URLS", `http://127.0.0.1:${address.port}`);
     vi.stubEnv("LOG_LEVEL", "silent");
     const { app } = await import("../../apps/control-plane/src/http/app.ts");
-    const store = await import("../../apps/control-plane/src/infrastructure/postgres/store.ts");
-    const { recordSandbox, reserveSandbox, confirmSandbox, readSandbox } = await import(
-      "../../apps/control-plane/src/infrastructure/postgres/sandbox.ts"
-    );
+    const store = await import("../../apps/control-plane/src/storage.ts");
+    const { recordSandbox, reserveSandbox, confirmSandbox, readSandbox } = store;
     const { sweepSandboxes } = await import(
       "../../apps/control-plane/src/modules/sandboxes/lifecycle.ts"
     );

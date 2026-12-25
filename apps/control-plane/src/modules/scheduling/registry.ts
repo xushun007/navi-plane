@@ -1,7 +1,9 @@
-import { type RuntimeHealth, runtimeHealth } from "@navi/protocol/internal";
+import { runtimeHealth } from "@navi/protocol/internal";
 import { matchesTarget, type Target } from "@navi/protocol/public";
 
-export type NodeInfo = Omit<RuntimeHealth, "executionProtocol"> & { endpoint: string };
+import type { NodeInfo } from "../../domain/scheduling.ts";
+
+export type { NodeInfo };
 export const headers = {
   "Content-Type": "application/json",
   Authorization: `Bearer ${process.env.AGENT_TOKEN || "local-demo"}`,

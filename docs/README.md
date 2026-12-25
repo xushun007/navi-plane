@@ -26,7 +26,8 @@ flowchart LR
 | [Web](../apps/web/src/features/chat/useChat.ts) | React、Vite 和 assistant-ui，通过 ExternalStoreRuntime 将 Run 转换为消息 | [对话、附件与下载](chat.md) |
 | [Control Plane](../apps/control-plane/src/http/app.ts) | Fastify 接收请求，管理会话、执行状态和订阅 | [API、幂等与 SSE](api.md) |
 | [调度器](../apps/control-plane/src/modules/scheduling/worker.ts) | 领取任务、选择实例、协调过期租约 | [多实例调度与恢复](scheduling.md) |
-| [存储](../apps/control-plane/src/infrastructure/postgres/store.ts) | Drizzle 和 PostgreSQL，保存会话、Run、文件和事件 | [数据目录与备份](development.md#数据与备份) |
+| [控制面领域规则](../apps/control-plane/src/domain/) | 选择实例、判断请求是否相同、核验执行输入、计算工作区版本和沙箱用量 | [ADR-009](../loop/ADR.md#adr-009) |
+| [存储入口](../apps/control-plane/src/storage.ts) | [PostgreSQL](../apps/control-plane/src/infrastructure/postgres/) 保存会话、Run、文件元数据和事件，文件内容保存在持久目录 | [数据目录与备份](development.md#数据与备份) |
 | [Agent Server](../apps/agent-server/src/execution/runner.ts) | 解析输入，运行 Claude Agent SDK 或离线演示 | [模型配置与费用](models.md) · [Agent 注册与版本绑定](agents.md) |
 | [追踪](../apps/agent-server/src/observability/tracing.ts) | 通过 OpenTelemetry 导出执行和工具记录 | [Langfuse 配置与排查](langfuse.md) |
 | [共享协议](../packages/protocol/src/index.ts) | Zod 定义请求、Run 和事件结构，前后端共享校验与类型 | [事件格式](api.md#sse-断点续传) |
