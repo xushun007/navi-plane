@@ -60,7 +60,9 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
           events.push(event);
         const result = events.at(-1);
         if (result?.type !== "done") throw new Error("Missing SDK result");
-        expect(await store.succeed(lease, result.sdkId, result.usage, result.artifacts)).toBe(true);
+        expect(await store.succeed(lease, result.publication, result.usage, result.artifacts)).toBe(
+          true,
+        );
         return result;
       }
       const initial = run.parse((await post(`${path}/runs`, { text: "html-file-request" })).json());
@@ -106,7 +108,9 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       expect(requests[2]).toContain("selectedHtml");
       expect(requests[2]).toContain("html-file-request");
       expect(requests[2]).not.toContain("Historical context from this conversation");
-      expect(await store.succeed(lease, result.sdkId, result.usage, result.artifacts)).toBe(false);
+      expect(await store.succeed(lease, result.publication, result.usage, result.artifacts)).toBe(
+        false,
+      );
       const replay = run.parse((await submit()).json());
       expect(replay).toMatchObject({
         id: task.id,
@@ -133,7 +137,12 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       expect((await store.loadInput(cancelled))?.artifactSource?.content).toContain("月报 43");
       await store.cancelRun(localPrincipal, next.id);
       expect(
-        await store.succeed(cancelled, randomUUID(), undefined, [{ name, content: "discarded" }]),
+        await store.succeed(
+          cancelled,
+          { workspaceVersion: randomUUID(), harnessState: null },
+          undefined,
+          [{ name, content: "discarded" }],
+        ),
       ).toBe(false);
       expect((await post(versions, { baseId: output.id, content: "manual" })).json()).toHaveLength(
         4,

@@ -31,7 +31,8 @@ it.each([false, true])("exports Langfuse observations with capture=%s", async (c
       sessionId,
       runId,
       target: { model: "fixture-model", ref: "a".repeat(64) },
-      resume: null,
+      workspaceVersion: null,
+      harnessState: null,
       text: "private-prompt",
     });
     run?.context({
@@ -51,7 +52,10 @@ it.each([false, true])("exports Langfuse observations with capture=%s", async (c
     run?.record({ type: "delta", text: "private-answer" });
     run?.record({
       type: "done",
-      sdkId: randomUUID(),
+      publication: {
+        workspaceVersion: randomUUID(),
+        harnessState: { format: "other-v1", ref: "sensitive-reference" },
+      },
       usage: { input: 12, output: 4, read: 3, write: 1, cost: null },
     });
     run?.end(false);
@@ -71,7 +75,7 @@ it.each([false, true])("exports Langfuse observations with capture=%s", async (c
       "20",
     ])
       expect(payload.includes(key), key).toBe(true);
-    expect(payload).not.toMatch(/private-name|sk-lf-fixture/);
+    expect(payload).not.toMatch(/private-name|sk-lf-fixture|sensitive-reference/);
     if (capture) {
       expect(payload).toContain("private-prompt");
       expect(payload).toContain("private-answer");

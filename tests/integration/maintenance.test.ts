@@ -5,6 +5,7 @@ import {
   mkdtemp,
   readdir,
   readFile,
+  rename,
   rm,
   symlink,
   utimes,
@@ -137,6 +138,17 @@ it.skipIf(!url)(
       expect(await apply()).toMatchObject({ deleted: 1, deletedBytes: state.length });
       expect((await readdir(drafts)).sort()).toEqual([keys[0], keys[2], keys[3]].sort());
       expect(await readFile(join(drafts, keys[0]), "utf8")).toBe(state);
+      // Newest-by-time and native IDs are never authoritative.
+      const versionId = randomUUID();
+      await rename(join(snapshots, pointer), join(snapshots, versionId));
+      await writeFile(join(snapshots, versionId, ".navi-v1"), "");
+      await db`UPDATE sessions SET workspace_version=${versionId},harness_state=${db.json({ format: "claude-v1", ref: randomUUID() })},versioned_workspace=true WHERE id=${id}`;
+      expect((await apply()).sessions[0].reason).toBe("unverified");
+      await db`UPDATE sessions SET harness_state=${db.json({ format: "claude-v1", ref: pointer })} WHERE id=${id}`;
+      expect((await apply()).sessions[0].reason).toBe("retained");
+      await rm(join(snapshots, versionId, ".claude"), { recursive: true });
+      await db`UPDATE sessions SET harness_state=NULL WHERE id=${id}`;
+      expect((await apply()).sessions[0].reason).toBe("retained");
       const alias = join(root, "alias");
       await symlink(root, alias);
       await expect(maintain(db, `${alias}/`, 30, true)).rejects.toThrow("Unsafe filesystem entry");

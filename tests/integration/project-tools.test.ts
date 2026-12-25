@@ -28,7 +28,8 @@ it("reads the selected project and proposes a targeted SDK edit without leaking 
     for await (const event of claude(
       {
         sessionId: randomUUID(),
-        resume: null,
+        workspaceVersion: null,
+        harnessState: null,
         text: "project-edit-regression",
         target: { model: provider.model, ref: "e".repeat(64) },
         files: [],

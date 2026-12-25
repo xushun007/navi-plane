@@ -28,7 +28,8 @@ it("reports parsing failure without emitting an artifact or a reply", async () =
       text: "test",
       files: [text("x.docx", "invalid")],
       target: null,
-      resume: null,
+      workspaceVersion: null,
+      harnessState: null,
     },
     new AbortController(),
   ))

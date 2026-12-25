@@ -14,8 +14,9 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { prepareClaudeWorkspace as prepareWorkspace } from "../../apps/agent-server/src/harness/claude/workspace.ts";
 import {
-  prepareWorkspace,
+  prepareWorkspace as prepareFiles,
   WorkspaceError,
 } from "../../apps/agent-server/src/workspace/workspace.ts";
 
@@ -31,8 +32,8 @@ afterEach(async () => {
   await rm(parent, { recursive: true, force: true });
 });
 
-function legacy(sessionId: string, resume = randomUUID()) {
-  return { sessionId, resume, versionedWorkspace: false };
+function legacy(sessionId: string, resume: string = randomUUID()) {
+  return { sessionId, workspaceVersion: null, harnessState: { format: "claude-v1", ref: resume } };
 }
 
 it("forks private attempt directories and upgrades old workspaces without sharing files", async () => {
@@ -57,14 +58,14 @@ it("forks private attempt directories and upgrades old workspaces without sharin
   expect(await readFile(join(base, "workspace", "state"), "utf8")).toBe("apple");
   const sdkId = randomUUID();
   await writeFile(join(one.config, "projects", "legacy", `${sdkId}.jsonl`), "published");
-  await one.snapshot(sdkId);
+  const published = await one.snapshot(sdkId);
   await writeFile(file, "late");
-  await expect(one.snapshot(sdkId)).rejects.toMatchObject({ code: "EEXIST" });
-  const next = await prepareWorkspace({ sessionId: id, resume: sdkId, versionedWorkspace: true });
+  expect((await one.snapshot(sdkId)).workspaceVersion).not.toBe(published.workspaceVersion);
+  const next = await prepareWorkspace({ sessionId: id, ...published });
   expect(await readFile(join(next.cwd, "state"), "utf8")).toBe("pear");
   expect(await readdir(join(next.config, "projects", "legacy"))).toEqual([`${sdkId}.jsonl`]);
   await expect(
-    prepareWorkspace({ sessionId: id, resume: randomUUID(), versionedWorkspace: true }),
+    prepareWorkspace({ sessionId: id, ...published, workspaceVersion: randomUUID() }),
   ).rejects.toMatchObject({ code: "ENOENT" });
 });
 
@@ -118,11 +119,9 @@ it("rejects hard-linked transcripts and writable shared directories", async () =
 
 it("rejects unsafe SDK IDs and links introduced by an attempt before publishing", async () => {
   const sessionId = randomUUID();
-  await expect(prepareWorkspace({ sessionId, resume: "../escape" })).rejects.toThrow(
-    WorkspaceError,
-  );
+  await expect(prepareWorkspace(legacy(sessionId, "../escape"))).rejects.toThrow(WorkspaceError);
   expect(await readdir(parent)).toEqual([]);
-  const attempt = await prepareWorkspace({ sessionId, resume: null });
+  const attempt = await prepareWorkspace({ sessionId, workspaceVersion: null, harnessState: null });
   await expect(attempt.snapshot("../escape")).rejects.toThrow(WorkspaceError);
   await symlink(parent, join(attempt.cwd, "escape"));
   await expect(attempt.snapshot(randomUUID())).rejects.toThrow(WorkspaceError);
@@ -130,7 +129,7 @@ it("rejects unsafe SDK IDs and links introduced by an attempt before publishing"
 });
 
 it("recovers only the selected Bash state after an unsuccessful attempt", async () => {
-  const input = { sessionId: randomUUID(), resume: null };
+  const input = { sessionId: randomUUID(), workspaceVersion: null, harnessState: null };
   const attempt = await prepareWorkspace(input);
   const file = join(attempt.cwd, ".navi-shell.json");
   const saved = JSON.stringify({ files: [["/work/main.tsx", "YWJj"]], directories: [] });
@@ -149,4 +148,22 @@ it("recovers only the selected Bash state after an unsuccessful attempt", async 
     prepareWorkspace({ ...input, sessionId: randomUUID(), workCheckpoint }),
   ).rejects.toThrow();
   await expect(prepareWorkspace({ ...input, workCheckpoint: "../unsafe" })).rejects.toThrow();
+});
+
+it("restores files independently of native session support", async () => {
+  const sessionId = randomUUID();
+  const first = await prepareFiles({ sessionId, workspaceVersion: null });
+  await writeFile(join(first.cwd, "marker"), "saved");
+  const workspaceVersion = await first.snapshot();
+  await first.discard();
+  const next = await prepareFiles({ sessionId, workspaceVersion });
+  expect(await readFile(join(next.cwd, "marker"), "utf8")).toBe("saved");
+  await next.discard();
+  await expect(
+    prepareWorkspace({
+      sessionId,
+      workspaceVersion,
+      harnessState: { format: "other-v1", ref: "thread:opaque" },
+    }),
+  ).rejects.toThrow(WorkspaceError);
 });

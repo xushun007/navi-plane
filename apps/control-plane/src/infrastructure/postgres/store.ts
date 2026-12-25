@@ -1,7 +1,13 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { runEvent } from "@navi/protocol/events";
-import { answerPreview, contextWindow, execution, versionSandbox } from "@navi/protocol/internal";
+import {
+  answerPreview,
+  contextWindow,
+  execution,
+  type Publication,
+  versionSandbox,
+} from "@navi/protocol/internal";
 import type { Artifact, ArtifactRef, FileInfo, Step, Upload } from "@navi/protocol/public";
 import {
   artifactRef,
@@ -50,6 +56,7 @@ await client.begin(async (tx) => {
     "017.sql",
     "018.sql",
     "019.sql",
+    "020.sql",
   ])
     await tx.unsafe(await readFile(new URL(`./migrations/${file}`, import.meta.url), "utf8"));
 });
@@ -104,7 +111,7 @@ async function contextFor(sessionId: string) {
 
 export async function loadInput(lease: Lease) {
   const [row] =
-    await db.execute(sql`SELECT r.*,s.target,s.sdk_id,s.work_checkpoint,s.versioned_workspace,s.tenant_id,s.owner_id FROM
+    await db.execute(sql`SELECT r.*,s.target,s.workspace_version,s.harness_state,s.sdk_id,s.work_checkpoint,s.versioned_workspace,s.tenant_id,s.owner_id FROM
  (SELECT * FROM runs WHERE ${owned(lease)} AND NOT dispatched) r
  JOIN sessions s ON s.id=r."sessionId"`);
   if (!row) return;
@@ -155,6 +162,8 @@ export async function loadInput(lease: Lease) {
       throw new Error("Invalid saved HTML version");
     artifactSource = { name: file.name, content: file.data.toString("utf8") };
   }
+  const legacy = row.workspace_version === null;
+  if (legacy && row.versioned_workspace && !row.sdk_id) throw new Error("Missing legacy workspace");
   return execution.parse({
     artifactSource,
     projectSource,
@@ -163,9 +172,10 @@ export async function loadInput(lease: Lease) {
     text: data.text,
     files,
     target: row.target ? versionSandbox(session.shape.target.unwrap().parse(row.target)) : null,
-    resume: row.sdk_id,
+    workspaceVersion: legacy && row.versioned_workspace ? row.sdk_id : row.workspace_version,
+    harnessState:
+      legacy && row.sdk_id ? { format: "claude-v1", ref: row.sdk_id } : row.harness_state,
     workCheckpoint: row.work_checkpoint ?? undefined,
-    versionedWorkspace: row.versioned_workspace,
     history: row.target ? await contextFor(data.sessionId) : undefined,
   });
 }
@@ -409,7 +419,7 @@ export const submit = (
 
 export async function succeed(
   lease: Lease,
-  sdkId: string | null,
+  publication: Publication | null,
   usage?: Usage,
   artifacts: Artifact[] = [],
 ) {
@@ -454,12 +464,15 @@ export async function succeed(
     if (completed) await insertFiles(tx, lease.id, outputs);
     if (completed && revision)
       await insertRevision(tx, revision.original, revision.version, revision.file);
-    if (completed && sdkId) {
+    if (completed && publication) {
       await tx.execute(
-        sql`UPDATE sessions SET sdk_id=${sdkId},versioned_workspace=true,work_checkpoint=NULL WHERE id=${completed.sessionId}`,
+        sql`UPDATE sessions SET workspace_version=${publication.workspaceVersion},
+        harness_state=${publication.harnessState ? JSON.stringify(publication.harnessState) : null}::jsonb,
+        sdk_id=NULL,versioned_workspace=true,work_checkpoint=NULL WHERE id=${completed.sessionId}`,
       );
       // The unique active Run and transaction fence publication together.
-      await tx.execute(sql`UPDATE runs SET context_handled=true
+      if (publication.harnessState)
+        await tx.execute(sql`UPDATE runs SET context_handled=true
         WHERE "sessionId"=${completed.sessionId} AND status IN ('INTERRUPTED','FAILED','CANCELLED')
         AND NOT context_handled`);
     }

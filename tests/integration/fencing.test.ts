@@ -8,6 +8,7 @@ import { expect, it, vi } from "vitest";
 import { describe as describeProvider } from "../../apps/agent-server/src/bootstrap/config.ts";
 import { claude } from "../../apps/agent-server/src/harness/claude/claude.ts";
 import { localPrincipal } from "../../apps/control-plane/src/http/identity.ts";
+import type { Publication } from "../../packages/protocol/src/internal.ts";
 import { messagesFixture } from "../fixtures/messages.ts";
 
 const database = process.env.NAVI_TEST_DATABASE_URL;
@@ -61,14 +62,20 @@ it.skipIf(!database)(
         expect(created).toHaveLength(1);
         const cwd = join(attempts, created[0], "workspace");
         const finish = async () => {
-          let id: string | null = null;
+          let publication: Publication | null = null;
           for await (const event of stream) {
-            if (event.type === "done") id = event.sdkId;
+            if (event.type === "done") publication = event.publication;
           }
-          if (!id) throw new Error("Missing SDK result");
-          return { id, published: await store.succeed(lease, id) };
+          if (!publication) throw new Error("Missing SDK result");
+          return { publication, published: await store.succeed(lease, publication) };
         };
-        return { lease, cwd, marker: join(cwd, "state"), finish, resume: input.resume };
+        return {
+          lease,
+          cwd,
+          marker: join(cwd, "state"),
+          finish,
+          resume: { workspaceVersion: input.workspaceVersion, harnessState: input.harnessState },
+        };
       }
       const first = await start("original-819");
       await writeFile(first.marker, "original");
@@ -103,7 +110,7 @@ it.skipIf(!database)(
           )
           .toBe("INTERRUPTED");
         const current = await start("recover-621");
-        expect(current.resume).toBe(committed.id);
+        expect(current.resume).toEqual(committed.publication);
         expect(await readFile(current.marker, "utf8")).toBe("original");
         await writeFile(current.marker, "accepted");
         const accepted = await current.finish();
@@ -115,7 +122,7 @@ it.skipIf(!database)(
         expect(await readFile(stale.marker, "utf8")).toBe("poisoned");
         expect((await stale.finish()).published).toBe(false);
         const next = await start("verify-732");
-        expect(next.resume).toBe(accepted.id);
+        expect(next.resume).toEqual(accepted.publication);
         expect(await readFile(next.marker, "utf8")).toBe("accepted");
         expect((await next.finish()).published).toBe(true);
         expect(requests.at(-1)).toContain("recover-621");

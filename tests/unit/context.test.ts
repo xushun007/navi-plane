@@ -10,9 +10,11 @@ import {
 } from "../../apps/agent-server/src/harness/claude/context.ts";
 import { contextReport, execution } from "../../packages/protocol/src/index.ts";
 
+const nativeId = randomUUID();
 const input = execution.parse({
   sessionId: randomUUID(),
-  resume: randomUUID(),
+  workspaceVersion: randomUUID(),
+  harnessState: { format: "claude-v1", ref: nativeId },
   target: { ref: "c".repeat(64), model: "example" },
   text: "继续",
   history: {
@@ -51,9 +53,9 @@ it("supplements a valid SDK session with only missing user messages", async () =
   try {
     const project = join(dir, "projects", "private");
     await mkdir(project, { recursive: true });
-    await writeFile(join(project, `${input.resume}.jsonl`), "{}\n");
+    await writeFile(join(project, `${nativeId}.jsonl`), "{}\n");
     const outcome = await resolveContext(input, dir);
-    expect(outcome.resume).toBe(input.resume);
+    expect(outcome.resume).toBe(nativeId);
     expect(outcome.stats).toMatchObject({
       source: "sdk+postgres",
       recoveredTurns: 2,

@@ -1,10 +1,15 @@
 import { createRequire } from "node:module";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { execute } from "../../apps/control-plane/src/modules/runs/execute.ts";
-import { bodyLimit } from "../../packages/protocol/src/index.ts";
+import { bodyLimit, type Target } from "../../packages/protocol/src/index.ts";
 
 const store = vi.hoisted(() => ({
-  loadInput: vi.fn(async () => ({ sessionId: "session", target: null })),
+  loadInput: vi.fn(
+    async (): Promise<{ sessionId: string; target: Target }> => ({
+      sessionId: "session",
+      target: null,
+    }),
+  ),
   dispatch: vi.fn(async () => ({ runtimeId: "node", endpoint: "http://agent" })),
   append: vi.fn(async () => [{}]),
   renew: vi.fn(async () => true),
@@ -93,7 +98,7 @@ it("stops both timers before the terminal database transaction", async () => {
     return true;
   });
   const run = await start();
-  await run.write('{"type":"delta","text":"answer"}\n{"type":"done","sdkId":null}\n');
+  await run.write('{"type":"delta","text":"answer"}\n{"type":"done","publication":null}\n');
   await run.task;
   expect(store.succeed).toHaveBeenCalledOnce();
   expect(store.finish).not.toHaveBeenCalled();
@@ -133,7 +138,7 @@ it("rejects a buffered completion if idle time expired during persistence", asyn
       }),
   );
   const run = await start();
-  await run.write('{"type":"delta","text":"answer"}\n{"type":"done","sdkId":null}\n');
+  await run.write('{"type":"delta","text":"answer"}\n{"type":"done","publication":null}\n');
   await vi.advanceTimersByTimeAsync(3500);
   await run.task;
   expect(store.succeed).not.toHaveBeenCalled();
@@ -151,7 +156,7 @@ it("keeps a progressing tool stream alive beyond 180 seconds without a total bud
   }
   expect(store.finish).not.toHaveBeenCalled();
   expect(store.append).not.toHaveBeenCalled();
-  await run.write('{"type":"delta","text":"done"}\n{"type":"done","sdkId":null}\n');
+  await run.write('{"type":"delta","text":"done"}\n{"type":"done","publication":null}\n');
   await run.task;
   expect(store.succeed).toHaveBeenCalledOnce();
   expect(vi.getTimerCount()).toBe(0);
@@ -163,7 +168,7 @@ it("preserves long thinking streams and accepts the answer after the old 128000 
     { type: "thinking.delta", text: "甲".repeat(127995) },
     { type: "thinking.delta", text: "乙".repeat(15) },
     { type: "delta", text: "正文".repeat(64001) },
-    { type: "done", sdkId: null },
+    { type: "done", publication: null },
   ];
   await run.write(`${events.map((event) => JSON.stringify(event)).join("\n")}\n`);
   await run.task;
@@ -195,7 +200,7 @@ it("streams first text immediately, then flushes on byte size, age and clean com
   await run.write(delta(multibyte) + delta("pending"));
   await vi.advanceTimersByTimeAsync(0);
   expect(store.append).toHaveBeenNthCalledWith(3, lease, multibyte, "delta");
-  await run.write('{"type":"done","sdkId":null}\n');
+  await run.write('{"type":"done","publication":null}\n');
   await run.task;
   expect(store.append).toHaveBeenNthCalledWith(4, lease, "pending", "delta");
   expect(store.append).toHaveBeenCalledBefore(store.succeed);
@@ -250,3 +255,21 @@ it("persists the last complete deltas before an explicit time budget expires", a
   expect(store.finish).toHaveBeenCalledWith(lease, "INTERRUPTED", "total_timeout");
   expect(vi.getTimerCount()).toBe(0);
 });
+
+it.each([null, { format: "thread-v1", ref: "thread:opaque" }])(
+  "publishes a workspace with optional adapter state %j",
+  async (harnessState) => {
+    store.loadInput.mockResolvedValueOnce({
+      sessionId: "session",
+      target: { ref: "c".repeat(64), model: "fixture" },
+    });
+    const publication = { workspaceVersion: crypto.randomUUID(), harnessState };
+    const run = await start();
+    await run.write(
+      `{"type":"delta","text":"answer"}\n${JSON.stringify({ type: "done", publication })}\n`,
+    );
+    await run.task;
+    expect(store.succeed).toHaveBeenCalledWith(lease, publication, undefined, undefined);
+    expect(store.finish).not.toHaveBeenCalled();
+  },
+);

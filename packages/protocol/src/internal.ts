@@ -46,6 +46,19 @@ export const recoveryHistory = z.object({
   turns: z.array(historyTurn).max(contextWindow * 2),
 });
 export type RecoveryHistory = z.infer<typeof recoveryHistory>;
+// Only the owning adapter interprets ref. It must never be used as a filesystem path.
+const harnessState = z
+  .strictObject({
+    format: z.string().regex(/^[a-z][a-z0-9.-]{0,63}$/),
+    ref: z
+      .string()
+      .min(1)
+      .max(1024)
+      .regex(/^[^\p{Cc}\p{Cs}]+$/u),
+  })
+  .nullable();
+const publication = z.strictObject({ workspaceVersion: z.uuid(), harnessState });
+export type Publication = z.infer<typeof publication>;
 export const execution = prompt.extend({
   projectSource: z.array(artifact).min(1).max(5).optional(),
   artifactSource: artifact.extend({ name: fileName.regex(/\.html$/i) }).optional(),
@@ -54,9 +67,9 @@ export const execution = prompt.extend({
   runtimeId: z.uuid().optional(),
   sessionId: z.uuid(),
   target,
-  resume: z.uuid().nullable(),
+  workspaceVersion: z.uuid().nullable(),
+  harnessState,
   workCheckpoint: z.uuid().optional(),
-  versionedWorkspace: z.boolean().optional(),
 });
 export type Execution = z.infer<typeof execution>;
 export const agentEvent = z.discriminatedUnion("type", [
@@ -78,7 +91,7 @@ export const agentEvent = z.discriminatedUnion("type", [
     type: z.literal("done"),
     artifacts: z.array(artifact).max(5).optional(),
     usage: usage.optional(),
-    sdkId: z.uuid().nullable(),
+    publication: publication.nullable(),
   }),
 ]);
 export type AgentEvent = z.infer<typeof agentEvent>;

@@ -1,6 +1,7 @@
 import { glob, lstat } from "node:fs/promises";
 import { contextWindow, type Execution } from "@navi/protocol/internal";
 import type { ContextReport } from "@navi/protocol/public";
+import { claudeSession } from "./workspace.ts";
 
 // Called only after prepareWorkspace validates the session's private tree.
 // Never search another session's HOME or change process-wide SDK configuration.
@@ -14,11 +15,9 @@ async function hasTranscript(config: string, id: string) {
 
 export async function resolveContext(input: Execution, config: string) {
   const { history, text } = input;
+  const native = claudeSession(input.harnessState);
   // Direct adapter callers without a database snapshot retain native SDK semantics.
-  const resume =
-    input.resume && history?.total && !(await hasTranscript(config, input.resume))
-      ? null
-      : input.resume;
+  const resume = native && history?.total && !(await hasTranscript(config, native)) ? null : native;
   const total = history?.total ?? 0;
   const gaps = history?.gaps ?? 0;
   const selected =
@@ -36,7 +35,7 @@ export async function resolveContext(input: Execution, config: string) {
     recoveredTurns: recovered,
     omittedTurns: omitted,
     truncatedAnswers,
-    transcriptMissing: Boolean(input.resume && !resume),
+    transcriptMissing: Boolean(native && !resume),
   };
   if (!recovered) return { resume, prompt: text, stats };
   const prompt = [

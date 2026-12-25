@@ -52,6 +52,31 @@ describe.skipIf(!url)("PostgreSQL run leases", () => {
     if (!result || typeof result === "string") throw new Error("Run rejected");
     return result.data.id;
   }
+  it("reads legacy native pointers and publishes a workspace without native history", async () => {
+    const id = await submit();
+    const lease = await store.claim(id);
+    if (!lease) throw Error("Missing lease");
+    const legacy = randomUUID();
+    const [parent] =
+      await sql`UPDATE sessions SET sdk_id=${legacy},versioned_workspace=true WHERE id=(SELECT "sessionId" FROM runs WHERE id=${id}) RETURNING id`;
+    expect(await store.loadInput(lease)).toMatchObject({
+      workspaceVersion: legacy,
+      harnessState: { format: "claude-v1", ref: legacy },
+    });
+    await sql`UPDATE sessions SET versioned_workspace=false WHERE id=${parent.id}`;
+    expect(await store.loadInput(lease)).toMatchObject({
+      workspaceVersion: null,
+      harnessState: { format: "claude-v1", ref: legacy },
+    });
+    const publication = { workspaceVersion: randomUUID(), harnessState: null };
+    expect(await store.succeed(lease, publication)).toBe(true);
+    const result = await store.submit(localPrincipal, parent.id, "next", randomUUID());
+    if (!result || typeof result === "string") throw Error("Missing next run");
+    const next = await store.claim(result.data.id);
+    if (!next) throw Error("Missing lease");
+    expect(await store.loadInput(next)).toMatchObject(publication);
+    await store.cancelRun(localPrincipal, next.id);
+  });
   async function expire(id: string) {
     await sql`UPDATE runs SET lease_until=clock_timestamp()-interval '1 second' WHERE id=${id}`;
   }
@@ -69,7 +94,9 @@ describe.skipIf(!url)("PostgreSQL run leases", () => {
     await store.markThinking(old, null);
     await store.updateSteps(old, [{ id: randomUUID(), tool: "save", status: "success" }]);
     await store.finish(old, "FAILED");
-    await store.succeed(old, randomUUID(), undefined, [{ name: "bad.txt", content: "bad" }]);
+    await store.succeed(old, { workspaceVersion: randomUUID(), harnessState: null }, undefined, [
+      { name: "bad.txt", content: "bad" },
+    ]);
     expect(await store.getRun(localPrincipal, id)).toMatchObject({
       answer: "",
       thinking: null,
@@ -77,8 +104,8 @@ describe.skipIf(!url)("PostgreSQL run leases", () => {
       status: "RUNNING",
     });
     const [row] =
-      await sql`SELECT sdk_id,(SELECT count(*)::int FROM run_files WHERE run_id=${id}) AS files FROM sessions WHERE id=(SELECT "sessionId" FROM runs WHERE id=${id})`;
-    expect(row).toMatchObject({ sdk_id: null, files: 1 });
+      await sql`SELECT workspace_version,harness_state,(SELECT count(*)::int FROM run_files WHERE run_id=${id}) AS files FROM sessions WHERE id=(SELECT "sessionId" FROM runs WHERE id=${id})`;
+    expect(row).toMatchObject({ workspace_version: null, harness_state: null, files: 1 });
     expect((await store.eventPage(localPrincipal, id, -1)).map((event) => event.type)).toEqual([
       "run.created",
       "run.started",
@@ -115,24 +142,29 @@ describe.skipIf(!url)("PostgreSQL run leases", () => {
     expect(JSON.stringify(input)).not.toMatch(/partial output|private reasoning/);
     await expire(retry.id);
     await store.updateSteps(retry, [step], randomUUID());
-    expect(await store.succeed(retry, randomUUID())).toBe(false);
+    expect(await store.succeed(retry, { workspaceVersion: randomUUID(), harnessState: null })).toBe(
+      false,
+    );
     const replacement = await store.claim(retry.id);
     if (!replacement) throw new Error("Missing replacement");
     expect((await store.loadInput(replacement))?.history).toEqual(input?.history);
     expect((await store.loadInput(replacement))?.workCheckpoint).toBe(checkpoint);
-    const pointer = randomUUID();
+    const pointer = {
+      workspaceVersion: randomUUID(),
+      harnessState: { format: "test-v1", ref: "thread:opaque-19" },
+    };
     await store.append(replacement, "published", "delta");
     expect(await store.succeed(replacement, pointer)).toBe(true);
     const next = await begin("what did I ask first?");
     expect((await store.loadInput(next))?.workCheckpoint).toBeUndefined();
     expect(await store.loadInput(next)).toMatchObject({
-      resume: pointer,
+      ...pointer,
       history: { total: 2, gaps: 0 },
     });
     // Before this migration, later SDK successes did not recover a missing first turn.
     await sql`UPDATE runs SET context_handled=false WHERE id=${original.id}`;
     expect(await store.loadInput(next)).toMatchObject({
-      resume: pointer,
+      ...pointer,
       history: {
         gaps: 1,
         turns: [
@@ -150,7 +182,7 @@ describe.skipIf(!url)("PostgreSQL run leases", () => {
     const id = await submit();
     const lease = await store.claim(id);
     if (!lease) throw new Error("Missing lease");
-    const sdkId = randomUUID();
+    const workspaceVersion = randomUUID();
     const [{ sessionId }] = await sql`SELECT "sessionId" FROM runs WHERE id=${id}`;
     let publication: ReturnType<typeof store.succeed> | undefined;
     let submission: ReturnType<typeof store.submit> | undefined;
@@ -168,7 +200,7 @@ describe.skipIf(!url)("PostgreSQL run leases", () => {
           )
           .toBeGreaterThanOrEqual(count);
       };
-      publication = store.succeed(lease, sdkId, undefined, [
+      publication = store.succeed(lease, { workspaceVersion, harnessState: null }, undefined, [
         { name: "result.md", content: "done" },
       ]);
       await waitForBlock(1);
@@ -183,8 +215,10 @@ describe.skipIf(!url)("PostgreSQL run leases", () => {
     else expect(next).toBe("SESSION_BUSY");
     expect(available).toBe(1);
     expect((await store.getRun(localPrincipal, id))?.status).toBe("SUCCEEDED");
-    const [session] = await sql`SELECT sdk_id FROM sessions WHERE id=${sessionId}`;
-    expect(session.sdk_id).toBe(sdkId);
+    const [session] =
+      await sql`SELECT workspace_version,harness_state FROM sessions WHERE id=${sessionId}`;
+    expect(session.workspace_version).toBe(workspaceVersion);
+    expect(session.harness_state).toBeNull();
   });
 
   it("rejects dispatch after cancellation", async () => {

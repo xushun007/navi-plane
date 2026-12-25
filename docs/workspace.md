@@ -11,16 +11,19 @@
 ├── attempts/run-<随机后缀>/       本次 SDK 进程的 HOME
 │   ├── workspace/                当前工作目录（cwd）
 │   └── .claude/                  当前配置目录（CLAUDE_CONFIG_DIR）
-├── snapshots/<SDK 会话 UUID>/    一次执行生成的候选版本
+├── snapshots/<平台版本 UUID>/    一次执行生成的候选版本
+│   ├── .navi-v1                  新格式完成标记
 │   ├── workspace/                独立的工作文件
 │   └── .claude/projects/         该次原生会话记录
 ├── workspace/                    升级前的工作文件
 └── .claude/                      升级前的 SDK 历史
 ```
 
-1. 控制面从 PostgreSQL 读取已提交的 `sessions.sdk_id` 和 `versioned_workspace`。Agent Server [创建本轮目录](../apps/agent-server/src/workspace/workspace.ts)，复制该版本的工作文件和指定的 SDK 会话记录。每轮使用新的绝对路径，工作文件应使用相对路径寻址。
+1. 控制面从 PostgreSQL 读取工作区指针 `sessions.workspace_version` 和可空的 `sessions.harness_state`。Agent Server [创建本轮目录](../apps/agent-server/src/workspace/workspace.ts)，复制该版本的工作文件和指定的 SDK 会话记录。每轮使用新的绝对路径，工作文件应使用相对路径寻址。
 2. SDK 通过 `resume` 和 `forkSession` 续接。成功后，Agent Server 在独占创建的候选版本目录里再次复制工作文件和新会话记录，完成后才发出 `done`。工作文件优先采用文件系统写时复制，不支持时使用普通复制。禁止硬链接，旧进程持有的文件描述符仍指向其原始文件。
-3. 控制面在[成功事务](../apps/control-plane/src/infrastructure/postgres/store.ts)中检查 Run 状态、执行代次与数据库租约，同步提交产物、SDK 会话指针和版本标记。只有该指针指向的版本可用于续接 SDK。迟到结果即使生成了候选目录，也不能替换已提交版本。恢复不按目录时间或名称排序选择版本。
+3. 控制面在[成功事务](../apps/control-plane/src/infrastructure/postgres/store.ts)中检查 Run 状态、执行代次与数据库租约，同步提交产物、平台工作区版本和 Harness 恢复引用。只有数据库指定的版本可用于续接。迟到结果即使生成了候选目录，也不能替换已提交版本。恢复不按目录时间或名称排序选择版本。
+
+工作区模块只使用平台分配的 UUID 选择快照。内部执行协议的 `harnessState` 可以为空，也可以携带格式标识和不透明引用。无原生历史的实现仍可保存工作文件。[Claude 适配器](../apps/agent-server/src/harness/claude/workspace.ts) 只接受 `claude-v1` 并校验原生 UUID，其他格式不交给 SDK。恢复引用不写入公开事件或追踪元数据。
 
 ## Bash 工作草稿
 
@@ -30,7 +33,10 @@ Agent Server 在报告成功的 Bash 步骤时，将虚拟 `/work` 状态独立�
 
 ## 升级与恢复
 
-先停止全部旧实例并备份数据库和工作卷，再一起升级控制面与 Agent Server。不要混用新旧版本。[013.sql](../apps/control-plane/src/infrastructure/postgres/migrations/013.sql) 给旧会话设置 `versioned_workspace=false`。首次执行从旧目录复制工作文件和原生历史。成功提交后，后续执行只读取指定快照，旧目录保留用于核查。
+1. 排空并停止全部旧实例和维护任务，配套备份数据库与工作卷。控制面、Agent Server 和维护脚本一起升级。内部执行协议已变更，禁止混跑。
+2. 控制面启动时执行 [020.sql](../apps/control-plane/src/infrastructure/postgres/migrations/020.sql)，只增加两列。首次读取旧记录时，若 `versioned_workspace=true`，原 `sdk_id` 同时定位旧快照和原生历史。更早的未分版会话从会话根目录恢复。无需批量改名或重写历史。
+3. 下一次成功发布时写入新指针并清空旧 `sdk_id`。中断、取消或过期执行者不会推进版本。维护程序用新指针核对完成标记和对应的原生记录，旧格式仍按旧规则检查。无法确认当前版本时跳过清理。
+4. 如需回滚到旧程序，先停止服务，单独保存升级后的数据，再配套恢复升级前的数据库和工作卷。旧版本无法读取新快照。恢复备份不会包含备份后的操作，请人工核对，禁止自动补发。
 
 如果已提交快照或其中的工作目录丢失，本轮会失败。请核对挂载和权限，从匹配的备份恢复数据库及工作卷。仅原生会话记录缺失时，仍可使用现有工作文件，并按[数据库上下文恢复逻辑](../apps/agent-server/src/harness/claude/context.ts)补充有限的对话历史。
 
