@@ -2,13 +2,20 @@
 
 [项目首页](../README.md) · [文档导航](README.md)
 
-在项目根目录创建 `.env`，可参考 [.env.example](../.env.example)。仅 Agent Server 读取以下三项。示例使用 [DeepSeek 的 Anthropic Messages 兼容接口](https://api-docs.deepseek.com/zh-cn/guides/anthropic_api/)。
+在项目根目录创建 `.env`，可参考 [.env.example](../.env.example)。以下参数由 Agent Server 读取。示例使用 [DeepSeek 的 Anthropic Messages 兼容接口](https://api-docs.deepseek.com/zh-cn/guides/anthropic_api/)。
 
 ```dotenv
 MODEL_BASE_URL=https://api.deepseek.com/anthropic
 MODEL_NAME=deepseek-flash
+MODEL_REASONING_EFFORT=low
 MODEL_API_KEY=
 ```
+
+## 控制推理强度
+
+`MODEL_REASONING_EFFORT` 对默认模型和自定义 Agent 生效，可选 `low`、`medium`、`high`、`xhigh` 或 `max`，留空沿用 SDK 默认行为。首次部署此功能需重启 Agent Server。之后本地源码模式按新任务加载配置，已开始的任务沿用原值。切换强度不改变会话归属。实际支持范围取决于模型。
+
+[DeepSeek 推理模式](https://api-docs.deepseek.com/guides/thinking_mode)将 `medium` 映射为 `high`。要减少思考同时保留推理，使用 `low`。[Anthropic 兼容接口](https://api-docs.deepseek.com/guides/anthropic_api)忽略 `thinking.budget_tokens`。推理强度无法保证固定耗时或 Token 上限，平台不会据此缩减正文和工具参数的输出预算。
 
 ## 在网页中验证
 
@@ -19,7 +26,7 @@ MODEL_API_KEY=
 ## 更换提供商或密钥
 
 - 其他提供商需支持 Anthropic Messages 流式协议。填写基础地址，SDK 会追加 `/v1/messages`。远程地址必须使用 HTTPS。直连 Anthropic 可填写 `https://api.anthropic.com` 和账户可用的模型 ID。
-- 本地进程每次读取模型配置。进程环境中设置了上述三项中的任意一项时，这三个值必须一起通过环境提供。
+- 本地进程每次读取模型配置。进程环境中设置了模型名称、地址、密钥中的任意一项时，这三个值必须一起通过环境提供。
 - Agent Server 将密钥传给 SDK 子进程，不返回浏览器。不要把密钥放进消息、前端变量或版本库。会话绑定模型名及地址指纹。可轮换密钥，切换地址或模型后需新建会话。配置完整仅代表可选择，首次请求才会验证服务端授权。
 - SDK 使用独立目录 `apps/agent-server/.local/sessions/<sessionId>`。Compose 使用 `sdkdata` 卷。续接依赖 SDK 本地记录和 PostgreSQL 映射，备份或迁移时要一起保留。SDK 从上一轮成功的记录分叉，只有成功时才在同一事务中更新映射和 Run 状态。
 

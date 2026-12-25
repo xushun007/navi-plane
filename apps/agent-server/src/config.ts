@@ -5,7 +5,10 @@ import { type AgentTarget, agentProfile, type Target } from "@navi/protocol";
 import { z } from "zod";
 import { rates } from "./usage.ts";
 
+const reasoningEffort = z.enum(["low", "medium", "high", "xhigh", "max"]);
+
 export interface Provider {
+  effort?: z.infer<typeof reasoningEffort>;
   sandbox?: boolean;
   githubSessions?: string[];
   agent?: z.infer<typeof definition>;
@@ -31,7 +34,16 @@ export function parseProvider(env: NodeJS.ProcessEnv): Provider | null {
     url.hash
   )
     return null;
-  return { key, model, pricing: rates(env.MODEL_PRICING), baseURL: url.href.replace(/\/+$/, "") };
+  const raw = env.MODEL_REASONING_EFFORT?.trim();
+  const effort = reasoningEffort.optional().safeParse(raw || undefined);
+  if (!effort.success) throw new Error("Invalid MODEL_REASONING_EFFORT");
+  return {
+    key,
+    model,
+    effort: effort.data,
+    pricing: rates(env.MODEL_PRICING),
+    baseURL: url.href.replace(/\/+$/, ""),
+  };
 }
 
 // Never combine an endpoint override with credentials from another source.
@@ -46,6 +58,7 @@ function environment(): NodeJS.ProcessEnv {
     const env = parseEnv(readFileSync(new URL("../../../.env", import.meta.url), "utf8"));
     return {
       ...env,
+      MODEL_REASONING_EFFORT: process.env.MODEL_REASONING_EFFORT ?? env.MODEL_REASONING_EFFORT,
       NAVI_DEFAULT_SANDBOX: process.env.NAVI_DEFAULT_SANDBOX ?? env.NAVI_DEFAULT_SANDBOX,
       NAVI_GITHUB_SESSIONS: process.env.NAVI_GITHUB_SESSIONS ?? env.NAVI_GITHUB_SESSIONS,
       NAVI_AGENTS: process.env.NAVI_AGENTS ?? env.NAVI_AGENTS,

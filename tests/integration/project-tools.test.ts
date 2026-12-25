@@ -17,7 +17,8 @@ it("reads the selected project and proposes a targeted SDK edit without leaking 
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("Missing port");
     const provider = {
-      model: "deepseek-flash",
+      model: "deepseek-v4.1-flash",
+      effort: "low" as const,
       key: "fixture-only",
       baseURL: `http://127.0.0.1:${address.port}`,
     };
@@ -41,6 +42,8 @@ it("reads the selected project and proposes a targeted SDK edit without leaking 
     )) {
       events.push(event);
     }
+    for (const raw of requests)
+      expect(JSON.parse(raw)).toMatchObject({ output_config: { effort: "low" } });
     expect(requests.some((r) => r.includes("mcp__project__edit_file"))).toBe(true);
     expect(requests.some((r) => r.includes("mcp__navi__save_file"))).toBe(false);
     expect(requests.some((r) => r.includes(marker) && r.includes("toolu_project_read"))).toBe(true);

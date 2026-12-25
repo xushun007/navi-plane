@@ -91,3 +91,18 @@ it("only enables the general sandbox from server policy and respects restricted 
   expect(restricted.resolve(restricted.capabilities.agents[0])?.sandbox).toBeUndefined();
   expect(loadRegistry(env).resolve(target)?.sandbox).toBeUndefined();
 });
+
+it("sets reasoning effort for default and named agents without changing the session target", () => {
+  const settings = { ...env, NAVI_AGENTS: JSON.stringify([agent]) };
+  const baseline = loadRegistry(settings);
+  const low = loadRegistry({ ...settings, MODEL_REASONING_EFFORT: "low" });
+  expect(low.capabilities).toEqual(baseline.capabilities);
+  for (const target of [baseline.capabilities.target, ...baseline.capabilities.agents]) {
+    if (!target) throw new Error("Missing target");
+    expect(low.resolve(target)?.effort).toBe("low");
+    expect(baseline.resolve(target)?.effort).toBeUndefined();
+  }
+  expect(() => loadRegistry({ ...settings, MODEL_REASONING_EFFORT: "invalid" })).toThrow(
+    "MODEL_REASONING_EFFORT",
+  );
+});
