@@ -44,7 +44,10 @@ function compile(file: string, source: string) {
   return { code, imports };
 }
 
-export async function reactProject(files: Record<string, string>): Promise<string> {
+export async function reactProject(
+  files: Record<string, string>,
+  dependencies?: { has: (name: string) => boolean; load: (name: string) => Promise<string> },
+): Promise<string> {
   const entries = reactEntries(Object.keys(files));
   if (entries.length !== 1)
     throw new Error("无法确定 React 入口。请提供唯一的 main.tsx、main.jsx 或 App 组件。");
@@ -53,9 +56,11 @@ export async function reactProject(files: Record<string, string>): Promise<strin
   let selfMounting = false;
   const aliases = new Map<string, string>();
 
-  function add(file: string) {
+  async function add(file: string) {
     if (modules.has(file)) return;
-    const { code, imports } = compile(file, files[file]);
+    const source =
+      dependencies && !Object.hasOwn(files, file) ? await dependencies.load(file) : files[file];
+    const { code, imports } = compile(file, source);
     modules.set(file, code);
     if (file === entry && Array.from(imports).includes("react-dom/client")) selfMounting = true;
     for (const spec of imports) {
@@ -65,14 +70,16 @@ export async function reactProject(files: Record<string, string>): Promise<strin
         throw new Error(`${file} 引用了不支持的模块。仅支持 React、React DOM 和同层项目文件。`);
       const candidates = [name, ...extensions.map((ext) => name + ext)];
       const path = candidates.find(
-        (path) => Object.hasOwn(files, path) && /\.(?:[jt]sx?|css)$/.test(path),
+        (path) =>
+          (Object.hasOwn(files, path) || dependencies?.has(path)) &&
+          /\.(?:[jt]sx?|css)$/.test(path),
       );
       if (!path) throw new Error(`${file} 缺少可用的本地模块 ${name}。`);
       aliases.set(spec, path);
-      add(path);
+      await add(path);
     }
   }
-  add(entry);
+  await add(entry);
   const factories = Array.from(
     modules,
     ([name, code]) => `[${JSON.stringify(name)},function(module,exports,require){\n${code}\n}]`,
