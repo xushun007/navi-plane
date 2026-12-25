@@ -1,6 +1,6 @@
 # Office 附件解压边界
 
-[上传与文件下载](chat.md#附件和文件下载) · [解析实现](../apps/agent-server/src/office-zip.ts)
+[上传与文件下载](chat.md#附件和文件下载) · [解析实现](../apps/agent-server/src/attachments/office-zip.ts)
 
 Agent Server 在内存中读取单卷 ZIP32，支持 STORE 和 DEFLATE。只提取 DOCX 正文、PPTX 幻灯片、XLSX 工作表和共享字符串，忽略媒体内容，不将压缩包条目写入文件系统。加密、多卷和需要 ZIP64 偏移或长度的文件无法解析。
 

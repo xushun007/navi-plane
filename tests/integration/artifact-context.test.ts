@@ -4,8 +4,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { claude } from "../../apps/agent-server/src/claude.ts";
-import { localPrincipal } from "../../apps/control-plane/src/identity.ts";
+import { claude } from "../../apps/agent-server/src/harness/claude/claude.ts";
+import { localPrincipal } from "../../apps/control-plane/src/http/identity.ts";
 import { htmlVersions, run } from "../../packages/protocol/src/index.ts";
 import { messagesFixture } from "../fixtures/messages.ts";
 
@@ -21,8 +21,8 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
     vi.stubEnv("AGENT_TOKEN", randomUUID());
     vi.stubEnv("LOG_LEVEL", "silent");
     const { server, requests } = messagesFixture();
-    const { app } = await import("../../apps/control-plane/src/app.ts");
-    const store = await import("../../apps/control-plane/src/store.ts");
+    const { app } = await import("../../apps/control-plane/src/http/app.ts");
+    const store = await import("../../apps/control-plane/src/infrastructure/postgres/store.ts");
     try {
       server.listen(0, "127.0.0.1");
       await once(server, "listening");

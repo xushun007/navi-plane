@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { app } from "./app.ts";
-import { work } from "./worker.ts";
+import { app } from "./http/app.ts";
+import { work } from "./modules/scheduling/worker.ts";
 
 const shutdown = new AbortController();
 app.addHook("onClose", async () => shutdown.abort());

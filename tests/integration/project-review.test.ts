@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, it, vi } from "vitest";
-import { localPrincipal as actor } from "../../apps/control-plane/src/identity.ts";
+import { localPrincipal as actor } from "../../apps/control-plane/src/http/identity.ts";
 import { projectHistory, run } from "../../packages/protocol/src/index.ts";
 
 const url = process.env.NAVI_TEST_DATABASE_URL;
@@ -11,8 +11,8 @@ it.skipIf(!url)(
     vi.stubEnv("DATABASE_URL", url);
     vi.stubEnv("NAVI_USERS", "");
     vi.stubEnv("LOG_LEVEL", "silent");
-    const { app } = await import("../../apps/control-plane/src/app.ts");
-    const store = await import("../../apps/control-plane/src/store.ts");
+    const { app } = await import("../../apps/control-plane/src/http/app.ts");
+    const store = await import("../../apps/control-plane/src/infrastructure/postgres/store.ts");
     try {
       const { id } = await store.createSession(actor, null);
       const other = await store.createSession(actor, null);

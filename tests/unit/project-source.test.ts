@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
-import { interactivePreview } from "../../apps/web/src/interactivePreview.ts";
-import { projectSource } from "../../apps/web/src/projectSource.ts";
-import { staticPreview } from "../../apps/web/src/staticPreview.ts";
+import { interactivePreview } from "../../apps/web/src/features/artifacts/interactivePreview.ts";
+import { staticPreview } from "../../apps/web/src/features/artifacts/staticPreview.ts";
+import { projectSource } from "../../apps/web/src/features/projects/projectSource.ts";
 
 function render(source: string, extra: Record<string, string> = {}) {
   return projectSource("index.html", { "index.html": source, ...extra });

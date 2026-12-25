@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import postgres from "postgres";
 import { expect, it, vi } from "vitest";
-import { localPrincipal } from "../../apps/control-plane/src/identity.ts";
+import { localPrincipal } from "../../apps/control-plane/src/http/identity.ts";
 import { maintain } from "../../scripts/workspace.ts";
 
 const url = process.env.NAVI_TEST_DATABASE_URL;
@@ -27,7 +27,7 @@ it.skipIf(!url)(
     vi.stubEnv("DATABASE_URL", url);
     vi.stubEnv("NAVI_USERS", "");
     const db = postgres(url);
-    const store = await import("../../apps/control-plane/src/store.ts");
+    const store = await import("../../apps/control-plane/src/infrastructure/postgres/store.ts");
     try {
       const { id } = await store.createSession(localPrincipal, null);
       const snapshots = join(root, id, "snapshots");

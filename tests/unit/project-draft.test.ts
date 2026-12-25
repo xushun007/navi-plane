@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
-import { projectDraft } from "../../apps/agent-server/src/project-draft.ts";
-import { projectNames, projectTools } from "../../apps/agent-server/src/project-tools.ts";
+import { projectDraft } from "../../apps/agent-server/src/tools/project-draft.ts";
+import { projectNames, projectTools } from "../../apps/agent-server/src/tools/project-tools.ts";
 
 const app = { name: "App.tsx", content: "// my title\r\nexport default () => <p>🍏 old</p>\r\n" };
 const css = { name: "style.css", content: "p { color:red; background:red; }" };

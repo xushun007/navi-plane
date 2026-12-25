@@ -3,7 +3,7 @@ import {
   loadRegistry,
   parseProvider,
   describe as publicTarget,
-} from "../../apps/agent-server/src/config.ts";
+} from "../../apps/agent-server/src/bootstrap/config.ts";
 
 const env = {
   MODEL_BASE_URL: "https://example.org/anthropic/",

@@ -14,7 +14,10 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { prepareWorkspace, WorkspaceError } from "../../apps/agent-server/src/workspace.ts";
+import {
+  prepareWorkspace,
+  WorkspaceError,
+} from "../../apps/agent-server/src/workspace/workspace.ts";
 
 let parent: string;
 let root: string;

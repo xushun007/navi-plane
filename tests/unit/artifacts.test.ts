@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { staticPreview } from "../../apps/web/src/staticPreview.ts";
+import { staticPreview } from "../../apps/web/src/features/artifacts/staticPreview.ts";
 import { artifact } from "../../packages/protocol/src/files.ts";
 
 it("limits HTML outputs to supported names and bounded UTF-8 text", () => {
@@ -55,7 +55,7 @@ it("flags script-only pages and refuses deeply nested previews", () => {
 });
 
 it("stages ordinary source formats with idempotent retries and no implicit overwrites", async () => {
-  const { fileTool } = await import("../../apps/agent-server/src/artifacts.ts");
+  const { fileTool } = await import("../../apps/agent-server/src/tools/artifacts.ts");
   const controller = new AbortController();
   const { files, stage } = fileTool(controller.signal);
   const input = { name: "index.html", content: "<h1>test</h1>" };

@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { bashSession } from "../../apps/agent-server/src/bash.ts";
+import { bashSession } from "../../apps/agent-server/src/tools/bash/bash.ts";
 
 it("runs virtual pipelines, serializes writes and persists only successful edits", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "navi-shell-"));
@@ -67,7 +67,7 @@ it("only mounts explicitly granted reference snapshots and blocks edits", async 
 
 it("redacts likely credentials and bounds command and result previews", async () => {
   const { commandPreview, bashOutput } = await import(
-    "../../apps/agent-server/src/bash-display.ts"
+    "../../apps/agent-server/src/tools/bash/bash-display.ts"
   );
   expect(commandPreview({ command: "echo MODEL_API_KEY=unsafe" })).not.toContain("unsafe");
   const preview = bashOutput([

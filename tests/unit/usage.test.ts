@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { rates, summarize } from "../../apps/agent-server/src/usage.ts";
+import { rates, summarize } from "../../apps/agent-server/src/harness/claude/usage.ts";
 import { totalTokens } from "../../packages/protocol/src/index.ts";
 
 it("separates cached tokens and only prices fully configured usage", () => {

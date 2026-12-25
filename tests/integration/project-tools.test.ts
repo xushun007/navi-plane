@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { claude } from "../../apps/agent-server/src/claude.ts";
+import { claude } from "../../apps/agent-server/src/harness/claude/claude.ts";
 import { messagesFixture } from "../fixtures/messages.ts";
 
 it("reads the selected project and proposes a targeted SDK edit without leaking file content into steps", async () => {

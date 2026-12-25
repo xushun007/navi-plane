@@ -40,7 +40,7 @@ async function mount(page: Page) {
  <script type="module">
  import {createElement} from "react";
  import {createRoot} from "react-dom/client";
- import {ChangeReview} from "/src/ChangeReview.tsx";
+ import {ChangeReview} from "/src/features/artifacts/ChangeReview.tsx";
  const root=createRoot(document.getElementById("review"));
  let readOnly=false;
  function draw(){

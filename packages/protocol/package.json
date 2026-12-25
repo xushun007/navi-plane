@@ -4,6 +4,9 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./public": "./src/public.ts",
+    "./events": "./src/events.ts",
+    "./internal": "./src/internal.ts",
     "./logging": "./src/logging.ts"
   },
   "scripts": {

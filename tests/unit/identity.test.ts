@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { installIdentity, localPrincipal } from "../../apps/control-plane/src/identity.ts";
+import { installIdentity, localPrincipal } from "../../apps/control-plane/src/http/identity.ts";
 
 // Resolve Fastify from the workspace that owns the dependency.
 const Fastify: () => Parameters<typeof installIdentity>[0] = createRequire(

@@ -16,7 +16,7 @@ pnpm dev
 
 [数据库脚本](../local-db.sh) 在本机 55437 端口启动 PostgreSQL，使用 trust 认证。停止应用后数据库仍会运行。需要停止时执行 `pg_ctl -D .local/db stop`。
 
-已有专用空数据库时，可跳过脚本，先在终端导出 `DATABASE_URL`。控制面启动时会执行 [数据库迁移](../apps/control-plane/src/) 并领取队列任务，请使用独立开发库。
+已有专用空数据库时，可跳过脚本，先在终端导出 `DATABASE_URL`。控制面启动时会执行 [数据库迁移](../apps/control-plane/src/infrastructure/postgres/migrations/) 并领取队列任务，请使用独立开发库。
 
 ## Docker Compose
 

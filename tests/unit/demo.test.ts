@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { respond } from "../../apps/agent-server/src/fake.ts";
+import { respond } from "../../apps/agent-server/src/harness/fake/fake.ts";
 import { prompt } from "../../packages/protocol/src/index.ts";
 
 it("validates input", () => {

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { gunzipSync } from "node:zlib";
 import { expect, it, vi } from "vitest";
-import { initTracing } from "../../apps/agent-server/src/tracing.ts";
+import { initTracing } from "../../apps/agent-server/src/observability/tracing.ts";
 
 it.each([false, true])("exports Langfuse observations with capture=%s", async (capture) => {
   const requests: string[] = [];

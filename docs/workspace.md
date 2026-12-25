@@ -18,9 +18,9 @@
 └── .claude/                      升级前的 SDK 历史
 ```
 
-1. 控制面从 PostgreSQL 读取已提交的 `sessions.sdk_id` 和 `versioned_workspace`。Agent Server [创建本轮目录](../apps/agent-server/src/workspace.ts)，复制该版本的工作文件和指定的 SDK 会话记录。每轮使用新的绝对路径，工作文件应使用相对路径寻址。
+1. 控制面从 PostgreSQL 读取已提交的 `sessions.sdk_id` 和 `versioned_workspace`。Agent Server [创建本轮目录](../apps/agent-server/src/workspace/workspace.ts)，复制该版本的工作文件和指定的 SDK 会话记录。每轮使用新的绝对路径，工作文件应使用相对路径寻址。
 2. SDK 通过 `resume` 和 `forkSession` 续接。成功后，Agent Server 在独占创建的候选版本目录里再次复制工作文件和新会话记录，完成后才发出 `done`。工作文件优先采用文件系统写时复制，不支持时使用普通复制。禁止硬链接，旧进程持有的文件描述符仍指向其原始文件。
-3. 控制面在[成功事务](../apps/control-plane/src/store.ts)中检查 Run 状态、执行代次与数据库租约，同步提交产物、SDK 会话指针和版本标记。只有该指针指向的版本可用于续接 SDK。迟到结果即使生成了候选目录，也不能替换已提交版本。恢复不按目录时间或名称排序选择版本。
+3. 控制面在[成功事务](../apps/control-plane/src/infrastructure/postgres/store.ts)中检查 Run 状态、执行代次与数据库租约，同步提交产物、SDK 会话指针和版本标记。只有该指针指向的版本可用于续接 SDK。迟到结果即使生成了候选目录，也不能替换已提交版本。恢复不按目录时间或名称排序选择版本。
 
 ## Bash 工作草稿
 
@@ -30,9 +30,9 @@ Agent Server 在报告成功的 Bash 步骤时，将虚拟 `/work` 状态独立�
 
 ## 升级与恢复
 
-先停止全部旧实例并备份数据库和工作卷，再一起升级控制面与 Agent Server。不要混用新旧版本。[013.sql](../apps/control-plane/src/013.sql) 给旧会话设置 `versioned_workspace=false`。首次执行从旧目录复制工作文件和原生历史。成功提交后，后续执行只读取指定快照，旧目录保留用于核查。
+先停止全部旧实例并备份数据库和工作卷，再一起升级控制面与 Agent Server。不要混用新旧版本。[013.sql](../apps/control-plane/src/infrastructure/postgres/migrations/013.sql) 给旧会话设置 `versioned_workspace=false`。首次执行从旧目录复制工作文件和原生历史。成功提交后，后续执行只读取指定快照，旧目录保留用于核查。
 
-如果已提交快照或其中的工作目录丢失，本轮会失败。请核对挂载和权限，从匹配的备份恢复数据库及工作卷。仅原生会话记录缺失时，仍可使用现有工作文件，并按[数据库上下文恢复逻辑](../apps/agent-server/src/context.ts)补充有限的对话历史。
+如果已提交快照或其中的工作目录丢失，本轮会失败。请核对挂载和权限，从匹配的备份恢复数据库及工作卷。仅原生会话记录缺失时，仍可使用现有工作文件，并按[数据库上下文恢复逻辑](../apps/agent-server/src/harness/claude/context.ts)补充有限的对话历史。
 
 ## 隔离与容量边界
 

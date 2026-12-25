@@ -1,13 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
-import { bodyLimit, type Execution, execution, traceRef } from "@navi/protocol";
+import { type Execution, execution } from "@navi/protocol/internal";
 import { serviceLogger } from "@navi/protocol/logging";
+import { bodyLimit, traceRef } from "@navi/protocol/public";
 import Fastify from "fastify";
 import { z } from "zod";
-import { loadRegistry } from "./config.ts";
-import { installDrain } from "./drain.ts";
-import { execute } from "./runner.ts";
-import { initTracing } from "./tracing.ts";
+import { loadRegistry } from "./bootstrap/config.ts";
+import { installDrain } from "./execution/drain.ts";
+import { execute } from "./execution/runner.ts";
+import { initTracing } from "./observability/tracing.ts";
 
 loadRegistry(); // Validate trusted definitions before accepting traffic.
 const runtimeId = randomUUID();

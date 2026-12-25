@@ -1,19 +1,19 @@
 import { randomUUID } from "node:crypto";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { deltaBatch } from "../../apps/control-plane/src/delta-batch.ts";
-import { localPrincipal } from "../../apps/control-plane/src/identity.ts";
+import { localPrincipal } from "../../apps/control-plane/src/http/identity.ts";
+import { deltaBatch } from "../../apps/control-plane/src/modules/runs/delta-batch.ts";
 import { applyRunEvent } from "../../packages/protocol/src/index.ts";
 
 const url = process.env.NAVI_TEST_DATABASE_URL;
 describe.skipIf(!url)("batched PostgreSQL deltas", () => {
-  let store: typeof import("../../apps/control-plane/src/store.ts");
+  let store: typeof import("../../apps/control-plane/src/infrastructure/postgres/store.ts");
   let sql: ReturnType<typeof postgres>;
   beforeAll(async () => {
     if (!url) throw new Error("Use an isolated database");
     vi.stubEnv("DATABASE_URL", url);
     sql = postgres(url);
-    store = await import("../../apps/control-plane/src/store.ts");
+    store = await import("../../apps/control-plane/src/infrastructure/postgres/store.ts");
   });
   afterAll(async () => {
     await store.closeStore();

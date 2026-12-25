@@ -6,8 +6,8 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { claude } from "../../apps/agent-server/src/claude.ts";
-import { describe as describeProvider } from "../../apps/agent-server/src/config.ts";
+import { describe as describeProvider } from "../../apps/agent-server/src/bootstrap/config.ts";
+import { claude } from "../../apps/agent-server/src/harness/claude/claude.ts";
 import { messagesFixture } from "../fixtures/messages.ts";
 
 it("reaps each SDK process and resumes the persisted session with its workspace intact", async () => {

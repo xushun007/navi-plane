@@ -7,7 +7,7 @@ import {
   fitHistory,
   recoveryByteLimit,
   resolveContext,
-} from "../../apps/agent-server/src/context.ts";
+} from "../../apps/agent-server/src/harness/claude/context.ts";
 import { contextReport, execution } from "../../packages/protocol/src/index.ts";
 
 const input = execution.parse({

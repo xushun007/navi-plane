@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
-import { extract, LimitError } from "../../apps/agent-server/src/extract.ts";
-import { execute } from "../../apps/agent-server/src/runner.ts";
+import { extract, LimitError } from "../../apps/agent-server/src/attachments/extract.ts";
+import { execute } from "../../apps/agent-server/src/execution/runner.ts";
 import { artifact, fileError, uploads } from "../../packages/protocol/src/index.ts";
 
 const text = (name: string, content: string) => ({

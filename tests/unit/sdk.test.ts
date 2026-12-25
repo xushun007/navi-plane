@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { claude } from "../../apps/agent-server/src/claude.ts";
+import { claude } from "../../apps/agent-server/src/harness/claude/claude.ts";
 import { messagesFixture } from "../fixtures/messages.ts";
 
 it("streams through the installed SDK and resumes its transcript against a local Messages fixture", async () => {

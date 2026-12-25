@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { lstat, readdir, readFile, rename, rm, statfs } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 import type postgres from "postgres";
-import { shellState } from "../apps/agent-server/src/work-file.ts";
+import { shellState } from "../apps/agent-server/src/workspace/work-file.ts";
 import { session } from "../packages/protocol/src/index.ts";
 
 const uuid = (value: string) =>

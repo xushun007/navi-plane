@@ -19,7 +19,7 @@
 
 ## 验证
 
-在[专用测试库](development.md#运行数据库集成测试)运行 `pnpm test:pool`。[故障演练](../tests/integration/context.test.ts) 直接核对实际 SDK 发给本地 Messages 服务的历史。[租约测试](../apps/control-plane/src/leases.test.ts) 核对过期执行者不能提前消耗缺口。
+在[专用测试库](development.md#运行数据库集成测试)运行 `pnpm test:pool`。[故障演练](../tests/integration/context.test.ts) 直接核对实际 SDK 发给本地 Messages 服务的历史。[租约测试](../apps/control-plane/src/infrastructure/postgres/leases.test.ts) 核对过期执行者不能提前消耗缺口。
 
 在 Agent Server 的 `agent.context` 日志和 Langfuse 的 Run 元数据中查看 `source`（new、sdk、sdk+postgres 或 postgres）、历史轮数 `priorTurns`、待补轮数 `missingTurns`、实际补入 `recoveredTurns`、省略 `omittedTurns`、截短答复数 `truncatedAnswers` 和记录缺失标记 `transcriptMissing`。这些计数描述平台交给 SDK 的数据，无法证明模型最终保留了多少 Token。
 

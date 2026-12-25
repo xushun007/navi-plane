@@ -47,7 +47,7 @@
 
 ### 组件与实现参考
 
-- [CodeMirror Merge](https://codemirror.net/docs/ref/#merge) 提供逐块差异和接受、拒绝功能。[ChangeReview](../apps/web/src/ChangeReview.tsx) 适配器只接收两份文本和只读标记，回传审阅结果与待处理块数。编辑器状态不进入服务端协议。
+- [CodeMirror Merge](https://codemirror.net/docs/ref/#merge) 提供逐块差异和接受、拒绝功能。[ChangeReview](../apps/web/src/features/artifacts/ChangeReview.tsx) 适配器只接收两份文本和只读标记，回传审阅结果与待处理块数。编辑器状态不进入服务端协议。
 - [Vercel Chatbot 的局部替换](https://github.com/vercel/chatbot/blob/a8989b522fa3672a2ae52f053105e40993b36ca1/lib/ai/tools/edit-document.ts) 和 [OpenCode 的匹配检查](https://github.com/anomalyco/opencode/blob/8d3fd1b49fa0bb8104e7e36d9cb8fdb79dac12dc/packages/core/src/tool/plugin/edit.ts) 用作工具语义参考。平台保留版本校验、租户隔离和用户确认。
 - 评估了 Open Canvas 的选区修改与 Bolt 的工作台动作执行。当前项目已有 Claude Agent SDK 和 Sandpack，继续由现有组件负责工具调度和本地预览。
 

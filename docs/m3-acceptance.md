@@ -28,16 +28,16 @@ T09 的排队任务等待容量时可能经历多次领取和释放，fence 会�
 
 | 编号 | 结论 | 证据与范围 |
 | --- | --- | --- |
-| T01 | 配置式注册已覆盖 | [对话测试](../tests/e2e/chat.spec.ts) 和 [事件测试](../apps/control-plane/src/events.test.ts) 验证内置 Agent 的会话、Run、事件和历史查询。[注册测试](../tests/integration/agents.test.ts) 覆盖配置式 Agent 注册、路由与工具权限 |
+| T01 | 配置式注册已覆盖 | [对话测试](../tests/e2e/chat.spec.ts) 和 [事件测试](../apps/control-plane/src/infrastructure/postgres/events.test.ts) 验证内置 Agent 的会话、Run、事件和历史查询。[注册测试](../tests/integration/agents.test.ts) 覆盖配置式 Agent 注册、路由与工具权限 |
 | T02 | 通过 | [SDK 测试](../tests/unit/sdk.test.ts) 使用已安装的 Claude Agent SDK 和本地 Messages 服务检查第二轮请求中的历史 |
 | T03 | 通过 | [实例池测试](../tests/integration/pool.test.ts) 核对两个并发会话在不同 Runtime 使用的 SDK 工作目录。测试程序并行写入同名文件，内容互不影响 |
 | T04 | 通过 | [实例池测试](../tests/integration/pool.test.ts) 同键并发 6 次仅产生一个 Run 和一次模型请求。[重试测试](../tests/e2e/idempotency.spec.ts) 覆盖响应丢失和刷新 |
 | T05 | 通过 | [对话测试](../tests/e2e/chat.spec.ts) 验证同一会话忙时，另一键提交返回 409 和 SESSION_BUSY |
 | T06 | 通过 | [共享目录验收](workspace.md) 强杀第一轮实例后，另一实例续接正确历史，SDK 在新目录读取已发布的工作文件副本，两份文件内容均保留。仅验证单机共享卷 |
 | T07 | 通过 | 见上方运行中强杀演练 |
-| T08 | 通过 | [租约测试](../apps/control-plane/src/leases.test.ts) 和 [工作区测试](../tests/integration/fencing.test.ts) 让旧进程通过原文件描述符迟到写入。旧目录内容确实改变，过期提交被拒绝，下一轮读取的文件和 SDK 指针仍来自最新成功版本。仅验证受信任的同机共享存储 |
-| T09 | 通过 | 见上方双控制面重启演练。[租约测试](../apps/control-plane/src/leases.test.ts) 另验证同一有效租约不能被两个领取者同时取得 |
-| T10 | 通过 | [事件测试](../apps/control-plane/src/events.test.ts) 重启订阅服务后按序回放第 2 至 77 号事件。[浏览器测试](../tests/e2e/messages.spec.ts) 核对重连请求头和事件去重 |
+| T08 | 通过 | [租约测试](../apps/control-plane/src/infrastructure/postgres/leases.test.ts) 和 [工作区测试](../tests/integration/fencing.test.ts) 让旧进程通过原文件描述符迟到写入。旧目录内容确实改变，过期提交被拒绝，下一轮读取的文件和 SDK 指针仍来自最新成功版本。仅验证受信任的同机共享存储 |
+| T09 | 通过 | 见上方双控制面重启演练。[租约测试](../apps/control-plane/src/infrastructure/postgres/leases.test.ts) 另验证同一有效租约不能被两个领取者同时取得 |
+| T10 | 通过 | [事件测试](../apps/control-plane/src/infrastructure/postgres/events.test.ts) 重启订阅服务后按序回放第 2 至 77 号事件。[浏览器测试](../tests/e2e/messages.spec.ts) 核对重连请求头和事件去重 |
 | T11 | 通过 | [进程测试](idle.md) 验证正常结束、提前停止后的 SDK 子进程退出，以及文件保留和历史续接。当前按轮释放资源 |
 | T12 | 通过 | [本地身份测试](../tests/integration/identity.test.ts) 覆盖同租户不同用户、不同租户同名用户，拒绝跨身份读写和下载。[目录测试](../tests/unit/workspace.test.ts) 覆盖路径检查。范围限受信任本机 |
 | T13 | 通过 | [双实例测试](../tests/integration/pool.test.ts) 验证两个服务日志、追踪链接、两次模型调用、工具记录与敏感内容过滤。使用本地 OTLP 接收端 |

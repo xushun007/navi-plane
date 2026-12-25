@@ -1,0 +1,41 @@
+import { globSync, readFileSync } from "node:fs";
+import { dirname, relative, resolve } from "node:path";
+import { expect, it } from "vitest";
+import * as events from "../../packages/protocol/src/events.ts";
+import * as legacy from "../../packages/protocol/src/index.ts";
+import * as internal from "../../packages/protocol/src/internal.ts";
+import * as api from "../../packages/protocol/src/public.ts";
+
+it("keeps execution schemas out of the browser API and preserves existing protocol exports", () => {
+  expect(legacy).toMatchObject({ ...api, ...events, ...internal });
+  for (const name of Object.keys(internal)) {
+    expect(api).not.toHaveProperty(name);
+    expect(events).not.toHaveProperty(name);
+  }
+});
+
+it("keeps workspace imports local and the web client on public protocol entry points", () => {
+  const violations: string[] = [];
+  for (const root of ["apps/web", "apps/control-plane", "apps/agent-server", "packages/protocol"]) {
+    const files = globSync(`${root}/src/**/*.{ts,tsx}`);
+    expect(files.length).toBeGreaterThan(0);
+    for (const file of files) {
+      const source = readFileSync(file, "utf8");
+      for (const match of source.matchAll(/(?:\bfrom\s+|\bimport\s*\(?\s*)["']([^"']+)["']/g)) {
+        const specifier = match[1];
+        if (specifier.startsWith(".")) {
+          const path = resolve(dirname(file), specifier);
+          if (relative(root, path).startsWith("..")) violations.push(`${file} → ${specifier}`);
+        } else if (specifier.startsWith("@navi/")) {
+          const allowed = ["@navi/protocol/public", "@navi/protocol/events"];
+          if (root === "apps/control-plane" || root === "apps/agent-server") {
+            allowed.push("@navi/protocol/internal", "@navi/protocol/logging");
+          }
+          if (root === "packages/protocol" || !allowed.includes(specifier))
+            violations.push(`${file} → ${specifier}`);
+        }
+      }
+    }
+  }
+  expect(violations).toEqual([]);
+});

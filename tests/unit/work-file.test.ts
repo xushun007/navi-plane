@@ -2,8 +2,8 @@ import { link, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { bashSession } from "../../apps/agent-server/src/bash.ts";
-import { readWorkFile } from "../../apps/agent-server/src/work-file.ts";
+import { bashSession } from "../../apps/agent-server/src/tools/bash/bash.ts";
+import { readWorkFile } from "../../apps/agent-server/src/workspace/work-file.ts";
 
 let cwd: string;
 let state: string;

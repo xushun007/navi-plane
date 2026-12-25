@@ -1,0 +1,81 @@
+import { z } from "zod";
+import { timing } from "./common.ts";
+import {
+  artifact,
+  capabilities,
+  contextReport,
+  fileName,
+  prompt,
+  step,
+  target,
+  traceRef,
+  usage,
+} from "./public.ts";
+// Private control-to-agent data. Never include recovery text in public Run snapshots.
+export const contextWindow = 16;
+export const answerPreview = 1500;
+const historyTurn = z.object({
+  turn: z.number().int().positive(),
+  status: z.enum(["SUCCEEDED", "INTERRUPTED", "CANCELLED", "FAILED"]),
+  text: prompt.shape.text,
+  answer: z
+    .string()
+    .max(answerPreview * 2)
+    .nullable(),
+  truncated: z.boolean(),
+  gap: z.boolean(),
+  failure: z.string().nullable().optional(),
+  durationMs: z.number().nonnegative().nullable().optional(),
+  publishedFiles: z.number().int().nonnegative().optional(),
+  executionSteps: z.array(step.pick({ tool: true, status: true, exitCode: true })).optional(),
+});
+export const recoveryHistory = z.object({
+  total: z.number().int().nonnegative(),
+  gaps: z.number().int().nonnegative(),
+  turns: z.array(historyTurn).max(contextWindow * 2),
+});
+export type RecoveryHistory = z.infer<typeof recoveryHistory>;
+export const execution = prompt.extend({
+  projectSource: z.array(artifact).min(1).max(5).optional(),
+  artifactSource: artifact.extend({ name: fileName.regex(/\.html$/i) }).optional(),
+  history: recoveryHistory.optional(),
+  runId: z.uuid().optional(),
+  runtimeId: z.uuid().optional(),
+  sessionId: z.uuid(),
+  target,
+  resume: z.uuid().nullable(),
+  workCheckpoint: z.uuid().optional(),
+  versionedWorkspace: z.boolean().optional(),
+});
+export type Execution = z.infer<typeof execution>;
+export const agentEvent = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("context"), context: contextReport }),
+  z.object({ type: z.literal("tool.progress") }),
+  z.object({ type: z.literal("trace"), trace: traceRef }),
+  z.object({
+    type: z.literal("thinking"),
+    timing,
+  }),
+  z.object({ type: z.literal("thinking.delta"), text: z.string().min(1) }),
+  z.object({ type: z.literal("delta"), text: z.string().min(1) }),
+  z.object({ type: z.literal("step"), step, workCheckpoint: z.uuid().optional() }),
+  z.object({
+    type: z.literal("error"),
+    reason: z.enum(["parse", "limit", "model", "unavailable", "turn_limit"]),
+  }),
+  z.object({
+    type: z.literal("done"),
+    artifacts: z.array(artifact).max(5).optional(),
+    usage: usage.optional(),
+    sdkId: z.uuid().nullable(),
+  }),
+]);
+export type AgentEvent = z.infer<typeof agentEvent>;
+
+export const runtimeHealth = capabilities.extend({
+  project: traceRef.shape.project.optional(),
+  runtimeId: z.uuid(),
+  capacity: z.number().int().min(1).max(64),
+  active: z.number().int().nonnegative(),
+});
+export type RuntimeHealth = z.infer<typeof runtimeHealth>;

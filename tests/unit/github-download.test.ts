@@ -2,8 +2,8 @@ import { cp, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { bashSession } from "../../apps/agent-server/src/bash.ts";
-import { transfers } from "../../apps/agent-server/src/tool-progress.ts";
+import { bashSession } from "../../apps/agent-server/src/tools/bash/bash.ts";
+import { transfers } from "../../apps/agent-server/src/tools/tool-progress.ts";
 
 it("only allows explicit public sources unless this session can choose a repository", async () => {
   const base = await mkdtemp(join(tmpdir(), "navi-public-"));

@@ -1,0 +1,106 @@
+import { count, timing } from "./common.ts";
+import { artifactRef, fileInfo, step, uploads } from "./files.ts";
+
+export * from "./files.ts";
+
+import { z } from "zod";
+export const identity = z.object({
+  tenantId: z.string().min(1),
+  ownerId: z.string().min(1),
+});
+export type Identity = z.infer<typeof identity>;
+export const prompt = z.object({
+  files: uploads.optional(),
+  text: z.string().trim().min(1).max(1000),
+});
+export const agentProfile = z.object({
+  id: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/),
+  name: z.string().trim().min(1).max(64),
+  description: z.string().trim().max(240),
+  tools: z
+    .array(z.enum(["save_file", "bash"]))
+    .max(2)
+    .refine((items) => new Set(items).size === items.length),
+});
+const modelTarget = z.object({
+  sandbox: z.boolean().optional(),
+  model: z.string().min(1),
+  ref: z.string().length(64),
+});
+export const target = modelTarget.extend({ agent: agentProfile.optional() }).nullable();
+const agentTarget = modelTarget.extend({ agent: agentProfile });
+export type AgentTarget = z.infer<typeof agentTarget>;
+export type Target = z.infer<typeof target>;
+export const session = z.object({ id: z.uuid(), title: z.string(), target });
+export const usage = z.object({
+  input: count,
+  output: count,
+  read: count,
+  write: count,
+  cost: z.object({ currency: z.enum(["USD", "CNY"]), amount: z.number().nonnegative() }).nullable(),
+});
+export type Usage = z.infer<typeof usage>;
+export const feedback = z.enum(["up", "down"]).nullable();
+export const totalTokens = (value: Usage) => value.input + value.output + value.read + value.write;
+export const traceRef = z.object({
+  id: z.string().regex(/^[0-9a-f]{32}$/),
+  project: z.string().regex(/^[0-9a-f]{64}$/),
+});
+export const traceLink = z.object({ url: z.url({ protocol: /^https?$/ }) });
+// Only counts and the recovery method can leave the Agent. No prompt or SDK path.
+export const contextReport = z.strictObject({
+  source: z.enum(["new", "sdk", "sdk+postgres", "postgres"]),
+  priorTurns: count,
+  missingTurns: count,
+  recoveredTurns: count,
+  omittedTurns: count,
+  truncatedAnswers: count,
+  transcriptMissing: z.boolean(),
+  lastInputTokens: count.optional(),
+  compaction: z
+    .strictObject({ trigger: z.enum(["auto", "manual"]), before: count, after: count.optional() })
+    .optional(),
+});
+export type ContextReport = z.infer<typeof contextReport>;
+export const run = z.object({
+  artifact: artifactRef.nullish(),
+  context: contextReport.nullable().default(null),
+  trace: traceRef.nullable().default(null),
+  runtimeId: z.uuid().nullable().default(null),
+  id: z.uuid(),
+  sessionId: z.uuid(),
+  text: z.string(),
+  answer: z.string(),
+  files: z.array(fileInfo).default([]),
+  steps: z.array(step).default([]),
+  failure: z.string().nullable().default(null),
+  usage: usage.nullable().default(null),
+  feedback: feedback.default(null),
+  thinking: timing
+    .extend({ text: z.string().default("") })
+    .nullable()
+    .default(null),
+  status: z.enum(["RUNNING", "SUCCEEDED", "FAILED", "CANCELLED", "INTERRUPTED"]),
+  sequence: z.number().int(),
+  started: z.number(),
+  finished: z.number().nullable(),
+});
+export const sessionPrompt = prompt.extend({
+  continueFrom: z.uuid().optional(),
+  artifact: artifactRef.optional(),
+});
+export const firstPrompt = prompt.extend({
+  artifact: z.never().optional(),
+  continueFrom: z.never().optional(),
+  ref: z.string().length(64).nullish(),
+});
+export const submissionReceipt = run.pick({ id: true, sessionId: true });
+export const submissionConflict = z.object({
+  code: z.enum(["KEY_CONFLICT", "SESSION_BUSY", "STALE_CONTINUATION", "STALE_VERSION"]),
+});
+export type Session = z.infer<typeof session>;
+export type Run = z.infer<typeof run>;
+
+export const capabilities = z.object({ target, agents: z.array(agentTarget).optional() });
+export type Capabilities = z.infer<typeof capabilities>;
+export * from "./projects.ts";

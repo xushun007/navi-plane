@@ -1,0 +1,229 @@
+import { type Capabilities, type Identity, type Session, session } from "@navi/protocol/public";
+import { Activity, MessageSquare, PanelLeft, Plus, Search, UserRound } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { api } from "../../shared/api/api";
+import { Button } from "../../shared/ui/Button";
+import { Plane } from "../../shared/ui/Plane";
+import { ArtifactWorkspace, useArtifactPanel } from "../artifacts/ArtifactWorkspace";
+import { Chat } from "../chat/Chat";
+
+function activeSession() {
+  return session.shape.id.safeParse(location.hash.slice(1)).data ?? "";
+}
+export function App() {
+  const [actor, setActor] = useState<Identity | null>();
+  useEffect(() => {
+    api
+      .me()
+      .then(setActor)
+      .catch(() => setActor(null));
+  }, []);
+  if (actor === undefined)
+    return (
+      <div className="loading" role="status">
+        正在连接…
+      </div>
+    );
+  if (!actor)
+    return (
+      <div className="loading" role="alert">
+        无法确认身份，请检查服务或登录信息。{" "}
+        <Button variant="outline" onClick={() => location.reload()}>
+          重新连接
+        </Button>
+      </div>
+    );
+  return (
+    <ArtifactWorkspace>
+      <Workspace actor={actor} />
+    </ArtifactWorkspace>
+  );
+}
+
+function Workspace({ actor }: { actor: Identity }) {
+  const panel = useArtifactPanel();
+  const closePanel = panel.close;
+  const [overlay, setOverlay] = useState(false);
+  const local = actor.tenantId === "local";
+  const [sessions, setSessions] = useState<Session[]>([]);
+  const [active, setActive] = useState(activeSession());
+  const [sidebar, showSidebar] = useState(innerWidth > 760);
+  useEffect(() => {
+    const compact = matchMedia("(max-width: 760px)");
+    function update() {
+      if (compact.matches) showSidebar(false);
+      setOverlay(false);
+    }
+    compact.addEventListener("change", update);
+    return () => compact.removeEventListener("change", update);
+  }, []);
+  const [filter, setFilter] = useState("");
+  const [details, toggle] = useState(false);
+  const [online, setOnline] = useState<boolean>();
+  const [configured, setConfigured] = useState<Capabilities>({ target: null });
+  const refresh = useCallback(() => {
+    api
+      .capabilities()
+      .then(setConfigured)
+      .catch(() => setConfigured({ target: null }));
+    api
+      .list()
+      .then((data) => {
+        setSessions(data);
+        setOnline(true);
+      })
+      .catch(() => setOnline(false));
+  }, []);
+  useEffect(() => {
+    refresh();
+    const timer = setInterval(refresh, 15000);
+    return () => clearInterval(timer);
+  }, [refresh]);
+  useEffect(() => {
+    function change() {
+      const next = activeSession();
+      if (next === active) return;
+      if (!closePanel()) {
+        history.replaceState(null, "", active ? `#${active}` : location.pathname);
+        return;
+      }
+      setActive(next);
+    }
+    window.addEventListener("hashchange", change);
+    return () => {
+      window.removeEventListener("hashchange", change);
+    };
+  }, [active, closePanel]);
+  useEffect(() => {
+    if (!details) return;
+    function close(event: KeyboardEvent) {
+      if (event.key === "Escape") toggle(false);
+    }
+    function outside(event: PointerEvent) {
+      if (
+        event.target instanceof Element &&
+        !event.target.closest('.details,[aria-controls="execution-info"]')
+      )
+        toggle(false);
+    }
+    document.addEventListener("keydown", close);
+    document.addEventListener("pointerdown", outside);
+    return () => {
+      document.removeEventListener("keydown", close);
+      document.removeEventListener("pointerdown", outside);
+    };
+  }, [details]);
+  function select(id: string) {
+    if (id !== active && !closePanel()) return;
+    setOverlay(false);
+    toggle(false);
+    setFilter("");
+    location.hash = id;
+    setActive(id);
+    if (innerWidth <= 760) showSidebar(false);
+  }
+  const visible = sessions.filter((session) =>
+    session.title.toLowerCase().includes(filter.trim().toLowerCase()),
+  );
+  const current = sessions.find((item) => item.id === active);
+  const title = current?.title || "新会话";
+  return (
+    <>
+      {(panel.visible ? overlay : sidebar) && (
+        <>
+          <button
+            type="button"
+            aria-label="关闭侧栏"
+            className="mask"
+            onClick={() => (panel.visible ? setOverlay(false) : showSidebar(false))}
+          />
+          <aside>
+            <div className="brand">
+              <Plane />
+              Navi Plane
+            </div>
+            <Button className="new" onClick={() => select("")}>
+              <Plus size={18} />
+              新建会话
+            </Button>
+            <label className="search">
+              <Search size={16} />
+              <input
+                type="search"
+                aria-label="搜索会话"
+                placeholder="搜索会话"
+                value={filter}
+                onChange={(event) => setFilter(event.target.value)}
+              />
+            </label>
+            <h2>历史会话</h2>
+            <nav>
+              {visible.length === 0 && <small>{filter ? "没有匹配的会话" : "暂无历史会话"}</small>}
+              {visible.map((item) => (
+                <Button
+                  key={item.id}
+                  title={item.title}
+                  aria-current={item.id === active ? "page" : undefined}
+                  variant="ghost"
+                  className={item.id === active ? "selected" : ""}
+                  onClick={() => select(item.id)}
+                >
+                  <MessageSquare size={16} />
+                  <span>{item.title}</span>
+                </Button>
+              ))}
+            </nav>
+            <div className="profile">
+              <UserRound size={17} />
+              <span className="owner" title={actor.ownerId}>
+                {local ? "本地用户" : actor.ownerId}
+              </span>
+              <small title={actor.tenantId}>{local ? "Local" : actor.tenantId}</small>
+            </div>
+          </aside>
+        </>
+      )}
+      <main>
+        <header>
+          <Button
+            variant="ghost"
+            aria-label="切换侧栏"
+            onClick={() => (panel.visible ? setOverlay(!overlay) : showSidebar(!sidebar))}
+          >
+            <PanelLeft size={18} />
+          </Button>
+          <span>{title}</span>
+          {panel.minimized && (
+            <Button variant="outline" title={panel.minimized} onClick={panel.restore}>
+              返回文件
+            </Button>
+          )}
+          <div className={online ? "online" : ""}>
+            {online ? "服务在线" : online === false ? "连接失败" : "连接中"}
+          </div>
+          <Button
+            variant="ghost"
+            aria-controls="execution-info"
+            aria-expanded={details}
+            onClick={() => toggle(!details)}
+          >
+            <Activity size={17} />
+            执行详情
+          </Button>
+        </header>
+        <Chat
+          key={active}
+          pendingId={local ? active : JSON.stringify([actor.tenantId, actor.ownerId, active])}
+          target={current?.target}
+          configured={configured}
+          id={active}
+          details={details}
+          onSent={(id) => {
+            refresh();
+            select(id);
+          }}
+        />
+      </main>
+    </>
+  );
+}

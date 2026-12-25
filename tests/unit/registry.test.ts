@@ -10,7 +10,7 @@ afterEach(() => {
 it("filters by model ref, rotates equal candidates, and drops failed probes", async () => {
   vi.stubEnv("AGENT_URLS", "http://one:4312,http://two:4312");
   const { agentCapabilities, candidatesFor, addresses } = await import(
-    "../../apps/control-plane/src/registry.ts"
+    "../../apps/control-plane/src/modules/scheduling/registry.ts"
   );
   const target = { model: "fixture", ref: "a".repeat(64) };
   const first = { runtimeId: randomUUID(), active: 0, capacity: 1, target };
@@ -37,7 +37,7 @@ it("filters by model ref, rotates equal candidates, and drops failed probes", as
 it("deduplicates agent versions for selection while retaining all matching replicas", async () => {
   vi.stubEnv("AGENT_URLS", "http://one:4312,http://two:4312");
   const { agentCapabilities, candidatesFor } = await import(
-    "../../apps/control-plane/src/registry.ts"
+    "../../apps/control-plane/src/modules/scheduling/registry.ts"
   );
   const agent = { id: "writer", name: "Writer", description: "", tools: [] };
   const version = { model: "fixture", ref: "f".repeat(64), agent };

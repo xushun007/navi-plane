@@ -18,8 +18,8 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
     vi.stubEnv("AGENT_TOKEN", randomUUID());
     vi.stubEnv("AGENT_URLS", "http://127.0.0.1:1");
     vi.stubEnv("LOG_LEVEL", "silent");
-    const { app } = await import("../../apps/control-plane/src/app.ts");
-    const store = await import("../../apps/control-plane/src/store.ts");
+    const { app } = await import("../../apps/control-plane/src/http/app.ts");
+    const store = await import("../../apps/control-plane/src/infrastructure/postgres/store.ts");
     const key = randomUUID();
     function call(
       i: number,
@@ -98,7 +98,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         expect((await call(i, `/runs/${created[i].id}/cancel`, "POST")).statusCode).toBe(200);
       // Startup replays every migration. Re-creating the legacy global index would now fail.
       vi.resetModules();
-      const next = await import("../../apps/control-plane/src/store.ts");
+      const next = await import("../../apps/control-plane/src/infrastructure/postgres/store.ts");
       try {
         expect(await next.receipt(accounts[0], key)).toMatchObject({ data: { id: first.id } });
         expect(await next.receipt({ tenantId: "local", ownerId: "local" }, key)).toBeNull();

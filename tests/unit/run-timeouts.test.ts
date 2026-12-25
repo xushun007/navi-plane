@@ -1,6 +1,6 @@
 import { createRequire } from "node:module";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { execute } from "../../apps/control-plane/src/execute.ts";
+import type { execute } from "../../apps/control-plane/src/modules/runs/execute.ts";
 import { bodyLimit } from "../../packages/protocol/src/index.ts";
 
 const store = vi.hoisted(() => ({
@@ -11,8 +11,8 @@ const store = vi.hoisted(() => ({
   succeed: vi.fn(async () => true),
   finish: vi.fn(),
 }));
-vi.mock("../../apps/control-plane/src/store.ts", () => store);
-vi.mock("../../apps/control-plane/src/registry.ts", () => ({
+vi.mock("../../apps/control-plane/src/infrastructure/postgres/store.ts", () => store);
+vi.mock("../../apps/control-plane/src/modules/scheduling/registry.ts", () => ({
   headers: {},
   candidatesFor: async () => [],
 }));
@@ -39,7 +39,7 @@ afterEach(() => {
 });
 
 async function start() {
-  const { execute, cancel } = await import("../../apps/control-plane/src/execute.ts");
+  const { execute, cancel } = await import("../../apps/control-plane/src/modules/runs/execute.ts");
   const stream = new TransformStream<Uint8Array, Uint8Array>();
   const writer = stream.writable.getWriter();
   vi.stubGlobal("fetch", async (_url: string, { signal }: RequestInit) => {
@@ -119,9 +119,9 @@ it.each(["-1", "1.5", "2147483648", "invalid"])(
   "rejects invalid timer delay %s at startup",
   async (value) => {
     vi.stubEnv("RUN_TOTAL_TIMEOUT_MS", value);
-    await expect(import("../../apps/control-plane/src/run-timeouts.ts")).rejects.toThrow(
-      /RUN_TOTAL_TIMEOUT_MS/,
-    );
+    await expect(
+      import("../../apps/control-plane/src/modules/runs/run-timeouts.ts"),
+    ).rejects.toThrow(/RUN_TOTAL_TIMEOUT_MS/);
   },
 );
 

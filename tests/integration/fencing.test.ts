@@ -5,9 +5,9 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { claude } from "../../apps/agent-server/src/claude.ts";
-import { describe as describeProvider } from "../../apps/agent-server/src/config.ts";
-import { localPrincipal } from "../../apps/control-plane/src/identity.ts";
+import { describe as describeProvider } from "../../apps/agent-server/src/bootstrap/config.ts";
+import { claude } from "../../apps/agent-server/src/harness/claude/claude.ts";
+import { localPrincipal } from "../../apps/control-plane/src/http/identity.ts";
 import { messagesFixture } from "../fixtures/messages.ts";
 
 const database = process.env.NAVI_TEST_DATABASE_URL;
@@ -19,7 +19,7 @@ it.skipIf(!database)(
     vi.stubEnv("DATABASE_URL", database);
     vi.stubEnv("NAVI_DATA_DIR", root);
     vi.stubEnv("NAVI_USERS", "");
-    const store = await import("../../apps/control-plane/src/store.ts");
+    const store = await import("../../apps/control-plane/src/infrastructure/postgres/store.ts");
     const { server, requests } = messagesFixture();
     const controllers: AbortController[] = [];
     try {

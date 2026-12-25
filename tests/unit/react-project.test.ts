@@ -1,6 +1,6 @@
 import { createServer } from "vite";
 import { beforeAll, expect, it } from "vitest";
-import { staticPreview } from "../../apps/web/src/staticPreview.ts";
+import { staticPreview } from "../../apps/web/src/features/artifacts/staticPreview.ts";
 
 let reactProject: (files: Record<string, string>) => Promise<string>;
 
@@ -13,7 +13,7 @@ beforeAll(async () => {
     logLevel: "error",
   });
   try {
-    const compiler = await server.ssrLoadModule("/src/reactProject.ts");
+    const compiler = await server.ssrLoadModule("/src/features/projects/reactProject.ts");
     reactProject = compiler.reactProject;
   } finally {
     await server.close();

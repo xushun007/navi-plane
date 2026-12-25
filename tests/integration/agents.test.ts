@@ -67,10 +67,10 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       vi.stubEnv("AGENT_TOKEN", token);
       vi.stubEnv("AGENT_URLS", ports.map((p) => `http://127.0.0.1:${p}`).join(","));
       vi.stubEnv("LOG_LEVEL", "silent");
-      const { app } = await import("../../apps/control-plane/src/app.ts");
-      const store = await import("../../apps/control-plane/src/store.ts");
-      const { execute } = await import("../../apps/control-plane/src/execute.ts");
-      const { probe } = await import("../../apps/control-plane/src/registry.ts");
+      const { app } = await import("../../apps/control-plane/src/http/app.ts");
+      const store = await import("../../apps/control-plane/src/infrastructure/postgres/store.ts");
+      const { execute } = await import("../../apps/control-plane/src/modules/runs/execute.ts");
+      const { probe } = await import("../../apps/control-plane/src/modules/scheduling/registry.ts");
       try {
         await expect
           .poll(async () => (await probe()).filter(Boolean).length, { timeout: 10000 })

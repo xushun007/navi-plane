@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, it } from "vitest";
-import { acknowledge, submissionKey } from "../../apps/web/src/submission.ts";
+import { acknowledge, submissionKey } from "../../apps/web/src/features/chat/submission.ts";
 import type { ArtifactRef } from "../../packages/protocol/src/index.ts";
 
 it("keeps idempotency scoped to both the original HTML and its saved revision", async () => {

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { extract, LimitError } from "../../apps/agent-server/src/extract.ts";
+import { extract, LimitError } from "../../apps/agent-server/src/attachments/extract.ts";
 import {
   archive,
   body,
