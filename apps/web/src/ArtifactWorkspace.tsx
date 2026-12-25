@@ -87,7 +87,8 @@ export function ArtifactWorkspace({ children }: { children: ReactNode }) {
         />
       ) : document?.project ? (
         <ProjectVersions
-          busy={!!(projectStatus?.dirty || projectStatus?.saving)}
+          status={projectStatus}
+          onSelection={select}
           key={document.file.id}
           onStatus={setProjectStatus}
           navigation={navigation}

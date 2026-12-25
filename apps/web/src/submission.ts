@@ -32,6 +32,7 @@ export async function submissionKey(
       files,
       ...(continueFrom ? [continueFrom] : []),
       ...(artifact ? [artifact.fileId, artifact.baseId] : []),
+      ...(artifact?.projectVersion ? [artifact.projectVersion] : []),
     ]),
   );
   const hash = await crypto.subtle.digest("SHA-256", bytes);

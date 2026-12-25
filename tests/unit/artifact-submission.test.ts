@@ -18,3 +18,17 @@ it("keeps idempotency scoped to both the original HTML and its saved revision", 
   expect(plain).not.toBe(other);
   acknowledge(session, plain);
 });
+
+it("changes keys for a project revision even when its entry file is unchanged", async () => {
+  const id = randomUUID();
+  const artifact = { fileId: randomUUID(), baseId: randomUUID() };
+  const send = (projectVersion?: number) =>
+    submissionKey(id, null, "修改", [], undefined, { ...artifact, projectVersion });
+  const html = await send();
+  const project = await send(1);
+  expect(project).not.toBe(html);
+  expect(await send(1)).toBe(project);
+  const next = await send(2);
+  expect(next).not.toBe(project);
+  acknowledge(id, next);
+});
