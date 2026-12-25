@@ -122,7 +122,15 @@ export async function execute(lease: Lease, logger: FastifyBaseLogger) {
         continue;
       }
       if (event.type === "step") {
-        steps.set(event.step.id, event.step);
+        // Use one clock across the whole step, including argument preparation.
+        const now = Date.now();
+        const { id, status } = event.step;
+        const started = steps.get(id)?.started ?? (status === "running" ? now : undefined);
+        steps.set(id, {
+          ...event.step,
+          started,
+          finished: status === "running" ? undefined : now,
+        });
         await updateSteps(
           lease,
           [...steps.values()],

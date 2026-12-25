@@ -71,6 +71,11 @@ it("streams through the installed SDK and resumes its transcript against a local
     expect(events.findIndex((event) => event.type === "step")).toBeLessThan(
       events.findIndex((event) => event.type === "tool.progress"),
     );
+    expect(events.filter((e) => e.type === "context").map((e) => e.context.modelProgress)).toEqual([
+      undefined,
+      { calls: 1, input: 10, output: 8, read: 0, write: 0, limitHits: 0 },
+      { calls: 2, input: 20, output: 10, read: 0, write: 0, limitHits: 0 },
+    ]);
     expect(observer.model).toHaveBeenCalledTimes(2);
     expect(observer.complete).toHaveBeenCalledTimes(2);
     expect(observer.complete).toHaveBeenNthCalledWith(
@@ -84,10 +89,15 @@ it("streams through the installed SDK and resumes its transcript against a local
     expect(
       requests.some((raw) => raw.includes("attachment-42") && raw.includes("mcp__navi__save_file")),
     ).toBe(true);
-    expect(events.filter((e) => e.type === "step").map((e) => e.step.status)).toEqual([
-      "running",
-      "success",
+    const steps = events.filter((e) => e.type === "step").map((e) => e.step);
+    expect(new Set(steps.map((step) => step.id)).size).toBe(1);
+    expect(steps).toMatchObject([
+      { status: "running", phase: "preparing" },
+      { status: "running", phase: "executing", name: "report.md" },
+      { status: "success", name: "report.md", characters: 11 },
     ]);
+    expect(steps[0]).not.toHaveProperty("name", "report.md");
+    expect(JSON.stringify(steps)).not.toContain("hello world");
     expect(events.at(-1)).toMatchObject({
       type: "done",
       artifacts: [{ name: "report.md", content: "hello world" }],

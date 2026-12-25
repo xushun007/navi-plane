@@ -147,8 +147,14 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         source: "postgres",
         recoveredTurns: 1,
         lastInputTokens: 10,
+        modelProgress: { calls: 1, input: 10, output: 2, read: 0, write: 0, limitHits: 0 },
       });
-      expect(history[2].context).toMatchObject({ source: "sdk", recoveredTurns: 0 });
+      expect(history[2].context).toMatchObject({
+        source: "sdk",
+        recoveredTurns: 0,
+        modelProgress: { calls: 1 },
+      });
+      expect(history.at(-1)?.context?.modelProgress).toBeUndefined();
       expect(history.at(-1)?.failure).toBe("idle_timeout");
       const next = run.parse(await api(path, { text: "接上刚才的消息" }));
       await status(next.id, "SUCCEEDED");

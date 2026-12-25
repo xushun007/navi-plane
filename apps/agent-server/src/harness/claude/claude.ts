@@ -2,19 +2,25 @@ import { randomUUID } from "node:crypto";
 import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import type { AgentEvent, Execution } from "@navi/protocol/internal";
-import type { Step } from "@navi/protocol/public";
+import { artifact, type Step } from "@navi/protocol/public";
 import type { DocumentPart } from "../../attachments/extract.ts";
 import type { Provider } from "../../bootstrap/config.ts";
 import type { ModelObserver } from "../../observability/tracing.ts";
 import { fileTool, saveName } from "../../tools/artifacts.ts";
 import { bashName, bashServer } from "../../tools/bash/bash.ts";
-import { bashOutput, commandPreview } from "../../tools/bash/bash-display.ts";
+import {
+  bashOutput,
+  commandPreview,
+  type ShellChanges,
+  safeName,
+  toolFailure,
+} from "../../tools/bash/bash-display.ts";
 import { projectNames, projectTools } from "../../tools/project-tools.ts";
 import { reviewName, reviewServer } from "../../tools/review.ts";
 import { transfers } from "../../tools/tool-progress.ts";
 import { prepareWorkspace } from "../../workspace/workspace.ts";
 import { resolveContext } from "./context.ts";
-import { summarize } from "./usage.ts";
+import { modelUsage, summarize } from "./usage.ts";
 
 async function* withAttachments(
   text: string,
@@ -70,6 +76,7 @@ async function* runAttempt(
 
   const downloads = transfers();
   const autonomous = provider.githubSessions?.includes(input.sessionId) ?? false;
+  const changes = new Map<string, ShellChanges>();
   const shell =
     provider.sandbox || provider.agent?.tools.includes("bash")
       ? bashServer(
@@ -79,6 +86,7 @@ async function* runAttempt(
           input.text,
           autonomous,
           downloads.received,
+          changes,
         )
       : null;
   const project =
@@ -91,18 +99,22 @@ async function* runAttempt(
     input.history?.total && (!provider.agent || shell) ? reviewServer(input.history) : null;
   const calls = new Map<string, Step>();
   function start(id: string, name: string, input?: unknown) {
-    if (calls.has(id)) return;
+    const existing = calls.get(id);
+    const phase = input === undefined ? "preparing" : "executing";
+    if (existing && (existing.phase === "executing" || phase === "preparing")) return;
+    const filename = input && typeof input === "object" && "name" in input ? input.name : undefined;
     const action =
       project?.describe(name, input) ??
       (storage && name === saveName
-        ? { tool: "save" as const }
+        ? { tool: "save" as const, name: artifact.shape.name.safeParse(filename).data }
         : shell && name === bashName
           ? { tool: "bash" as const, command: commandPreview(input) }
           : review && name === reviewName
             ? { tool: "review" as const }
             : undefined);
     if (!action) return;
-    const step: Step = { id: randomUUID(), ...action, status: "running" };
+    const step: Step = { id: existing?.id ?? randomUUID(), ...action, phase, status: "running" };
+    if (step.name && !safeName(step.name)) delete step.name;
     calls.set(id, step);
     return step;
   }
@@ -179,7 +191,7 @@ async function* runAttempt(
       ...(resume ? { resume, forkSession: true } : {}),
     },
   });
-  let counts: Parameters<typeof summarize>[0] | undefined;
+  const meter = modelUsage(provider.pricing);
   let hasOutput = false;
   let thinkingStart: number | undefined;
   let thinkingMs = 0;
@@ -207,15 +219,23 @@ async function* runAttempt(
           if (block.type !== "tool_result") continue;
           const call = calls.get(block.tool_use_id);
           if (call) {
+            const result: Step = { ...call, status: block.is_error ? "failed" : "success" };
+            delete result.phase;
+            if (call.tool === "bash") {
+              Object.assign(result, bashOutput(block.content));
+              if (!block.is_error) Object.assign(result, changes.get(block.tool_use_id));
+              changes.delete(block.tool_use_id);
+            }
+            if (block.is_error && !result.stderr) result.stderr = toolFailure(block.content);
+            if (call.tool === "save" && !block.is_error) {
+              const saved = storage?.files.find((file) => file.name === call.name);
+              if (saved) result.characters = Array.from(saved.content).length;
+            }
             yield {
               type: "step",
               workCheckpoint:
                 call.tool === "bash" && !block.is_error ? await attempt.checkpoint() : undefined,
-              step: {
-                ...call,
-                ...(call.tool === "bash" && bashOutput(block.content)),
-                status: block.is_error ? "failed" : "success",
-              },
+              step: result,
             };
             calls.delete(block.tool_use_id);
           }
@@ -224,14 +244,10 @@ async function* runAttempt(
       if (message.type === "stream_event") {
         const event = message.event;
         if (event.type === "message_start") {
-          counts = event.message.usage;
+          meter.start(event.message.id, event.message.usage);
           observer?.model?.(event.message.model || provider.model);
         }
-        if (
-          event.type === "content_block_start" &&
-          event.content_block.type === "tool_use" &&
-          event.content_block.name === saveName
-        ) {
+        if (event.type === "content_block_start" && event.content_block.type === "tool_use") {
           const step = start(event.content_block.id, event.content_block.name);
           if (step) yield { type: "step", step };
         }
@@ -245,25 +261,16 @@ async function* runAttempt(
         ) {
           yield { type: "tool.progress" };
         }
-        if (event.type === "message_delta" && counts) {
-          const u = event.usage;
-          counts = {
-            input_tokens: u.input_tokens ?? counts.input_tokens,
-            output_tokens: u.output_tokens,
-            cache_read_input_tokens: u.cache_read_input_tokens ?? counts.cache_read_input_tokens,
-            cache_creation_input_tokens:
-              u.cache_creation_input_tokens ?? counts.cache_creation_input_tokens,
-          };
-        }
-        if (event.type === "message_stop" && counts) {
-          const usage = summarize(counts, provider.pricing);
-          observer?.complete?.(usage);
-          const lastInputTokens = usage.input + usage.read + usage.write;
-          if (report.lastInputTokens !== lastInputTokens) {
-            report = { ...report, lastInputTokens };
+        if (event.type === "message_delta") meter.delta(event.usage, event.delta.stop_reason);
+        if (event.type === "message_stop") {
+          const completed = meter.stop();
+          if (completed) {
+            const { usage, modelProgress } = completed;
+            observer?.complete?.(usage);
+            const lastInputTokens = usage.input + usage.read + usage.write;
+            report = { ...report, lastInputTokens, modelProgress };
             yield { type: "context", context: report };
           }
-          counts = undefined;
         }
         if (event.type === "content_block_start" && event.content_block.type === "thinking") {
           thinkingIndex = event.index;

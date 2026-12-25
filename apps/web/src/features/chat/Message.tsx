@@ -4,9 +4,10 @@ import { CheckCircle2, FileCode2 } from "lucide-react";
 import { memo } from "react";
 import { Markdown } from "../../shared/ui/Markdown";
 import { Plane } from "../../shared/ui/Plane";
-import { Files, Steps } from "../attachments/Files";
+import { Files } from "../attachments/Files";
+import { Execution } from "../runs/Execution";
 import { Reasoning, RunContext } from "../runs/Reasoning";
-import { RunProgress } from "../runs/RunProgress";
+import { ModelProgress, RunProgress } from "../runs/RunProgress";
 import { Actions, type Rate, Recovery } from "./Actions";
 import { labels } from "./useChat";
 
@@ -54,7 +55,7 @@ export const Message = memo(function Message({
         <strong>Navi</strong>
         {disconnected && <small>上次连接时的记录</small>}
       </div>
-      <Steps run={run} />
+      <Execution run={run} disconnected={disconnected} />
       <RunContext.Provider value={run}>
         <div className="content">
           <MessagePrimitive.Parts components={{ Text: Markdown, Reasoning }} />
@@ -69,6 +70,7 @@ export const Message = memo(function Message({
             {run.status === "SUCCEEDED" && <CheckCircle2 size={13} />}
             {labels[run.status]}
             {run.finished !== null && ` · ${((run.finished - run.started) / 1000).toFixed(2)} s`}
+            {!run.usage && <ModelProgress run={run} />}
           </small>
         )}
         {run.answer && run.status !== "RUNNING" && <Actions run={run} rate={rate} />}

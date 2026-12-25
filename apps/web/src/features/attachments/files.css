@@ -60,32 +60,6 @@ a.file:hover {
   color: #687691;
   padding: 4px;
 }
-.steps {
-  margin: 10px 0 14px;
-  padding: 9px 14px;
-  background: #f7f9fd;
-  border-radius: 12px;
-  font-size: 13px;
-  color: #536580;
-}
-.steps summary {
-  cursor: pointer;
-  user-select: none;
-  font-weight: 500;
-}
-.steps div {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 0;
-}
-.steps span {
-  overflow-wrap: anywhere;
-}
-.steps small {
-  margin-left: auto;
-  flex-shrink: 0;
-}
 [data-dragging="true"] .composer {
   background: #edf4ff;
   border-color: #497cff;
@@ -104,39 +78,4 @@ a.file:hover {
 .toolbar button[aria-label="添加附件"]:hover {
   background: #f0f4ff;
   color: #2257c8;
-}
-.steps .bash-step {
-  margin: 7px 0;
-  padding: 9px;
-  background: white;
-  border: 1px solid #dee6f0;
-  border-radius: 8px;
-  min-width: 0;
-}
-.bash-step summary {
-  font-weight: 400;
-}
-.bash-step summary span,
-.bash-step summary small {
-  font-size: 12px;
-  margin-right: 8px;
-}
-.bash-step summary code {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  color: #172b49;
-  margin-right: 8px;
-}
-.bash-step pre {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  max-height: 220px;
-  overflow: auto;
-  background: #f3f6fa;
-  padding: 8px;
-  border-radius: 5px;
-  font-size: 12px;
-}
-.bash-step pre[title="标准错误"] {
-  color: #9c321c;
 }

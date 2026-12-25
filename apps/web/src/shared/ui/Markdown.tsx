@@ -1,33 +1,16 @@
 import { type CodeHeaderProps, MarkdownTextPrimitive } from "@assistant-ui/react-markdown";
-import { Check, Copy } from "lucide-react";
-import { memo, useEffect, useState } from "react";
+import { memo } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
+import { CopyText } from "./CopyText";
 import "./markdown.css";
 
 function CodeHeader({ language, code }: CodeHeaderProps) {
-  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
-  useEffect(() => {
-    if (state === "idle") return;
-    const timer = setTimeout(() => setState("idle"), 2000);
-    return () => clearTimeout(timer);
-  }, [state]);
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(code);
-      setState("copied");
-    } catch {
-      setState("failed");
-    }
-  }
   return (
     <div className="code-bar">
       <span>{language || "text"}</span>
-      <button type="button" onClick={copy}>
-        {state === "copied" ? <Check size={14} /> : <Copy size={14} />}
-        {state === "failed" ? "复制失败" : state === "copied" ? "已复制" : "复制代码"}
-      </button>
+      <CopyText text={code} label="复制代码" />
     </div>
   );
 }

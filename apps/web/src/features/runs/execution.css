@@ -1,0 +1,152 @@
+.steps {
+  margin: 10px 0 14px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #465873;
+  overflow-wrap: anywhere;
+}
+.steps summary,
+.step-line {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 0;
+}
+.steps summary {
+  cursor: pointer;
+  list-style: none;
+}
+.steps summary::-webkit-details-marker {
+  display: none;
+}
+.steps svg {
+  flex: none;
+}
+.steps[open] > summary > svg:last-child,
+.bash-step[open] > summary > svg:last-child {
+  transform: rotate(90deg);
+}
+.steps > summary {
+  width: fit-content;
+  font-weight: 500;
+}
+.steps > button {
+  margin-left: 23px;
+  padding: 4px 0;
+  font-size: 12px;
+  color: #44669e;
+}
+.steps ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.steps li {
+  position: relative;
+}
+.steps li:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  left: 7px;
+  top: 26px;
+  bottom: -6px;
+  border-left: 1px solid #dce3ed;
+}
+.steps li[data-state="active"] {
+  color: #235fbb;
+}
+.steps li[data-state="success"] svg:first-child {
+  color: #188267;
+}
+.step-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0 9px;
+  margin-left: auto;
+  font-size: 12px;
+  color: #61728a;
+  font-variant-numeric: tabular-nums;
+}
+.step-meta span {
+  white-space: nowrap;
+}
+.steps code {
+  font-size: 12px;
+  white-space: pre-wrap;
+  min-width: 0;
+}
+.bash-step:not([open]) code {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.step-note,
+.step-changes,
+.bash-step pre {
+  margin: 0 0 5px 23px;
+  font-size: 12px;
+}
+.bash-step pre {
+  white-space: pre-wrap;
+  max-height: 220px;
+  overflow: auto;
+  color: #294261;
+  background: #f3f6fa;
+  padding: 9px 12px;
+  border-radius: 8px;
+}
+.step-changes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.step-changes span {
+  background: #f3f6fa;
+  padding: 2px 6px;
+  border-radius: 5px;
+}
+.step-changes [data-change="created"] {
+  color: #126c55;
+}
+@media (max-width: 600px) {
+  .step-line,
+  .bash-step summary {
+    display: grid;
+    grid-template-columns: 15px minmax(0, 1fr) 14px;
+    gap: 2px 8px;
+  }
+  .step-meta {
+    grid-row: 2;
+    grid-column: 2;
+    margin-left: 0;
+    justify-content: start;
+  }
+}
+.bash-step > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: #44669e;
+  margin: 0 0 5px 23px;
+  padding: 3px 0;
+}
+.message-actions small {
+  flex-wrap: wrap;
+}
+.steps summary:hover,
+.steps > button:hover {
+  color: #2257c8;
+}
+.steps li[data-state="failed"] svg:first-child,
+.steps li[data-state="failed"] .step-meta,
+.steps > summary span,
+.bash-step pre[title="标准错误"],
+.step-changes [data-change="deleted"] {
+  color: #ac3725;
+}
+
+.steps[open]:has(li[data-state="active"]) ~ .message-actions .run-progress .spin {
+  display: none;
+}

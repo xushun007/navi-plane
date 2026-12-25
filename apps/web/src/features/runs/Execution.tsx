@@ -1,0 +1,163 @@
+import type { Run, Step } from "@navi/protocol/public";
+import {
+  Check,
+  ChevronRight,
+  CircleAlert,
+  CircleDashed,
+  ListTree,
+  LoaderCircle,
+} from "lucide-react";
+import { useState } from "react";
+import { CopyText } from "../../shared/ui/CopyText";
+import { Elapsed, toolLabels } from "./RunProgress";
+import "./execution.css";
+
+const failures = {
+  turn_limit: "已达到本轮模型调用次数上限。已保留执行记录。",
+  event_too_large: "单条响应事件超过传输上限，已保留此前的内容。请尝试分段生成。",
+  idle_timeout: "长时间未收到新的生成内容，已保留你的问题和已收到的输出。可以发送“继续”接着处理。",
+  total_timeout: "本轮已达到配置的执行时限，已保留你的问题和已收到的输出。可以发送“继续”接着处理。",
+  parse: "无法解析附件，请检查格式、加密状态及可提取的文字。",
+  limit: "文件超出解析限制，请拆分后重试。",
+  unavailable: "没有可用的执行实例，请检查服务和模型配置。",
+  model: "模型请求失败，请检查模型配置及附件支持情况。",
+};
+function duration(ms: number) {
+  if (ms < 1000) return ms > 0 ? `${ms} ms` : "<1 ms";
+  if (ms < 60000) return `${(ms / 1000).toFixed(1)} 秒`;
+  return `${Math.floor(ms / 60000)} 分 ${Math.floor(ms / 1000) % 60} 秒`;
+}
+
+function label(step: Step, status: Run["status"], disconnected: boolean) {
+  if (step.status === "failed") return "失败";
+  if (step.status === "running") {
+    if (status !== "RUNNING") return "已中断";
+    if (disconnected) return "状态待确认";
+    return step.phase === "preparing" ? "准备参数" : "执行中";
+  }
+  if (step.tool === "save" && status !== "SUCCEEDED")
+    return status === "RUNNING" ? "已暂存" : "未发布";
+  return step.characters != null ? `${step.characters.toLocaleString()} 字符` : "已完成";
+}
+
+const changeLabels = { created: "新增", modified: "修改", deleted: "删除" };
+
+function Entry({
+  step,
+  status,
+  disconnected,
+}: {
+  step: Step;
+  status: Run["status"];
+  disconnected: boolean;
+}) {
+  const active = step.status === "running" && status === "RUNNING" && !disconnected;
+  const failed = step.status === "failed";
+  const Icon = failed
+    ? CircleAlert
+    : active
+      ? LoaderCircle
+      : step.status === "success"
+        ? Check
+        : CircleDashed;
+  const bash = step.tool === "bash";
+  const title = (
+    <>
+      <Icon size={15} className={active ? "spin" : undefined} aria-hidden />
+      {bash && step.command ? (
+        <code>$ {step.command}</code>
+      ) : (
+        <span>
+          {toolLabels[step.tool]} {step.name}
+        </span>
+      )}
+      <span className="step-meta">
+        {step.exitCode != null && <span>退出码 {step.exitCode}</span>}
+        <span>{label(step, status, disconnected)}</span>
+        {step.started != null &&
+          (active ? (
+            <Elapsed compact started={step.started} />
+          ) : (
+            step.finished != null &&
+            step.finished >= step.started && <span>{duration(step.finished - step.started)}</span>
+          ))}
+      </span>
+    </>
+  );
+  return (
+    <li data-state={active ? "active" : step.status}>
+      {bash ? (
+        <details className="bash-step" open={failed}>
+          <summary>
+            {title}
+            <ChevronRight size={14} aria-hidden />
+          </summary>
+          {step.command &&
+            !step.command.includes("[已隐藏") &&
+            !step.command.endsWith("[已截断]") && <CopyText text={step.command} label="复制命令" />}
+          {step.stdout && <pre title="标准输出">{step.stdout}</pre>}
+          {step.stderr && <pre title="标准错误">{step.stderr}</pre>}
+          {!step.stdout && !step.stderr && (
+            <div className="step-note">
+              {active ? "等待命令结束…" : step.exitCode != null ? "无输出" : "未记录输出"}
+            </div>
+          )}
+        </details>
+      ) : (
+        <div className="step-line">{title}</div>
+      )}
+      {!bash && failed && step.stderr && <div className="step-note">{step.stderr}</div>}
+      {!!step.changes?.length && (
+        <section className="step-changes" aria-label="沙箱文件变化">
+          {step.changes.map((change) => (
+            <span key={change.name} data-change={change.kind}>
+              {changeLabels[change.kind]} <code>{change.name}</code>
+            </span>
+          ))}
+          {step.changesTotal != null && step.changesTotal > step.changes.length && (
+            <span>共 {step.changesTotal} 项变更</span>
+          )}
+        </section>
+      )}
+    </li>
+  );
+}
+
+export function Execution({ run, disconnected }: { run: Run; disconnected: boolean }) {
+  const [all, setAll] = useState(false);
+  const busy = run.status === "RUNNING";
+  const failed = run.steps.filter((step) => step.status === "failed").length;
+  const show = busy || failed > 0 || run.steps.some((step) => step.tool === "bash");
+  const visible = run.steps.filter(
+    (step, index) => all || index >= run.steps.length - 4 || step.status !== "success",
+  );
+  const hidden = run.steps.length - visible.length;
+  return (
+    <>
+      {run.steps.length > 0 && (
+        <details className="steps" open={show}>
+          <summary>
+            <ListTree size={16} aria-hidden />
+            执行过程 · {run.steps.length} 步{failed > 0 && <span>{failed} 步失败</span>}
+            <ChevronRight size={15} aria-hidden />
+          </summary>
+          {hidden > 0 && (
+            <button type="button" onClick={() => setAll(true)}>
+              展开其余 {hidden} 个已完成步骤
+            </button>
+          )}
+          <ol>
+            {visible.map((step) => (
+              <Entry key={step.id} step={step} status={run.status} disconnected={disconnected} />
+            ))}
+          </ol>
+        </details>
+      )}
+      {run.failure && (
+        <p role="alert">
+          {Object.entries(failures).find(([key]) => key === run.failure)?.[1] ?? "执行失败"}
+        </p>
+      )}
+    </>
+  );
+}

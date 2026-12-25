@@ -32,16 +32,19 @@ const agentTarget = modelTarget.extend({ agent: agentProfile });
 export type AgentTarget = z.infer<typeof agentTarget>;
 export type Target = z.infer<typeof target>;
 export const session = z.object({ id: z.uuid(), title: z.string(), target });
-export const usage = z.object({
+const tokenCounts = z.object({
   input: count,
   output: count,
   read: count,
   write: count,
+});
+export const usage = tokenCounts.extend({
   cost: z.object({ currency: z.enum(["USD", "CNY"]), amount: z.number().nonnegative() }).nullable(),
 });
 export type Usage = z.infer<typeof usage>;
 export const feedback = z.enum(["up", "down"]).nullable();
-export const totalTokens = (value: Usage) => value.input + value.output + value.read + value.write;
+export const totalTokens = (value: z.infer<typeof tokenCounts>) =>
+  value.input + value.output + value.read + value.write;
 export const traceRef = z.object({
   id: z.string().regex(/^[0-9a-f]{32}$/),
   project: z.string().regex(/^[0-9a-f]{64}$/),
@@ -57,6 +60,10 @@ export const contextReport = z.strictObject({
   truncatedAnswers: count,
   transcriptMissing: z.boolean(),
   lastInputTokens: count.optional(),
+  modelProgress: tokenCounts
+    .extend({ calls: count.positive(), limitHits: count })
+    .strict()
+    .optional(),
   compaction: z
     .strictObject({ trigger: z.enum(["auto", "manual"]), before: count, after: count.optional() })
     .optional(),

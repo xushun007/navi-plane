@@ -257,6 +257,12 @@ test("shows Bash commands, output and exit status after reload", async ({ page }
   await expect(page.getByText("退出码 127")).toBeVisible();
   await expect(page.getByText("git: command not found")).toBeVisible();
   await page.getByText("$ pwd").click();
+  await page
+    .locator(".bash-step")
+    .filter({ hasText: "$ pwd" })
+    .getByRole("button", { name: "复制命令" })
+    .click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("pwd");
   await expect(page.getByText("/work", { exact: true })).toBeVisible();
   await expect(page.getByText(/已达到本轮模型调用/)).toBeVisible();
 });
@@ -323,4 +329,132 @@ test("reports staged saves separately from publication and preserves recovery gu
   await expect(page.locator(".recovery")).toContainText("暂存的文件未发布");
   await expect(page.locator(".recovery")).toContainText("先检查 /work");
   await expect(page.locator(".assistant a[download]")).toHaveCount(0);
+});
+
+test("keeps live work and failures in view and restores recorded step timings", async ({
+  page,
+}) => {
+  const sessionId = crypto.randomUUID();
+  const id = crypto.randomUUID();
+  const started = Date.now() - 30000;
+  const steps = [
+    { id: crypto.randomUUID(), tool: "bash", status: "running", phase: "preparing", started },
+    {
+      id: crypto.randomUUID(),
+      tool: "bash",
+      status: "failed",
+      command: "ls missing",
+      stderr: "missing: No such file",
+      exitCode: 2,
+    },
+    ...Array.from({ length: 4 }, (_, i) => ({
+      id: crypto.randomUUID(),
+      tool: "read",
+      name: `module-${i}.ts`,
+      status: "success",
+    })),
+    {
+      id: crypto.randomUUID(),
+      tool: "bash",
+      command: "python3 test.py",
+      status: "success",
+      started,
+      finished: started + 1200,
+      exitCode: 0,
+      stdout: "ok",
+      changes: [
+        { name: "src/App.tsx", kind: "modified" },
+        { name: "test.py", kind: "created" },
+      ],
+      changesTotal: 2,
+    },
+  ];
+  const draft = {
+    id,
+    sessionId,
+    started,
+    finished: null,
+    status: "RUNNING",
+    sequence: 8,
+    text: "检查项目并运行测试",
+    answer: "",
+    steps,
+    context: {
+      source: "new",
+      priorTurns: 0,
+      missingTurns: 0,
+      recoveredTurns: 0,
+      omittedTurns: 0,
+      truncatedAnswers: 0,
+      transcriptMissing: false,
+      modelProgress: { calls: 3, input: 1200, output: 300, read: 100, write: 0, limitHits: 1 },
+    },
+  };
+  const command = `python3 ${"test/".repeat(38)}check.py`;
+  const executing = [{ ...steps[0], phase: "executing", command }, ...steps.slice(1)];
+  const end = {
+    ...draft,
+    steps: executing,
+    status: "CANCELLED",
+    finished: Date.now(),
+    sequence: 10,
+  };
+  let done = false;
+  await page.route("**/v1/sessions", (route) =>
+    route.fulfill({ json: [{ id: sessionId, title: "项目检查", target: null }] }),
+  );
+  await page.route(`**/v1/sessions/${sessionId}/runs`, (route) =>
+    route.fulfill({
+      json: [done ? end : draft],
+    }),
+  );
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let finish = () => {};
+  const final = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  let connections = 0;
+  await page.route(`**/v1/runs/${id}/events?after=*`, async (route) => {
+    const resumed = connections++ > 0;
+    await (resumed ? final : gate);
+    const event = resumed
+      ? { type: "run.finished", runId: id, sequence: 10, run: end }
+      : { type: "tool.updated", runId: id, sequence: 9, steps: executing };
+    await route.fulfill({
+      contentType: "text/event-stream",
+      body: `retry: 150\n\nid: ${event.sequence}\ndata: ${JSON.stringify(event)}\n\n`,
+    });
+  });
+  await page.goto(`/#${sessionId}`, { waitUntil: "domcontentloaded" });
+  const panel = page.locator(".steps");
+  try {
+    await expect(panel).toContainText("准备参数");
+    await expect(panel.getByText("missing: No such file")).toBeVisible();
+    await expect(panel.getByText("1.2 秒")).toBeVisible();
+    await expect(panel).toContainText("修改 src/App.tsx");
+    await expect(page.locator(".run-progress")).toContainText("1,600 tokens");
+    await expect(page.locator(".run-progress")).toContainText("已触及单次输出上限 1 次");
+    await expect(panel.getByText(/module-0/)).toHaveCount(0);
+    await panel.getByRole("button", { name: /展开其余/ }).click();
+    await expect(panel.getByText(/module-0/)).toBeVisible();
+    await page.setViewportSize({ width: 360, height: 760 });
+    expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    release();
+    await panel.getByText(`$ ${command}`).click();
+    await expect(panel.getByText("状态待确认")).toBeVisible();
+    await expect(panel.locator("li")).toHaveCount(7);
+    expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  } finally {
+    done = true;
+    release();
+    finish();
+  }
+  await expect(panel.getByText("已中断")).toBeVisible();
+  await page.reload();
+  await expect(panel.getByText("已中断")).toBeVisible();
+  await expect(panel.getByText("1.2 秒")).toBeVisible();
+  await expect(panel.locator(".spin")).toHaveCount(0);
 });

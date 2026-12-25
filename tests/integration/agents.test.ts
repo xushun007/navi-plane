@@ -129,8 +129,19 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
                 command: expect.stringContaining("seq 1 100"),
                 exitCode: 0,
                 stdout: "5050\n",
+                changesTotal: 1,
+                changes: [{ name: "amount.js", kind: "created" }],
               }),
             );
+            expect(result.steps).toContainEqual(
+              expect.objectContaining({
+                tool: "save",
+                status: "success",
+                name: "amount.js",
+                characters: 5,
+              }),
+            );
+            expect(requests.join("")).not.toContain("changesTotal");
             expect(history.body).not.toContain("toolu_bash");
             expect(raw).toContain("sourcePath");
             expect(result.files[0].name).toBe("amount.js");
@@ -179,6 +190,9 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         await execute(next.lease, app.log);
         const restored = (await history()).find((r) => r.id === next.data.id);
         expect(restored?.steps.map((step) => step.tool)).toEqual(["save"]);
+        const saved = restored?.steps[0];
+        expect(saved?.started).toBeGreaterThanOrEqual(next.data.started);
+        expect(saved?.finished).toBeGreaterThanOrEqual(saved?.started ?? Infinity);
         expect(restored?.files[0]?.name).toBe("amount.js");
         const download = await app.inject(
           `/v1/sessions/${draft.data.sessionId}/files/${restored?.files[0].id}`,
