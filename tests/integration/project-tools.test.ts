@@ -57,6 +57,14 @@ it("reads the selected project and proposes a targeted SDK edit without leaking 
       "read",
       "edit",
     ]);
+    const edits = steps.filter((e) => e.step.tool === "edit").map((e) => e.step);
+    expect(edits).toMatchObject([
+      { status: "running", phase: "preparing" },
+      { status: "running", phase: "executing", name: "App.tsx" },
+      { status: "success", name: "App.tsx" },
+    ]);
+    expect(edits[0].name).toBeUndefined();
+    expect(new Set(edits.map((e) => e.id)).size).toBe(1);
     expect(JSON.stringify(steps)).not.toContain(marker);
   } finally {
     server.closeAllConnections();

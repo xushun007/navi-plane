@@ -129,8 +129,19 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
                 command: expect.stringContaining("seq 1 100"),
                 exitCode: 0,
                 stdout: "5050\n",
+                changesTotal: 1,
+                changes: [{ name: "amount.js", kind: "created" }],
               }),
             );
+            expect(result.steps).toContainEqual(
+              expect.objectContaining({
+                tool: "save",
+                status: "success",
+                name: "amount.js",
+                characters: 5,
+              }),
+            );
+            expect(requests.join("")).not.toContain("changesTotal");
             expect(history.body).not.toContain("toolu_bash");
             expect(raw).toContain("sourcePath");
             expect(result.files[0].name).toBe("amount.js");

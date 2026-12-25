@@ -3,19 +3,30 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { bashSession } from "../../apps/agent-server/src/tools/bash/bash.ts";
+import {
+  fileChanges,
+  type ShellChanges,
+  toolFailure,
+} from "../../apps/agent-server/src/tools/bash/bash-display.ts";
 
 it("runs virtual pipelines, serializes writes and persists only successful edits", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "navi-shell-"));
   try {
     const signal = new AbortController().signal;
     const bash = bashSession(cwd, [{ name: "rows.csv", text: "A,12\nB,30\n" }], signal);
+    const commits: ShellChanges[] = [];
+    const capture = (changes: ShellChanges) => commits.push(changes);
     const [a, b] = await Promise.all([
-      bash("mkdir data; awk -F, '{s+=$2} END {print s}' /input/rows.csv > data/result"),
-      bash("cat data/result"),
+      bash("mkdir data; awk -F, '{s+=$2} END {print s}' /input/rows.csv > data/result", capture),
+      bash("cat data/result", capture),
     ]);
     expect(a.exitCode).toBe(0);
     expect(b.stdout).toBe("42\n");
-    expect((await bash("echo nope >data/result; false")).exitCode).not.toBe(0);
+    expect((await bash("echo nope >data/result; false", capture)).exitCode).not.toBe(0);
+    expect(commits).toEqual([
+      { changesTotal: 1, changes: [{ name: "data/result", kind: "created" }] },
+      { changesTotal: 0, changes: [] },
+    ]);
     expect((await bashSession(cwd, [], signal)("cat data/result")).stdout).toBe("42\n");
   } finally {
     await rm(cwd, { recursive: true, force: true });
@@ -132,4 +143,29 @@ it("persists printf output and reads it through awk and jq under the worker perm
   } finally {
     await rm(cwd, { recursive: true, force: true });
   }
+});
+
+it("limits committed path previews without leaking secrets, hidden paths or file content", () => {
+  expect(toolFailure("Duplicate filename. PRIVATE")).toBe("同名文件已暂存，内容不同。");
+  expect(toolFailure("Unknown: PRIVATE")).toBeUndefined();
+  const before: [string, string][] = [
+    ["/work/src/main.tsx", "before"],
+    ["/work/old", "gone"],
+  ];
+  const after: [string, string][] = [
+    ["/work/src/main.tsx", "after"],
+    ["/work/.env", "hidden"],
+    ["/work/secret.txt", "hidden"],
+    ["/work/id_rsa", "hidden"],
+    ["/work/dir/../unsafe", "hidden"],
+    ["/work/hid\nden", "hidden"],
+  ];
+  for (let i = 0; i < 10; i++) after.push([`/work/${i}.css`, "content"]);
+  const summary = fileChanges(before, after);
+  expect(summary.changesTotal).toBe(17);
+  expect(summary.changes).toEqual([
+    { name: "src/main.tsx", kind: "modified" },
+    { name: "old", kind: "deleted" },
+    ...Array.from({ length: 6 }, (_, i) => ({ name: `${i}.css`, kind: "created" })),
+  ]);
 });

@@ -81,11 +81,29 @@ export const artifact = z.object({
     .refine((value) => !value.includes("\0") && !/\p{Cs}/u.test(value)),
 });
 export type Artifact = z.infer<typeof artifact>;
+export const workChange = z.object({
+  name: z
+    .string()
+    .min(1)
+    .max(160)
+    .refine(
+      (path) =>
+        path.split("/").every((part) => !!part && !part.startsWith(".")) &&
+        !/[\\\p{Cc}\p{Cf}\p{Cs}]/u.test(path),
+    ),
+  kind: z.enum(["created", "modified", "deleted"]),
+});
+export const maxChangeNames = 8;
 export const step = z.object({
   id: z.uuid(),
   tool: z.enum(["extract", "save", "calculate", "bash", "review", "read", "edit"]),
   status: z.enum(["running", "success", "failed"]),
   name: fileName.optional(),
+  started: z.number().int().nonnegative().optional(),
+  finished: z.number().int().nonnegative().optional(),
+  phase: z.enum(["preparing", "executing"]).optional(),
+  changes: z.array(workChange).max(maxChangeNames).optional(),
+  changesTotal: z.number().int().nonnegative().optional(),
   command: z.string().max(2100).optional(),
   stdout: z.string().max(2100).optional(),
   stderr: z.string().max(1100).optional(),
