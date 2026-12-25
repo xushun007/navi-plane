@@ -7,6 +7,7 @@ import { extensions, fileError, type Run, type Step, type Upload } from "@navi/p
 import { Check, CircleAlert, Download, FileText, LoaderCircle, Paperclip, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { PreviewCard } from "./PreviewCard";
+import { ProjectProposal } from "./ProjectProposal";
 import { ProjectCard } from "./ProjectViewer";
 import { webProject } from "./projectEntry";
 import { toolLabels } from "./RunProgress";
@@ -100,6 +101,8 @@ export function PendingFiles() {
 export function Files({ run, kind }: { run: Run; kind: "input" | "output" }) {
   const files = run.files.filter((file) => file.kind === kind);
   if (!files.length) return null;
+  if (kind === "output" && run.artifact?.projectVersion)
+    return <ProjectProposal run={run} files={files} reference={run.artifact} />;
   const document = webProject(files, run.sessionId);
   return (
     <div className="files">

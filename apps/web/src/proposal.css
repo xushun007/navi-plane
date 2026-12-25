@@ -1,0 +1,42 @@
+.artifact-dialog.proposal {
+  margin: auto;
+  width: min(1060px, 96vw);
+  height: 90dvh;
+  text-align: left;
+  font-size: 14px;
+  background: white;
+}
+.proposal .artifact-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  flex: none;
+}
+.proposal-file {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+}
+.proposal-tabs button[aria-pressed="true"] {
+  background: #e5edff;
+  color: #2454aa;
+}
+.proposal-tabs a {
+  margin-left: auto;
+}
+.proposal-actions {
+  border-top: 1px solid var(--line);
+  margin-top: auto;
+}
+.proposal-actions span {
+  margin-right: auto;
+  color: #52617b;
+}
+.proposal-actions .proposal-submit:not(:disabled) {
+  background: #2158c8;
+  color: white;
+}
+.proposal-actions button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}

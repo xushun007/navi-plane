@@ -68,7 +68,7 @@ export async function loadProject(
   return files;
 }
 
-async function compile(entry: string, files: Sources): Promise<Preview> {
+export async function compileProject(entry: string, files: Sources): Promise<Preview> {
   try {
     if (/\.html$/i.test(entry))
       return { source: (await import("./projectSource")).projectSource(entry, files) };
@@ -136,7 +136,7 @@ export function ProjectViewer({
   useEffect(() => {
     if (!compiling) return;
     let current = true;
-    compile(file.name, compiling).then((result) => {
+    compileProject(file.name, compiling).then((result) => {
       if (!current) return;
       setPreview(result);
       if ("warning" in result) showCode(true);
