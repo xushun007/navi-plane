@@ -46,7 +46,9 @@ function Entry({
   step,
   status,
   disconnected,
+  group,
 }: {
+  group?: string;
   step: Step;
   status: Run["status"];
   disconnected: boolean;
@@ -86,6 +88,7 @@ function Entry({
   );
   return (
     <li data-state={active ? "active" : step.status}>
+      {group && <div className="step-group">计划 · {group}</div>}
       {bash ? (
         <details className="bash-step" open={failed}>
           <summary>
@@ -147,8 +150,14 @@ export function Execution({ run, disconnected }: { run: Run; disconnected: boole
             </button>
           )}
           <ol>
-            {visible.map((step) => (
-              <Entry key={step.id} step={step} status={run.status} disconnected={disconnected} />
+            {visible.map((step, index) => (
+              <Entry
+                group={step.planItem !== visible[index - 1]?.planItem ? step.planItem : undefined}
+                key={step.id}
+                step={step}
+                status={run.status}
+                disconnected={disconnected}
+              />
             ))}
           </ol>
         </details>

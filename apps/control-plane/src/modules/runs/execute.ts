@@ -12,6 +12,7 @@ import {
   renew,
   succeed,
   updateContext,
+  updatePlan,
   updateSteps,
 } from "../../infrastructure/postgres/store.ts";
 import { candidatesFor, headers } from "../scheduling/registry.ts";
@@ -100,6 +101,7 @@ export async function execute(lease: Lease, logger: FastifyBaseLogger) {
     }
     stage = "stream";
     const steps = new Map<string, Step>();
+    let currentItem: string | undefined;
     let hasAnswer = false;
     for await (const event of readEvents(response.body)) {
       deadlines.onEvent();
@@ -111,6 +113,12 @@ export async function execute(lease: Lease, logger: FastifyBaseLogger) {
       await deltas.boundary();
       controller.signal.throwIfAborted();
       if (event.type === "tool.progress") continue;
+      if (event.type === "plan") {
+        if (!(await updatePlan(lease, event.plan))) return;
+        const active = event.plan.filter((item) => item.status === "in_progress");
+        currentItem = active.length === 1 ? active[0].title : undefined;
+        continue;
+      }
       if (event.type === "context") {
         if (!(await updateContext(lease, event.context))) return;
         continue;
@@ -125,9 +133,12 @@ export async function execute(lease: Lease, logger: FastifyBaseLogger) {
         // Use one clock across the whole step, including argument preparation.
         const now = Date.now();
         const { id, status } = event.step;
-        const started = steps.get(id)?.started ?? (status === "running" ? now : undefined);
+        const previous = steps.get(id);
+        const started = previous?.started ?? (status === "running" ? now : undefined);
         steps.set(id, {
           ...event.step,
+          // Preserve the plan observed at start even if a later update renamed or removed it.
+          planItem: previous ? previous.planItem : status === "running" ? currentItem : undefined,
           started,
           finished: status === "running" ? undefined : now,
         });

@@ -41,6 +41,7 @@ const input = execution.parse({
         turn: 3,
         status: "CANCELLED",
         text: "cancelled-123",
+        plan: [{ title: "Check draft report", status: "in_progress" }],
         answer: null,
         gap: true,
         truncated: false,
@@ -64,6 +65,7 @@ it("supplements a valid SDK session with only missing user messages", async () =
     });
     expect(outcome.prompt).toMatch(/INTERRUPTED.*original-123.*CANCELLED.*cancelled-123/s);
     expect(outcome.prompt).not.toMatch(/second-456|response-789/);
+    expect(outcome.prompt).toContain("Check draft report");
     expect(outcome.prompt.endsWith("继续")).toBe(true);
     const native = await resolveContext(
       { ...input, history: { turns: [], total: 3, gaps: 0 } },
@@ -80,6 +82,7 @@ it("recovers the bounded database window before calling the SDK when a transcrip
   try {
     const result = await resolveContext(input, dir);
     expect(result.resume).toBeNull();
+    expect(result.prompt).toContain("Check draft report");
     expect(result.prompt).toMatch(/original-123.*second-456.*response-789.*cancelled-123/s);
     expect(result.stats).toMatchObject({
       source: "postgres",
