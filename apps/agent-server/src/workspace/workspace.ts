@@ -13,7 +13,7 @@ export class WorkspaceError extends Error {
   }
 }
 
-async function checkedEntry(path: string, device?: number) {
+export async function checkedEntry(path: string, device?: number) {
   const stat = await lstat(path);
   if (
     stat.isSymbolicLink() ||
@@ -38,7 +38,6 @@ async function directory(path: string, device?: number) {
   if (!stat.isDirectory()) throw new WorkspaceError();
 
   if (device !== undefined && (stat.mode & 0o077) !== 0) {
-    // Older SDK versions create .claude with 0755.
     const handle = await open(
       path,
       constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
@@ -52,7 +51,7 @@ async function directory(path: string, device?: number) {
   return stat.dev;
 }
 
-function uuid(value: string) {
+export function uuid(value: string) {
   const parsed = session.shape.id.safeParse(value);
   if (!parsed.success) throw new WorkspaceError();
   return parsed.data.toLowerCase();
@@ -73,7 +72,7 @@ async function copyTree(source: string, destination: string, device: number, sig
   }
 }
 
-async function optionalEntry(path: string, device: number) {
+export async function optionalEntry(path: string, device: number) {
   try {
     return await checkedEntry(path, device);
   } catch (error) {
@@ -82,37 +81,11 @@ async function optionalEntry(path: string, device: number) {
   }
 }
 
-// Copy only the selected native fork. Never import configuration, credentials,
-// unrelated attempts or the growing set of previous project directories.
-async function copyTranscript(source: string, target: string, id: string, device: number) {
-  const config = join(source, ".claude");
-  const next = join(target, ".claude");
-  await mkdir(next, { mode: 0o700 });
-  if (!(await optionalEntry(config, device))) return false;
-  const projects = join(config, "projects");
-  if (!(await optionalEntry(projects, device))) return false;
-  for await (const project of await opendir(projects)) {
-    const dir = join(projects, project.name);
-    if (!(await checkedEntry(dir, device)).isDirectory()) continue;
-    const path = join(dir, `${id}.jsonl`);
-    const stat = await optionalEntry(path, device);
-    if (!stat) continue;
-    if (!stat.isFile() || stat.nlink !== 1) throw new WorkspaceError();
-    if (!stat.size) return false;
-    const dest = join(next, "projects", project.name);
-    await mkdir(dest, { recursive: true, mode: 0o700 });
-    await copyFile(path, join(dest, `${id}.jsonl`), constants.COPYFILE_EXCL);
-    return true;
-  }
-  return false;
-}
-
-type Input = Pick<Execution, "sessionId" | "resume" | "versionedWorkspace" | "workCheckpoint">;
+type Input = Pick<Execution, "sessionId" | "workspaceVersion" | "workCheckpoint">;
 
 export async function prepareWorkspace(input: Input, signal?: AbortSignal) {
   const id = uuid(input.sessionId);
-  const resume = input.resume === null ? null : uuid(input.resume);
-  if (input.versionedWorkspace && !resume) throw new WorkspaceError();
+  const version = input.workspaceVersion === null ? null : uuid(input.workspaceVersion);
   signal?.throwIfAborted();
   const root = resolve(process.env.NAVI_DATA_DIR || ".local/sessions");
   const base = join(root, id);
@@ -122,24 +95,22 @@ export async function prepareWorkspace(input: Input, signal?: AbortSignal) {
   const device = await directory(root);
   for (const path of [base, snapshots, attempts]) await directory(path, device);
 
-  // Never fall back to legacy files if a published snapshot has gone missing.
-  const source = resume && input.versionedWorkspace !== false ? join(snapshots, resume) : base;
-  if (source === base) {
-    await directory(join(base, "workspace"), device);
-    await directory(join(base, ".claude"), device);
-  } else if (!(await checkedEntry(source, device)).isDirectory()) throw new WorkspaceError();
+  const source = version ? join(snapshots, version) : null;
+  if (source) {
+    if (!(await checkedEntry(source, device)).isDirectory()) throw new WorkspaceError();
+    const marker = await checkedEntry(join(source, ".navi-v1"), device);
+    if (!marker.isFile() || marker.nlink !== 1 || marker.size !== 0) throw new WorkspaceError();
+  }
 
   const home = await mkdtemp(join(attempts, "run-"));
   const cwd = join(home, "workspace");
-  const config = join(home, ".claude");
   const drafts = join(base, "work-checkpoints");
   const state = join(cwd, ".navi-shell.json");
   let lastDigest: string | undefined;
   const discard = () => rm(home, { recursive: true, force: true, maxRetries: 3 });
   try {
-    await copyTree(join(source, "workspace"), cwd, device, signal);
-    if (resume) await copyTranscript(source, home, resume, device);
-    else await mkdir(config, { mode: 0o700 });
+    if (source) await copyTree(join(source, "workspace"), cwd, device, signal);
+    else await mkdir(cwd, { mode: 0o700 });
     signal?.throwIfAborted();
     if (input.workCheckpoint) {
       await directory(drafts, device);
@@ -148,7 +119,7 @@ export async function prepareWorkspace(input: Input, signal?: AbortSignal) {
       await writeFile(state, bytes, { flag: "wx", mode: 0o600, signal });
       lastDigest = digest(bytes);
     }
-    return { home, cwd, config, discard, snapshot, checkpoint };
+    return { home, cwd, source, device, discard, snapshot, checkpoint };
   } catch (error) {
     await discard();
     throw error;
@@ -187,15 +158,17 @@ export async function prepareWorkspace(input: Input, signal?: AbortSignal) {
 
   // A separate copy also fences late writes through open file descriptors.
   // Only the control plane's fenced transaction can make this version current.
-  async function snapshot(sdkId: string) {
+  async function snapshot(saveState?: (target: string) => Promise<void>) {
     signal?.throwIfAborted();
-    const version = uuid(sdkId);
+    const version = randomUUID();
     const target = join(snapshots, version);
     await mkdir(target, { mode: 0o700 });
     try {
       await copyTree(cwd, join(target, "workspace"), device, signal);
-      if (!(await copyTranscript(home, target, version, device))) throw new WorkspaceError();
+      await saveState?.(target);
       signal?.throwIfAborted();
+      await writeFile(join(target, ".navi-v1"), "", { mode: 0o600, flag: "wx", signal });
+      return version;
     } catch (error) {
       await rm(target, { recursive: true, force: true });
       throw error;

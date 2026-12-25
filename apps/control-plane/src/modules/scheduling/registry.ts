@@ -1,7 +1,7 @@
 import { type RuntimeHealth, runtimeHealth } from "@navi/protocol/internal";
-import type { Target } from "@navi/protocol/public";
+import { matchesTarget, type Target } from "@navi/protocol/public";
 
-export type NodeInfo = RuntimeHealth & { endpoint: string };
+export type NodeInfo = Omit<RuntimeHealth, "executionProtocol"> & { endpoint: string };
 export const headers = {
   "Content-Type": "application/json",
   Authorization: `Bearer ${process.env.AGENT_TOKEN || "local-demo"}`,
@@ -39,7 +39,8 @@ async function check(endpoint: string): Promise<NodeInfo | null> {
       await res.body?.cancel();
       return null;
     }
-    return { ...runtimeHealth.parse(await res.json()), endpoint };
+    const health = runtimeHealth.parse(await res.json());
+    return { ...health, endpoint };
   } catch {
     return null;
   }
@@ -58,9 +59,10 @@ export async function agentCapabilities(ref?: string) {
   if (!nodes.some(Boolean)) return;
   const profiles = nodes.flatMap((n) => n?.agents ?? []);
   const agents = Array.from(new Map(profiles.map((agent) => [agent.ref, agent])).values());
-  const defaults = nodes.flatMap((n) => (n?.target ? [n.target] : []));
+  const models = nodes.flatMap((n) => (n?.target ? [n.target] : []));
+  const defaults = Array.from(new Map(models.map((t) => [t.ref, t])).values());
   const target = ref ? [...defaults, ...agents].find((t) => t.ref === ref) : defaults[0];
-  return { target: target ?? null, agents };
+  return { target: target ?? null, agents, ...(defaults.length > 1 ? { defaults } : {}) };
 }
 let cursor = 0;
 export async function candidatesFor(target: Target) {
@@ -68,8 +70,8 @@ export async function candidatesFor(target: Target) {
     (n): n is NodeInfo =>
       !!n &&
       (!target ||
-        n.target?.ref === target.ref ||
-        Boolean(n.agents?.some((a) => a.ref === target.ref))),
+        matchesTarget(n.target, target) ||
+        Boolean(n.agents?.some((a) => matchesTarget(a, target)))),
   );
   if (!nodes.length) return [];
   const index = cursor++ % nodes.length;

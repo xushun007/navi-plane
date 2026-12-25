@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
-import { type Execution, execution } from "@navi/protocol/internal";
+import { type Execution, execution, executionProtocol } from "@navi/protocol/internal";
 import { serviceLogger } from "@navi/protocol/logging";
 import { bodyLimit, traceRef } from "@navi/protocol/public";
 import Fastify from "fastify";
@@ -40,6 +40,7 @@ app.addHook("onRequest", async (req, reply) => {
 });
 app.get("/capabilities", async () => ({
   ...loadRegistry().capabilities,
+  executionProtocol,
   runtimeId,
   capacity,
   active: runs.size,

@@ -13,7 +13,13 @@ it("filters by model ref, rotates equal candidates, and drops failed probes", as
     "../../apps/control-plane/src/modules/scheduling/registry.ts"
   );
   const target = { model: "fixture", ref: "a".repeat(64) };
-  const first = { runtimeId: randomUUID(), active: 0, capacity: 1, target };
+  const first = {
+    executionProtocol: "workspace-v1",
+    runtimeId: randomUUID(),
+    active: 0,
+    capacity: 1,
+    target,
+  };
   const second = { ...first, runtimeId: randomUUID(), target: { ...target, ref: "b".repeat(64) } };
   let offline = false;
   vi.stubGlobal(
@@ -30,6 +36,8 @@ it("filters by model ref, rotates equal candidates, and drops failed probes", as
   offline = true;
   expect(await candidatesFor(target)).toEqual([]);
   expect(await agentCapabilities()).toEqual({ target: second.target, agents: [] });
+  second.executionProtocol = "unsupported";
+  expect(await candidatesFor(null)).toEqual([]);
   expect(() => addresses("http://one,http://one/")).toThrow();
   expect(() => addresses("http://user@one")).toThrow();
 });
@@ -42,6 +50,7 @@ it("deduplicates agent versions for selection while retaining all matching repli
   const agent = { id: "writer", name: "Writer", description: "", tools: [] };
   const version = { model: "fixture", ref: "f".repeat(64), agent };
   const nodes = ["one", "two"].map(() => ({
+    executionProtocol: "workspace-v1",
     runtimeId: randomUUID(),
     active: 0,
     capacity: 1,
@@ -63,3 +72,35 @@ it("deduplicates agent versions for selection while retaining all matching repli
   expect((await agentCapabilities(version.ref))?.target).toBeNull();
   expect(await candidatesFor(version)).toHaveLength(0);
 });
+
+it.each([false, true])(
+  "keeps sandbox bindings across probe order and outages (reverse=%s)",
+  async (reverse) => {
+    const plain = { ref: "e".repeat(64), model: "fixture" };
+    const sandbox = { ...plain, ref: "f".repeat(64), sandbox: true };
+    const nodes = [plain, sandbox].map((target) => ({
+      target,
+      active: 0,
+      capacity: 1,
+      executionProtocol: "workspace-v1",
+      runtimeId: randomUUID(),
+    }));
+    const urls = ["http://plain", "http://sandbox"];
+    vi.stubEnv("AGENT_URLS", (reverse ? [...urls].reverse() : urls).join(","));
+    let offline = false;
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url.startsWith(urls[1]) && offline) throw Error("offline");
+      return Response.json(nodes[Number(url.startsWith(urls[1]))]);
+    });
+    const { candidatesFor, agentCapabilities } = await import(
+      "../../apps/control-plane/src/modules/scheduling/registry.ts"
+    );
+    expect((await agentCapabilities())?.defaults).toHaveLength(2);
+    expect((await candidatesFor(plain)).map((n) => n.runtimeId)).toEqual([nodes[0].runtimeId]);
+    expect((await candidatesFor(sandbox)).map((n) => n.runtimeId)).toEqual([nodes[1].runtimeId]);
+    expect(await candidatesFor({ ...plain, sandbox: true })).toEqual([]);
+    offline = true;
+    expect(await candidatesFor(sandbox)).toEqual([]);
+    expect((await agentCapabilities(sandbox.ref))?.target).toBeNull();
+  },
+);

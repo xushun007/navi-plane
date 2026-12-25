@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { claude } from "../../apps/agent-server/src/harness/claude/claude.ts";
+import type { Publication } from "../../packages/protocol/src/internal.ts";
 import { messagesFixture } from "../fixtures/messages.ts";
 
 it("streams through the installed SDK and resumes its transcript against a local Messages fixture", async () => {
@@ -19,20 +20,25 @@ it("streams through the installed SDK and resumes its transcript against a local
       baseURL: `http://127.0.0.1:${address.port}`,
     };
     const sessionId = crypto.randomUUID();
-    async function turn(text: string, resume: string | null) {
+    async function turn(text: string, prior: Publication | null) {
       const stream = claude(
-        { sessionId, text, resume, target: { model: provider.model, ref: "a".repeat(64) } },
+        {
+          sessionId,
+          text,
+          ...(prior ?? { workspaceVersion: null, harnessState: null }),
+          target: { model: provider.model, ref: "a".repeat(64) },
+        },
         new AbortController(),
         provider,
       );
       const chunks: string[] = [];
       const timings = [];
-      let sdkId: string | null = null;
+      let publication: Publication | null = null;
       for await (const event of stream) {
         if (event.type === "delta") chunks.push(event.text);
         else if (event.type === "thinking" || event.type === "thinking.delta") timings.push(event);
         else if (event.type === "done") {
-          sdkId = event.sdkId;
+          publication = event.publication;
           expect(event.usage).toMatchObject({ input: 10, output: 2 });
         }
       }
@@ -42,12 +48,15 @@ it("streams through the installed SDK and resumes its transcript against a local
         { type: "thinking", timing: { durationMs: expect.any(Number) } },
       ]);
       expect(chunks).toEqual(["hello", " world"]);
-      if (!sdkId) throw new Error("Missing session id");
-      return sdkId;
+      if (!publication) throw new Error("Missing session id");
+      return publication;
     }
     const first = await turn("remember apple", null);
     const next = await turn("which fruit?", first);
-    expect(next).not.toBe(first);
+    expect(next.workspaceVersion).not.toBe(next.harnessState?.ref);
+    expect(next.workspaceVersion).not.toBe(first.workspaceVersion);
+    expect(first.workspaceVersion).not.toBe(first.harnessState?.ref);
+    expect(next.harnessState?.ref).not.toBe(first.harnessState?.ref);
     const second = requests.find((body) => body.includes("which fruit?"));
     expect(second).toContain("remember apple");
     expect(second).toContain("hello world");
@@ -58,7 +67,8 @@ it("streams through the installed SDK and resumes its transcript against a local
       {
         sessionId: crypto.randomUUID(),
         text: "file-request",
-        resume: null,
+        workspaceVersion: null,
+        harnessState: null,
         target: { model: provider.model, ref: "a".repeat(64) },
       },
       new AbortController(),

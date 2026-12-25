@@ -48,18 +48,25 @@ async function inspect(path: string, version: string, device: number) {
   const { ino } = await directory(path, device);
   const usage = await measure(path, device);
   const entries = await readdir(path);
-  if (entries.length !== 2 || !entries.includes("workspace") || !entries.includes(".claude"))
-    throw new Error("Unknown snapshot layout");
+  const marker = await check(join(path, ".navi-v1"), device);
+  if (!marker.isFile() || marker.size) throw new Error("Invalid snapshot marker");
   await directory(join(path, "workspace"), device);
+  if (entries.length === 2) return { version, ino, ...usage, transcript: null };
+  if (entries.length !== 3 || !entries.includes(".claude"))
+    throw new Error("Unknown snapshot layout");
   let parent = join(path, ".claude");
-  for (const name of ["projects", null, `${version}.jsonl`]) {
+  for (const name of ["projects", null]) {
     const names = await readdir(parent);
     if (names.length !== 1 || (name && names[0] !== name)) throw new Error("Unknown SDK layout");
     parent = join(parent, names[0]);
   }
-  const file = await check(parent, device);
+  const files = await readdir(parent);
+  const transcript = files[0]?.slice(0, -6);
+  if (files.length !== 1 || !files[0].endsWith(".jsonl") || !uuid(transcript))
+    throw new Error("Unknown transcript");
+  const file = await check(join(parent, files[0]), device);
   if (!file.isFile() || !file.size) throw new Error("Missing transcript");
-  return { version, ino, ...usage };
+  return { version, ino, ...usage, transcript };
 }
 
 async function inspectDraft(path: string, version: string, device: number) {
@@ -111,15 +118,17 @@ async function plan(
     // Submission and publication both lock this row. Read active Runs in a
     // separate statement after the lock, using a fresh READ COMMITTED snapshot.
     const [row] =
-      await tx`SELECT sdk_id,work_checkpoint,versioned_workspace FROM sessions WHERE id=${id}
+      await tx`SELECT workspace_version,harness_state,work_checkpoint FROM sessions WHERE id=${id}
       ${apply ? tx`FOR UPDATE SKIP LOCKED` : tx``}`;
-    const verified = row?.versioned_workspace && versions.some((v) => v.version === row.sdk_id);
+    const pointer = row?.workspace_version;
+    const transcript = row?.harness_state?.format === "claude-v1" ? row.harness_state.ref : null;
+    const verified = versions.some((v) => v.version === pointer && v.transcript === transcript);
     const hasDraft =
       row?.work_checkpoint && draftVersions.some((v) => v.version === row.work_checkpoint);
     if (
       !row ||
       (!verified && !hasDraft) ||
-      (row.versioned_workspace && !verified) ||
+      (row.workspace_version && !verified) ||
       (row.work_checkpoint && !hasDraft)
     )
       return { reason: "unverified", items: [] };
@@ -138,7 +147,7 @@ async function plan(
         return { reason: "changed", items: [] };
     }
     const select = (
-      all: typeof versions,
+      all: typeof draftVersions,
       pointer: string | null,
       kind: "checkpoint" | "snapshot",
     ) =>
@@ -149,7 +158,7 @@ async function plan(
         .filter((v) => v.newest < cutoff)
         .map((v) => ({ ...v, kind }));
     const candidates = [
-      ...(verified ? select(versions, row.sdk_id, "snapshot") : []),
+      ...(verified ? select(versions, pointer, "snapshot") : []),
       ...select(draftVersions, row.work_checkpoint, "checkpoint"),
     ];
     const items = [];

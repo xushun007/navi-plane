@@ -11,16 +11,18 @@
 ├── attempts/run-<随机后缀>/       本次 SDK 进程的 HOME
 │   ├── workspace/                当前工作目录（cwd）
 │   └── .claude/                  当前配置目录（CLAUDE_CONFIG_DIR）
-├── snapshots/<SDK 会话 UUID>/    一次执行生成的候选版本
+├── snapshots/<平台版本 UUID>/    一次执行生成的候选版本
+│   ├── .navi-v1                  新格式完成标记
 │   ├── workspace/                独立的工作文件
 │   └── .claude/projects/         该次原生会话记录
-├── workspace/                    升级前的工作文件
-└── .claude/                      升级前的 SDK 历史
+└── work-checkpoints/             已确认的 Bash 工作文件
 ```
 
-1. 控制面从 PostgreSQL 读取已提交的 `sessions.sdk_id` 和 `versioned_workspace`。Agent Server [创建本轮目录](../apps/agent-server/src/workspace/workspace.ts)，复制该版本的工作文件和指定的 SDK 会话记录。每轮使用新的绝对路径，工作文件应使用相对路径寻址。
+1. 新会话从空目录开始。续聊只加载带有空文件 `.navi-v1` 完成标记的指定快照。控制面从 PostgreSQL 读取工作区指针 `sessions.workspace_version` 和可空的 `sessions.harness_state`。Agent Server [创建本轮目录](../apps/agent-server/src/workspace/workspace.ts)，复制该版本的工作文件和指定的 SDK 会话记录。每轮使用新的绝对路径，工作文件应使用相对路径寻址。
 2. SDK 通过 `resume` 和 `forkSession` 续接。成功后，Agent Server 在独占创建的候选版本目录里再次复制工作文件和新会话记录，完成后才发出 `done`。工作文件优先采用文件系统写时复制，不支持时使用普通复制。禁止硬链接，旧进程持有的文件描述符仍指向其原始文件。
-3. 控制面在[成功事务](../apps/control-plane/src/infrastructure/postgres/store.ts)中检查 Run 状态、执行代次与数据库租约，同步提交产物、SDK 会话指针和版本标记。只有该指针指向的版本可用于续接 SDK。迟到结果即使生成了候选目录，也不能替换已提交版本。恢复不按目录时间或名称排序选择版本。
+3. 控制面在[成功事务](../apps/control-plane/src/infrastructure/postgres/store.ts)中检查 Run 状态、执行代次与数据库租约，同步提交产物、平台工作区版本和 Harness 恢复引用。只有数据库指定的版本可用于续接。迟到结果即使生成了候选目录，也不能替换已提交版本。恢复不按目录时间或名称排序选择版本。
+
+工作区模块只使用平台分配的 UUID 选择快照。内部执行协议的 `harnessState` 可以为空，也可以携带格式标识和不透明引用。无原生历史的实现仍可保存工作文件。[Claude 适配器](../apps/agent-server/src/harness/claude/workspace.ts) 只接受 `claude-v1` 并校验原生 UUID，其他格式不交给 SDK。恢复引用不写入公开事件或追踪元数据。
 
 ## Bash 工作草稿
 
@@ -30,7 +32,21 @@ Agent Server 在报告成功的 Bash 步骤时，将虚拟 `/work` 状态独立�
 
 ## 升级与恢复
 
-先停止全部旧实例并备份数据库和工作卷，再一起升级控制面与 Agent Server。不要混用新旧版本。[013.sql](../apps/control-plane/src/infrastructure/postgres/migrations/013.sql) 给旧会话设置 `versioned_workspace=false`。首次执行从旧目录复制工作文件和原生历史。成功提交后，后续执行只读取指定快照，旧目录保留用于核查。
+本次为[破坏性变更](../loop/ADR.md#adr-005)。旧库无法直接启动，新环境不会导入旧会话或快照。先排空任务，停止旧服务和维护脚本，配套备份数据库、工作卷及配置。保留旧环境，勿清空原目录或删除卷。
+
+**源码部署**　以本地开发脚本的 PostgreSQL 为例，选择未使用过的库名和目录。在同一终端执行以下命令。任一步失败时停止，核对名称和端口。
+
+```sh
+createdb -h 127.0.0.1 -p 55437 -U navi navi_workspace_v1 &&
+mkdir "$PWD/.local/sessions-v1" &&
+DATABASE_URL=postgres://navi@127.0.0.1:55437/navi_workspace_v1 NAVI_DATA_DIR="$PWD/.local/sessions-v1" pnpm dev:pool
+```
+
+后续启动沿用相同的两个环境变量，只运行最后一行。控制面启动时按 [001.sql](../apps/control-plane/src/infrastructure/postgres/migrations/001.sql) 初始化新库。所有 Agent Server 和维护命令必须使用同一个绝对路径。不要混用新旧服务。
+
+**Compose 部署**　先停止旧项目以释放端口。选择未使用过的项目名，例如运行 `docker compose -p navi-workspace-v1 up --build -d`，让 Compose 创建独立的数据库卷和工作卷。后续命令沿用该项目名。
+
+**回滚**　停止新服务，保留新库和工作卷，再用旧程序与原配置启动原来的数据库和配套工作卷。两套环境的数据彼此独立，回滚不会带回新环境中的操作。切换后刷新页面，从会话列表重新选择会话。
 
 如果已提交快照或其中的工作目录丢失，本轮会失败。请核对挂载和权限，从匹配的备份恢复数据库及工作卷。仅原生会话记录缺失时，仍可使用现有工作文件，并按[数据库上下文恢复逻辑](../apps/agent-server/src/harness/claude/context.ts)补充有限的对话历史。
 

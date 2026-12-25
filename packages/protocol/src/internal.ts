@@ -35,18 +35,36 @@ export const recoveryHistory = z.object({
   turns: z.array(historyTurn).max(contextWindow * 2),
 });
 export type RecoveryHistory = z.infer<typeof recoveryHistory>;
-export const execution = prompt.extend({
-  projectSource: z.array(artifact).min(1).max(5).optional(),
-  artifactSource: artifact.extend({ name: fileName.regex(/\.html$/i) }).optional(),
-  history: recoveryHistory.optional(),
-  runId: z.uuid().optional(),
-  runtimeId: z.uuid().optional(),
-  sessionId: z.uuid(),
-  target,
-  resume: z.uuid().nullable(),
-  workCheckpoint: z.uuid().optional(),
-  versionedWorkspace: z.boolean().optional(),
-});
+// Only the owning adapter interprets ref. It must never be used as a filesystem path.
+const harnessState = z
+  .strictObject({
+    format: z.string().regex(/^[a-z][a-z0-9.-]{0,63}$/),
+    ref: z
+      .string()
+      .min(1)
+      .max(1024)
+      .regex(/^[^\p{Cc}\p{Cs}]+$/u),
+  })
+  .nullable();
+const publication = z.strictObject({ workspaceVersion: z.uuid(), harnessState });
+export type Publication = z.infer<typeof publication>;
+export const execution = prompt
+  .extend({
+    projectSource: z.array(artifact).min(1).max(5).optional(),
+    artifactSource: artifact.extend({ name: fileName.regex(/\.html$/i) }).optional(),
+    history: recoveryHistory.optional(),
+    runId: z.uuid().optional(),
+    runtimeId: z.uuid().optional(),
+    sessionId: z.uuid(),
+    target,
+    workspaceVersion: z.uuid().nullable(),
+    harnessState,
+    workCheckpoint: z.uuid().optional(),
+  })
+  .refine(
+    (input) => !input.harnessState || input.workspaceVersion !== null,
+    "Missing workspace version",
+  );
 export type Execution = z.infer<typeof execution>;
 export const agentEvent = z.discriminatedUnion("type", [
   z.object({ type: z.literal("context"), context: contextReport }),
@@ -67,12 +85,14 @@ export const agentEvent = z.discriminatedUnion("type", [
     type: z.literal("done"),
     artifacts: z.array(artifact).max(5).optional(),
     usage: usage.optional(),
-    sdkId: z.uuid().nullable(),
+    publication: publication.nullable(),
   }),
 ]);
 export type AgentEvent = z.infer<typeof agentEvent>;
 
+export const executionProtocol = "workspace-v1";
 export const runtimeHealth = capabilities.extend({
+  executionProtocol: z.literal(executionProtocol),
   project: traceRef.shape.project.optional(),
   runtimeId: z.uuid(),
   capacity: z.number().int().min(1).max(64),

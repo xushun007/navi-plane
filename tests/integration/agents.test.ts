@@ -52,6 +52,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
               AGENT_PORT: String(port),
               AGENT_TOKEN: token,
               NAVI_AGENTS: JSON.stringify([agent]),
+              NAVI_DEFAULT_SANDBOX: String(i === 1),
               MODEL_NAME: "default-model",
               MODEL_API_KEY: "fixture-only",
               MODEL_BASE_URL: baseURL,
@@ -78,7 +79,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         const nodes = await probe();
         const response = await app.inject("/v1/capabilities");
         expect(response.body).not.toMatch(secrets);
-        const { target, agents } = capabilities.parse(response.json());
+        const { target, agents, defaults } = capabilities.parse(response.json());
         expect(target?.model).toBe("default-model");
         if (agents?.length !== 2) throw new Error("Missing agents");
         expect(agents[0].ref).not.toBe(agents[1].ref);
@@ -153,6 +154,31 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
           }
           if (i === 0) expect(raw).not.toContain("mcp__navi__save_file");
           else expect(raw).toContain("mcp__navi__save_file");
+        }
+        if (defaults?.length !== 2) throw new Error("Missing default variants");
+        for (const [i, model] of defaults.entries()) {
+          const text = `default-check-${i}`;
+          const result = run.parse(
+            (
+              await app.inject({
+                method: "POST",
+                url: "/v1/runs",
+                headers: { "idempotency-key": randomUUID() },
+                payload: { ref: model.ref, text },
+              })
+            ).json(),
+          );
+          const lease = await store.claim(result.id);
+          if (!lease) throw new Error("Missing lease");
+          expect((await store.loadInput(lease))?.target).toEqual(model);
+          await execute(lease, app.log);
+          const completed = run
+            .array()
+            .parse((await app.inject(`/v1/sessions/${result.sessionId}/runs`)).json())[0];
+          expect(completed).toMatchObject({ status: "SUCCEEDED", runtimeId: nodes[i]?.runtimeId });
+          const request = requests.find((raw) => raw.includes(text));
+          expect(request).toBeDefined();
+          expect(request?.includes("mcp__shell__bash")).toBe(i === 1);
         }
         // Stop after the control plane has acknowledged the write, before publishing.
         const start = async (text: string, id?: string) => {

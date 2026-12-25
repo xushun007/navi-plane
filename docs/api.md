@@ -86,7 +86,7 @@ curl -N "$base/runs/$run_id/events"
 curl -N "$base/runs/$run_id/events" -H 'Last-Event-ID: 1'
 ```
 
-每次递增 Run 序号时，PostgreSQL 触发器在同一事务内追加一条 run_events 记录。事件与 Run 同生命周期。新 Run 从序号 0 开始，升级前的历史 Run 仅有一条原序号快照，无法恢复当时的逐字输出。
+每次递增 Run 序号时，PostgreSQL 触发器在同一事务内追加一条 run_events 记录。事件与 Run 同生命周期。新 Run 从序号 0 开始。
 
 - 首次订阅可传 `?after=序号`，只读取严格大于该值的事件。省略时从首条可用事件开始。浏览器重连发送的 `Last-Event-ID` 优先。游标超过最新序号返回 400，已读到终态且没有新事件时返回 204。
 - 每帧的 `id` 等于数据中的 `sequence`。JSON 包含 `runId` 和 `type`。`run.created`、`run.finished` 和 `run.snapshot` 携带完整 Run。派发、正文、思考和工具更新分别使用 `run.started`、`message.delta`、`thinking.timing`、`thinking.delta` 和 `tool.updated`。外部旧客户端需按共享协议升级。

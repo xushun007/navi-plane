@@ -151,11 +151,11 @@ export async function execute(lease: Lease, logger: FastifyBaseLogger) {
         continue;
       }
       if (event.type === "done") {
-        if (!hasAnswer || Boolean(event.sdkId) !== Boolean(input.target))
+        if (!hasAnswer || Boolean(event.publication) !== Boolean(input.target))
           throw new Error("Invalid completion");
         deadlines.stop();
         stage = "commit";
-        if (await succeed(lease, event.sdkId, event.usage, event.artifacts))
+        if (await succeed(lease, event.publication, event.usage, event.artifacts))
           log.info({ usage: event.usage }, "run.succeeded");
         return;
       }

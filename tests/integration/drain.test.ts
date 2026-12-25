@@ -64,7 +64,8 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
           sessionId: crypto.randomUUID(),
           runtimeId,
           target: null,
-          resume: null,
+          workspaceVersion: null,
+          harnessState: null,
           text: "hello",
         }),
       });

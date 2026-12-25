@@ -192,7 +192,6 @@ function startRun(input: Execution, capture: boolean, log: TraceLogger) {
           case "done": {
             status = "success";
             if (generation && calls === 1 && event.usage) recordUsage(event.usage);
-            if (event.sdkId) root.update({ metadata: { ...metadata, sdkSessionId: event.sdkId } });
             break;
           }
         }

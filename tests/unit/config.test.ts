@@ -47,9 +47,8 @@ it("versions normalized agent definitions and resolves only trusted tools", () =
   expect(rotated.capabilities).toEqual(initial.capabilities);
   expect(rotated.resolve(profile)?.key).toBe("rotated");
   expect(
-    initial.resolve({ ...profile, agent: { ...profile.agent, tools: ["save_file"] } })?.agent
-      ?.tools,
-  ).toEqual([]);
+    initial.resolve({ ...profile, agent: { ...profile.agent, tools: ["save_file"] } }),
+  ).toBeNull();
   for (const update of [
     { instructions: "changed" },
     { model: "different" },
@@ -89,7 +88,10 @@ it("only enables the general sandbox from server policy and respects restricted 
   expect(target.sandbox).toBe(true);
   expect(restricted.resolve(target)?.sandbox).toBe(true);
   expect(restricted.resolve(restricted.capabilities.agents[0])?.sandbox).toBeUndefined();
-  expect(loadRegistry(env).resolve(target)?.sandbox).toBeUndefined();
+  const plain = loadRegistry(env);
+  expect(plain.resolve(target)).toBeNull();
+  expect(plain.capabilities.target?.ref).not.toBe(target.ref);
+  expect(restricted.resolve({ ...target, sandbox: false })).toBeNull();
 });
 
 it("sets reasoning effort for default and named agents without changing the session target", () => {

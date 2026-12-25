@@ -18,9 +18,9 @@ import {
 import { projectNames, projectTools } from "../../tools/project-tools.ts";
 import { reviewName, reviewServer } from "../../tools/review.ts";
 import { transfers } from "../../tools/tool-progress.ts";
-import { prepareWorkspace } from "../../workspace/workspace.ts";
 import { resolveContext } from "./context.ts";
 import { modelUsage, summarize } from "./usage.ts";
+import { prepareClaudeWorkspace } from "./workspace.ts";
 
 async function* withAttachments(
   text: string,
@@ -51,7 +51,7 @@ export async function* claude(
   observer?: ModelObserver,
 ): AsyncGenerator<AgentEvent> {
   if (!provider.key) throw new Error("Missing API key");
-  const attempt = await prepareWorkspace(input, abortController.signal);
+  const attempt = await prepareClaudeWorkspace(input, abortController.signal);
   try {
     yield* runAttempt(attempt, input, abortController, provider, documents, observer);
   } finally {
@@ -60,7 +60,7 @@ export async function* claude(
 }
 
 async function* runAttempt(
-  attempt: Awaited<ReturnType<typeof prepareWorkspace>>,
+  attempt: Awaited<ReturnType<typeof prepareClaudeWorkspace>>,
   input: Execution,
   abortController: AbortController,
   provider: Provider,
@@ -314,11 +314,11 @@ async function* runAttempt(
           throw new Error("Claude request failed");
         if (!hasOutput && message.result) yield { type: "delta", text: message.result };
         if (!hasOutput && !message.result) throw new Error("Empty response");
-        await attempt.snapshot(message.session_id);
+        const publication = await attempt.snapshot(message.session_id);
         yield {
           type: "done",
           artifacts: project?.changes() ?? storage?.files ?? [],
-          sdkId: message.session_id,
+          publication,
           usage: summarize(message.usage, provider.pricing),
         };
         return;

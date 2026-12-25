@@ -40,7 +40,7 @@ export async function* fake(
       type: "delta",
       text: `已处理 ${documents.length} 个附件。离线模式仅提取文本，可下载下方文件查看。`,
     };
-    yield { type: "done", sdkId: null, artifacts: [{ name, content }] };
+    yield { type: "done", publication: null, artifacts: [{ name, content }] };
     return;
   }
   const id = randomUUID();
@@ -56,5 +56,5 @@ export async function* fake(
     await wait(95, undefined, { signal });
     yield { type: "delta", text: chars.slice(i, i + size).join("") };
   }
-  yield { type: "done", sdkId: null };
+  yield { type: "done", publication: null };
 }

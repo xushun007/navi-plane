@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { runEvent } from "@navi/protocol/events";
-import { answerPreview, contextWindow, execution } from "@navi/protocol/internal";
+import { answerPreview, contextWindow, execution, type Publication } from "@navi/protocol/internal";
 import type { Artifact, ArtifactRef, FileInfo, Step, Upload } from "@navi/protocol/public";
 import {
   artifactRef,
@@ -30,28 +30,8 @@ const client = postgres(process.env.DATABASE_URL || "postgres://navi@127.0.0.1:5
 const db = drizzle(client);
 await client.begin(async (tx) => {
   await tx`SELECT pg_advisory_xact_lock(4311006)`;
-  for (const file of [
-    "001.sql",
-    "002.sql",
-    "003.sql",
-    "004.sql",
-    "005.sql",
-    "006.sql",
-    "007.sql",
-    "008.sql",
-    "009.sql",
-    "010.sql",
-    "011.sql",
-    "012.sql",
-    "013.sql",
-    "014.sql",
-    "015.sql",
-    "016.sql",
-    "017.sql",
-    "018.sql",
-    "019.sql",
-  ])
-    await tx.unsafe(await readFile(new URL(`./migrations/${file}`, import.meta.url), "utf8"));
+  const schema = new URL("./migrations/001.sql", import.meta.url);
+  await tx.unsafe(await readFile(schema, "utf8"));
 });
 export const closeStore = () => client.end();
 const now = sql`extract(epoch from clock_timestamp())*1000`;
@@ -104,7 +84,7 @@ async function contextFor(sessionId: string) {
 
 export async function loadInput(lease: Lease) {
   const [row] =
-    await db.execute(sql`SELECT r.*,s.target,s.sdk_id,s.work_checkpoint,s.versioned_workspace,s.tenant_id,s.owner_id FROM
+    await db.execute(sql`SELECT r.*,s.target,s.workspace_version,s.harness_state,s.work_checkpoint,s.tenant_id,s.owner_id FROM
  (SELECT * FROM runs WHERE ${owned(lease)} AND NOT dispatched) r
  JOIN sessions s ON s.id=r."sessionId"`);
   if (!row) return;
@@ -163,9 +143,9 @@ export async function loadInput(lease: Lease) {
     text: data.text,
     files,
     target: row.target,
-    resume: row.sdk_id,
+    workspaceVersion: row.workspace_version,
+    harnessState: row.harness_state,
     workCheckpoint: row.work_checkpoint ?? undefined,
-    versionedWorkspace: row.versioned_workspace,
     history: row.target ? await contextFor(data.sessionId) : undefined,
   });
 }
@@ -408,7 +388,7 @@ export const submit = (
 
 export async function succeed(
   lease: Lease,
-  sdkId: string | null,
+  publication: Publication | null,
   usage?: Usage,
   artifacts: Artifact[] = [],
 ) {
@@ -453,12 +433,15 @@ export async function succeed(
     if (completed) await insertFiles(tx, lease.id, outputs);
     if (completed && revision)
       await insertRevision(tx, revision.original, revision.version, revision.file);
-    if (completed && sdkId) {
+    if (completed && publication) {
       await tx.execute(
-        sql`UPDATE sessions SET sdk_id=${sdkId},versioned_workspace=true,work_checkpoint=NULL WHERE id=${completed.sessionId}`,
+        sql`UPDATE sessions SET workspace_version=${publication.workspaceVersion},
+        harness_state=${publication.harnessState ? JSON.stringify(publication.harnessState) : null}::jsonb,
+        work_checkpoint=NULL WHERE id=${completed.sessionId}`,
       );
       // The unique active Run and transaction fence publication together.
-      await tx.execute(sql`UPDATE runs SET context_handled=true
+      if (publication.harnessState)
+        await tx.execute(sql`UPDATE runs SET context_handled=true
         WHERE "sessionId"=${completed.sessionId} AND status IN ('INTERRUPTED','FAILED','CANCELLED')
         AND NOT context_handled`);
     }

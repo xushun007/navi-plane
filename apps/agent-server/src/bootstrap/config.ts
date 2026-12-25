@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { parseEnv } from "node:util";
-import { type AgentTarget, agentProfile, type Target } from "@navi/protocol/public";
+import { type AgentTarget, agentProfile, matchesTarget, type Target } from "@navi/protocol/public";
 import { z } from "zod";
 import { rates } from "../harness/claude/usage.ts";
 
@@ -75,7 +75,7 @@ export function describe(provider: Provider | null) {
     model,
     ...(provider.sandbox ? { sandbox: true } : {}),
     ref: createHash("sha256")
-      .update(JSON.stringify([baseURL, model]))
+      .update(JSON.stringify(["default-v1", baseURL, model, Boolean(provider.sandbox)]))
       .digest("hex"),
   };
 }
@@ -129,9 +129,8 @@ export function loadRegistry(env: NodeJS.ProcessEnv = environment()) {
     capabilities: { target, agents },
     resolve(requested: NonNullable<Target>) {
       const active = providers.get(requested.ref);
-      return active && active.model === requested.model && active.agent?.id === requested.agent?.id
-        ? active
-        : null;
+      const declared = requested.agent ? agents.find((a) => a.ref === requested.ref) : target;
+      return active && declared && matchesTarget(requested, declared) ? active : null;
     },
   };
 }
