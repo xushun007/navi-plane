@@ -69,7 +69,7 @@
 - 位置: terminal.ts、terminal-e2b.ts、sandbox.ts
 - 问题: 停止异常被转为 closed，控制面可能放行另一写入者。
 - 验收: 停止未确认时不保存最终检查点、不发送 closed，拒绝失租帧，确认释放前不得接管。
-- 验证: fix(lp-021)，PTY 故障注入、真实 WebSocket 与隔离 PostgreSQL 回归、浏览器异常提示通过。未连接真实云 PTY。
+- 验证: 29be2a9，PTY 故障注入、真实 WebSocket 与隔离 PostgreSQL 回归、浏览器异常提示通过。未连接真实云 PTY。
 
 ### LP-020 Run 异常结束后可能复用仍有写入的沙箱
 - 状态: FIXED
