@@ -26,17 +26,40 @@ export function messagesFixture(beforeReply?: (index: number) => Promise<void>) 
       },
     });
     if (beforeReply) await beforeReply(requests.length - 1);
+    const planCall = raw.includes("plan-regression")
+      ? [false, true]
+          .map((done) => ({
+            id: done ? "toolu_plan_done" : "toolu_plan_start",
+            name: "TodoWrite",
+            input: {
+              todos: [
+                {
+                  content: "检查数据",
+                  status: done ? "completed" : "in_progress",
+                  activeForm: "private-form",
+                },
+                {
+                  content: "验证结果",
+                  status: done ? "completed" : "pending",
+                  activeForm: "验证中",
+                },
+              ],
+            },
+          }))
+          .find((tool) => !raw.includes(tool.id))
+      : undefined;
     const projectCall = raw.includes("project-edit-regression")
       ? [
-          { id: "toolu_project_list", name: "list_files", input: {} },
-          { id: "toolu_project_read", name: "read_file", input: { name: "App.tsx" } },
+          { id: "toolu_project_list", name: "mcp__project__list_files", input: {} },
+          { id: "toolu_project_read", name: "mcp__project__read_file", input: { name: "App.tsx" } },
           {
             id: "toolu_project_edit",
-            name: "edit_file",
+            name: "mcp__project__edit_file",
             input: { name: "App.tsx", old_string: "light", new_string: "dark" },
           },
         ].find((tool) => !raw.includes(tool.id))
       : undefined;
+    const scripted = planCall ?? projectCall;
     const revising = raw.includes("html-revision-request");
     const shell =
       !raw.includes("restore-file-request") &&
@@ -44,23 +67,20 @@ export function messagesFixture(beforeReply?: (index: number) => Promise<void>) 
       !raw.includes("toolu_bash");
     const review = raw.includes("review-record-request");
     const toolId =
-      projectCall?.id ??
+      scripted?.id ??
       (review ? "toolu_review" : shell ? "toolu_bash" : revising ? "toolu_002" : "toolu_001");
-    if (
-      (projectCall || review || revising || raw.includes("file-request")) &&
-      !raw.includes(toolId)
-    ) {
+    if ((scripted || review || revising || raw.includes("file-request")) && !raw.includes(toolId)) {
       event("content_block_start", {
         index: 0,
         content_block: {
           type: "tool_use",
-          name: projectCall
-            ? `mcp__project__${projectCall.name}`
-            : review
+          name:
+            scripted?.name ??
+            (review
               ? "mcp__history__review_run"
               : shell
                 ? "mcp__shell__bash"
-                : "mcp__navi__save_file",
+                : "mcp__navi__save_file"),
           id: toolId,
           input: {},
         },
@@ -70,7 +90,7 @@ export function messagesFixture(beforeReply?: (index: number) => Promise<void>) 
         delta: {
           type: "input_json_delta",
           partial_json: JSON.stringify(
-            projectCall?.input ??
+            scripted?.input ??
               (review
                 ? { turn: 4 }
                 : shell
