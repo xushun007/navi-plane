@@ -1,0 +1,72 @@
+.change-review {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+  color: #243553;
+  background: white;
+}
+.change-review-tools {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 9px 12px;
+  font-size: 13px;
+  border-bottom: 1px solid var(--line, #dde3ed);
+  flex-wrap: wrap;
+}
+.change-review-tools span {
+  margin-right: auto;
+}
+:where(.change-review) button:disabled {
+  opacity: 0.56;
+  cursor: default;
+}
+.change-review-tools button,
+.change-review .cm-deletedChunk .cm-chunkButtons button {
+  font:
+    500 13px / 1.5 system-ui,
+    sans-serif;
+  padding: 4px 10px;
+  border: 1px solid #d6dfed;
+  color: #304865;
+  background: white;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.change-review button:hover:enabled {
+  filter: brightness(0.94);
+}
+.change-review-source {
+  flex: 1;
+  min-height: 0;
+  text-align: left;
+}
+.change-review-source .cm-editor {
+  height: 100%;
+  font-size: 13px;
+}
+.change-review-source .cm-scroller {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  line-height: 1.65;
+  overflow: auto;
+}
+.change-review .cm-deletedChunk .cm-chunkButtons {
+  position: static;
+  display: flex;
+  gap: 4px;
+  padding: 4px 0;
+}
+.change-review .cm-deletedChunk .cm-chunkButtons button[name="accept"] {
+  border-color: #a9dec8;
+  background: #ecfdf5;
+  color: #066449;
+}
+.change-review .cm-deletedChunk .cm-chunkButtons button[name="reject"] {
+  border-color: #efbdc1;
+  background: #fff6f6;
+  color: #9d222a;
+}
