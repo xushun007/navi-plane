@@ -14,7 +14,7 @@ import { reviewName, reviewServer } from "../../tools/review.ts";
 import { transfers } from "../../tools/tool-progress.ts";
 import { prepareWorkspace } from "../../workspace/workspace.ts";
 import { resolveContext } from "./context.ts";
-import { summarize } from "./usage.ts";
+import { modelUsage, summarize } from "./usage.ts";
 
 async function* withAttachments(
   text: string,
@@ -179,7 +179,7 @@ async function* runAttempt(
       ...(resume ? { resume, forkSession: true } : {}),
     },
   });
-  let counts: Parameters<typeof summarize>[0] | undefined;
+  const meter = modelUsage(provider.pricing);
   let hasOutput = false;
   let thinkingStart: number | undefined;
   let thinkingMs = 0;
@@ -224,7 +224,7 @@ async function* runAttempt(
       if (message.type === "stream_event") {
         const event = message.event;
         if (event.type === "message_start") {
-          counts = event.message.usage;
+          meter.start(event.message.id, event.message.usage);
           observer?.model?.(event.message.model || provider.model);
         }
         if (
@@ -245,25 +245,16 @@ async function* runAttempt(
         ) {
           yield { type: "tool.progress" };
         }
-        if (event.type === "message_delta" && counts) {
-          const u = event.usage;
-          counts = {
-            input_tokens: u.input_tokens ?? counts.input_tokens,
-            output_tokens: u.output_tokens,
-            cache_read_input_tokens: u.cache_read_input_tokens ?? counts.cache_read_input_tokens,
-            cache_creation_input_tokens:
-              u.cache_creation_input_tokens ?? counts.cache_creation_input_tokens,
-          };
-        }
-        if (event.type === "message_stop" && counts) {
-          const usage = summarize(counts, provider.pricing);
-          observer?.complete?.(usage);
-          const lastInputTokens = usage.input + usage.read + usage.write;
-          if (report.lastInputTokens !== lastInputTokens) {
-            report = { ...report, lastInputTokens };
+        if (event.type === "message_delta") meter.delta(event.usage, event.delta.stop_reason);
+        if (event.type === "message_stop") {
+          const completed = meter.stop();
+          if (completed) {
+            const { usage, modelProgress } = completed;
+            observer?.complete?.(usage);
+            const lastInputTokens = usage.input + usage.read + usage.write;
+            report = { ...report, lastInputTokens, modelProgress };
             yield { type: "context", context: report };
           }
-          counts = undefined;
         }
         if (event.type === "content_block_start" && event.content_block.type === "thinking") {
           thinkingIndex = event.index;
