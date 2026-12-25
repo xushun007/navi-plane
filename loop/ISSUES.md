@@ -121,11 +121,11 @@
 - 验证: e593c81，隔离 PostgreSQL 中强制交错实际 succeed 和 submit，修复前阻塞在会话时已持有 Run 锁，修复后可锁 Run 且发布成功。30 项数据库和 SDK 集成测试通过，含过期租约、取消、检查点、HTML 版本冲突。2026-12-25 增量复核 succeed 目标路径通过；updateSteps 检查点路径的同类遗留问题另记 LP-018，不能据此认定所有发布路径均已安全。
 
 ### LP-018 检查点发布与并发提交锁顺序相反
-- 状态: OPEN
+- 状态: FIXED
 - 位置: `apps/control-plane/src/store.ts`（updateSteps 的 checkpoint 分支、submit）、`leases.test.ts`
 - 问题: 检查点 CTE 先更新 Run，再更新 Session；同会话提交先锁 Session，再插入受 one_active 唯一索引约束的 Run。交错时提交等待检查点更新的 Run 事务，检查点又等待 Session，形成死锁。可能导致提交失败或检查点与步骤回滚、Run 中断。这是 LP-017 的同类遗留路径，并非本轮增量新引入。
 - 验收: 检查点发布统一采用 Session → Run 锁顺序，最终写入仍校验 owned(lease)，步骤与检查点保持原子发布。在隔离 PostgreSQL 强制交错实际 updateSteps(checkpoint) 与同 Session 提交，无 40P01，提交正常接受或返回 SESSION_BUSY；回归取消、过期租约、旧 fence、工作文件恢复及 succeed。
-- 验证: 2026-12-25，`8d59ee9` 静态核查发现反向锁序，独立测试库以同构 CTE SQL 强制交错复现 40P01。5 文件 / 19 项现有数据库测试通过，但未覆盖此交错；尚未用实际 updateSteps 与 submit 自动化复现。同步时 `29f7d6e` 的该分支仍为 Run → Session，未修复。
+- 验证: fix(lp-018)，隔离 PostgreSQL 强制交错 updateSteps、succeed 与 submit，修复前 Run 可锁行数 0，修复后 1。Lint、类型检查、121 项单测及全新隔离库 35 项集成测试通过。
 
 ## P2 — 边界与工程收尾
 

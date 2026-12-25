@@ -287,9 +287,18 @@ export async function updateSteps(lease: Lease, steps: Step[], checkpoint?: stri
     await db.execute(update);
     return;
   }
-  // A stale writer cannot publish a draft after cancellation or lease loss.
-  await db.execute(sql`WITH changed AS (${update} RETURNING "sessionId")
-    UPDATE sessions SET work_checkpoint=${checkpoint} FROM changed WHERE sessions.id=changed."sessionId"`);
+  await db.transaction(async (tx) => {
+    // Match submit and succeed. Recheck ownership after waiting for the session.
+    const [session] = await tx.execute(sql`SELECT s.id FROM sessions s JOIN
+      (SELECT "sessionId" FROM runs WHERE ${owned(lease)}) r ON s.id=r."sessionId"
+      FOR UPDATE OF s`);
+    if (!session) return;
+    const [changed] = await tx.execute(sql`${update} RETURNING "sessionId"`);
+    if (changed)
+      await tx.execute(
+        sql`UPDATE sessions SET work_checkpoint=${checkpoint} WHERE id=${changed.sessionId}`,
+      );
+  });
 }
 export async function receipt(actor: Principal, key: string, sessionId?: string) {
   const scope = sessionId ? sql`s.id=${sessionId}` : sql`s.creation_key=${key}`;
