@@ -7,6 +7,7 @@ import {
   executionProtocol,
   previewLookup,
   sandboxRequest,
+  serviceRequest,
 } from "@navi/protocol/internal";
 import { serviceLogger } from "@navi/protocol/logging";
 import { bodyLimit, steerInput, traceRef } from "@navi/protocol/public";
@@ -19,6 +20,7 @@ import { SteeringInbox } from "./execution/steering.ts";
 import { initTracing } from "./observability/tracing.ts";
 import { manageE2B } from "./sandbox/e2b.ts";
 import { lookupPreview, previewSocket } from "./sandbox/preview.ts";
+import { manageService } from "./sandbox/services.ts";
 import { terminalSession } from "./sandbox/terminal.ts";
 import { workspaceHandler } from "./workspace/api.ts";
 
@@ -77,6 +79,14 @@ app.post("/preview", async (req, reply) => {
   const config = loadRegistry().resolve(parsed.data.target)?.cloud;
   if (!config) return reply.code(404).send();
   return lookupPreview(config, parsed.data);
+});
+app.post("/services", async (req, reply) => {
+  reply.header("Cache-Control", "no-store");
+  const parsed = serviceRequest.safeParse(req.body);
+  if (!parsed.success) return reply.code(400).send();
+  const config = loadRegistry().resolve(parsed.data.target)?.cloud;
+  if (!config) return reply.code(404).send();
+  return manageService(config, parsed.data);
 });
 app.post("/sandbox", async (req, reply) => {
   const parsed = sandboxRequest.safeParse(req.body);

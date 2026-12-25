@@ -14,6 +14,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "../../shared/ui/Button";
 import { TerminalDialog } from "../terminal/TerminalDialog";
+import { Services } from "./Services";
 import { useSandbox } from "./useSandbox";
 import "./sandbox.css";
 
@@ -119,6 +120,7 @@ function SandboxPanel({
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const { resource, error, pending, load } = useSandbox(sessionId);
+  const [services, showServices] = useState(false);
   const [confirming, confirm] = useState<string>();
   useEffect(() => {
     const node = dialog.current;
@@ -147,6 +149,23 @@ function SandboxPanel({
           <X size={18} />
         </Button>
       </div>
+      {resource?.state === "running" && id && (
+        <div className="service-tabs">
+          <Button variant="ghost" aria-pressed={!services} onClick={() => showServices(false)}>
+            概览
+          </Button>
+          <Button
+            variant="ghost"
+            aria-pressed={services}
+            onClick={() => {
+              confirm(undefined);
+              showServices(true);
+            }}
+          >
+            服务
+          </Button>
+        </div>
+      )}
       {error && (
         <div role="alert">
           {error}{" "}
@@ -156,87 +175,91 @@ function SandboxPanel({
         </div>
       )}
       {!resource && !error && <p role="status">正在读取云沙箱…</p>}
-      {resource && (
-        <>
-          <div
-            className="sandbox-state"
-            data-state={error ? "unknown" : resource.state}
-            role="status"
-          >
-            {error ? "状态待核实" : states[resource.state]}
-          </div>
-          {resource.state === "empty" ? (
-            <p>本会话首次调用 Bash 时会创建云沙箱。</p>
-          ) : (
-            <Details resource={resource} />
-          )}
-          {resource.state === "released" && (
-            <p>下次执行 Bash 时，将从已保存的工作区文件创建新沙箱。</p>
-          )}
-          {resource.state === "unknown" && <p>未能确认实例状态，请稍后刷新。</p>}
-          {resource.state !== "released" && (
-            <p>
-              空闲 {duration(resource.idleSeconds)} 后休眠，连续{" "}
-              {duration(resource.retentionSeconds)} 未使用将释放。
-            </p>
-          )}
-          {paused && !error && <p>下次执行 Bash 时会自动唤醒。休眠期间可能产生存储费用。</p>}
-          {busy && <p>会话或沙箱正忙，完成后可管理资源。</p>}
-          {id &&
-            (paused || resource.state === "running") &&
-            (confirming === id && !busy && !error ? (
-              <section className="sandbox-confirm" aria-label="销毁确认">
-                <strong>确定销毁此沙箱？</strong>
-                <p>将停止所有进程并丢弃临时文件和依赖。已保存的工作区文件仍会保留。</p>
+      {services && resource?.state === "running" && id ? (
+        <Services key={id} session={sessionId} id={id} locked={!!busy || !!error} close={close} />
+      ) : (
+        resource && (
+          <>
+            <div
+              className="sandbox-state"
+              data-state={error ? "unknown" : resource.state}
+              role="status"
+            >
+              {error ? "状态待核实" : states[resource.state]}
+            </div>
+            {resource.state === "empty" ? (
+              <p>本会话首次调用 Bash 时会创建云沙箱。</p>
+            ) : (
+              <Details resource={resource} />
+            )}
+            {resource.state === "released" && (
+              <p>下次执行 Bash 时，将从已保存的工作区文件创建新沙箱。</p>
+            )}
+            {resource.state === "unknown" && <p>未能确认实例状态，请稍后刷新。</p>}
+            {resource.state !== "released" && (
+              <p>
+                空闲 {duration(resource.idleSeconds)} 后休眠，连续{" "}
+                {duration(resource.retentionSeconds)} 未使用将释放。
+              </p>
+            )}
+            {paused && !error && <p>下次执行 Bash 时会自动唤醒。休眠期间可能产生存储费用。</p>}
+            {busy && <p>会话或沙箱正忙，完成后可管理资源。</p>}
+            {id &&
+              (paused || resource.state === "running") &&
+              (confirming === id && !busy && !error ? (
+                <section className="sandbox-confirm" aria-label="销毁确认">
+                  <strong>确定销毁此沙箱？</strong>
+                  <p>将停止所有进程并丢弃临时文件和依赖。已保存的工作区文件仍会保留。</p>
+                  <div className="sandbox-actions">
+                    <Button variant="ghost" disabled={!!pending} onClick={() => confirm(undefined)}>
+                      取消
+                    </Button>
+                    <Button
+                      className="sandbox-danger"
+                      disabled={locked}
+                      onClick={() => {
+                        confirm(undefined);
+                        void load({ action: "destroy", id });
+                      }}
+                    >
+                      确认销毁
+                    </Button>
+                  </div>
+                </section>
+              ) : (
                 <div className="sandbox-actions">
-                  <Button variant="ghost" disabled={!!pending} onClick={() => confirm(undefined)}>
-                    取消
-                  </Button>
                   <Button
-                    className="sandbox-danger"
+                    variant="ghost"
+                    className="sandbox-delete"
                     disabled={locked}
-                    onClick={() => {
-                      confirm(undefined);
-                      void load({ action: "destroy", id });
-                    }}
+                    onClick={() => confirm(id)}
                   >
-                    确认销毁
+                    <Trash2 size={15} />
+                    {pending === "destroy" ? "销毁中…" : "销毁"}
+                  </Button>
+                  {!paused && (
+                    <Button variant="ghost" disabled={locked} onClick={() => connect(id)}>
+                      <SquareTerminal size={15} />
+                      打开终端
+                    </Button>
+                  )}
+                  <Button
+                    disabled={locked}
+                    onClick={() => load({ action: paused ? "resume" : "pause", id })}
+                  >
+                    {paused ? <Play size={15} /> : <Pause size={15} />}
+                    {pending === "pause"
+                      ? "休眠中…"
+                      : pending === "resume"
+                        ? "唤醒中…"
+                        : paused
+                          ? "唤醒"
+                          : "休眠"}
                   </Button>
                 </div>
-              </section>
-            ) : (
-              <div className="sandbox-actions">
-                <Button
-                  variant="ghost"
-                  className="sandbox-delete"
-                  disabled={locked}
-                  onClick={() => confirm(id)}
-                >
-                  <Trash2 size={15} />
-                  {pending === "destroy" ? "销毁中…" : "销毁"}
-                </Button>
-                {!paused && (
-                  <Button variant="ghost" disabled={locked} onClick={() => connect(id)}>
-                    <SquareTerminal size={15} />
-                    打开终端
-                  </Button>
-                )}
-                <Button
-                  disabled={locked}
-                  onClick={() => load({ action: paused ? "resume" : "pause", id })}
-                >
-                  {paused ? <Play size={15} /> : <Pause size={15} />}
-                  {pending === "pause"
-                    ? "休眠中…"
-                    : pending === "resume"
-                      ? "唤醒中…"
-                      : paused
-                        ? "唤醒"
-                        : "休眠"}
-                </Button>
-              </div>
-            ))}
-        </>
+              ))}
+          </>
+        )
       )}
     </dialog>
   );

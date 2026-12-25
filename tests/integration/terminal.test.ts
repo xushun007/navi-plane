@@ -51,7 +51,13 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
     const checkpoints: string[] = [];
     let unavailable = false;
     let failSave = false;
+    let serviceCalls = 0;
     const server = createServer((req, res) => {
+      if (req.url === "/services" && req.headers.authorization === `Bearer ${token}`) {
+        serviceCalls++;
+        if (serviceCalls === 1) return res.end(JSON.stringify({ state: "stopped" }));
+        return res.writeHead(502).end();
+      }
       if (req.headers.authorization !== `Bearer ${token}` || req.url !== "/capabilities")
         return res.writeHead(403).end();
       res.end(
@@ -218,7 +224,26 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       await connect().wait("error");
       const lease = await store.claim(submitted.data.id);
       if (!lease) throw Error("Run missing");
+      const stop = { action: "stop", id: sandbox.id, port: 5173, revision: "a".repeat(64) };
+      const service = (index: number, payload: object) =>
+        app.inject({
+          url: `/v1/sessions/${id}/sandbox/services`,
+          method: "POST",
+          headers: { authorization: authorization(index) },
+          payload,
+        });
+      expect((await service(0, stop)).statusCode).toBe(409);
       await store.finish(lease, "INTERRUPTED");
+      expect((await service(1, stop)).statusCode).toBe(404);
+      expect((await service(0, { ...stop, id: "replacement" })).statusCode).toBe(409);
+      expect((await service(0, { ...stop, command: "echo invalid" })).statusCode).toBe(400);
+      expect(serviceCalls).toBe(0);
+      expect((await service(0, stop)).json()).toEqual({ state: "stopped" });
+      expect((await readSandbox(owner, id))?.busy).toBe(false);
+      expect((await service(0, stop)).json()).toEqual({ state: "unknown" });
+      expect(serviceCalls).toBe(2);
+      expect(await submit()).toBe("SESSION_BUSY");
+      await expire();
     } finally {
       for (const client of ws.clients) client.terminate();
       ws.close();

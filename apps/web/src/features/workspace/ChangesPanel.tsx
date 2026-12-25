@@ -42,7 +42,7 @@ export default function ChangesPanel({
         signal: AbortSignal.timeout(30000),
       });
       if (res.status === 409) notify("工作区已更新或正在使用，未恢复。请重新核对后操作。");
-      else if (res.ok) notify(`已将 /work 恢复到${label[point]}，下次 Bash 或终端连接时同步。`);
+      else if (res.ok) notify(`已将 /work 恢复到${label[point]}，下次 Agent 执行 Bash 时同步。`);
       else notify("恢复失败，请确认快照可用后重试。");
     } catch {
       notify("连接中断，恢复结果未知。请先检查工作区。");
@@ -123,7 +123,7 @@ export default function ChangesPanel({
                 <p>
                   确认恢复到{label[point]}？将替换整个
                   /work，包括其他轮次和终端保存的变更。对话与已发布产物保留，运行中的服务不会回退。下次
-                  Bash 或终端连接时同步。
+                  Agent 执行 Bash 时同步。
                 </p>
                 <button type="button" disabled={saving} onClick={() => confirm(undefined)}>
                   取消

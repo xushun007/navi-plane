@@ -102,3 +102,26 @@ SANDBOX_VSWITCH_ID=vsw-xxx
 - 仅代理 HTTP GET、HEAD 和 WebSocket。应用可以执行脚本并通过 WebSocket 与后端交互，勿输入敏感信息。页面外部资源、嵌套框架和服务工作线程受限。只读源码查看与应用自身的交互权限分开管理。
 - 网关复用 [@fastify/http-proxy](https://github.com/fastify/fastify-http-proxy)，通过私有 Agent WebSocket 和 E2B 命令流连接沙箱内的应用。镜像需要 /usr/bin/python3、/proc/net/tcp。无需打开[公网访问](https://help.aliyun.com/zh/agent-sandbox/network/)或修改 [Vite allowedHosts](https://vite.dev/config/server-options.html#server-allowedhosts)。SDK 缓存命令输出，单连接累计二进制响应约 48 MiB 后断开，可刷新重连。
 - 每个临时地址是独立的访问凭据，勿转发。网关只监听本机，地址有效期 30 分钟，最多保留 128 个。每个请求检查会话归属和实例绑定，存量连接每 15 秒检查一次。过期后请刷新预览。关闭面板会卸载页面，已签发的地址在过期或失效前仍然有效。
+
+## 服务管理
+
+打开「云沙箱 → 服务」。运行中的会话可查看用户监听端口、监听进程 PID 和托管状态。点击「预览」会切换到对应端口的实时预览，应用仍需确认后加载。显示监听只说明存在 TCP 监听，页面是否就绪需要另行验证。列表和日志都支持手动刷新。
+
+- 普通 Bash 或终端启动的非托管进程只提供端口查看与预览。平台不会根据 PID 或端口结束这类进程。
+- 托管服务由 Agent 创建启动脚本，在服务面板确认后可停止或再次启动。日志来自同一实例和端口的 journald，包含历次启动记录，最多取最近 80 条，并进行截断和常见凭据脱敏。不要把密钥写入脚本、命令或日志。
+- 脚本随工作区检查点保存。服务和日志仅属于当前实例，不随快照恢复。服务运行时读取沙箱内的文件，刚恢复工作区时先让 Agent 执行 Bash 同步。Web 启动会核对脚本和检查点是否一致。
+- 休眠时先唤醒。释放实例后需要重新安装临时依赖并启动服务。Agent Server 重启后如果连接缓存为空，先执行一次 Bash 或连接终端。任务和终端占用会话期间，服务面板不可启停。
+
+可直接发送以下验收任务。
+
+> 在云沙箱 /work/demo 创建一个展示当前时间的 HTML 页面。创建 /work/.navi/services/5187.sh，内容为 exec python3 -u -m http.server 5187 --bind 127.0.0.1 --directory /work/demo。单独调用 Bash 执行 navi-service start 5187，再通过 curl 验证首页，保留服务。
+
+### 实现和适配
+
+云 Bash 的独立命令 `navi-service start PORT` 由平台处理，仅识别整条命令。终端中没有这个可执行文件。脚本路径固定为 `/work/.navi/services/PORT.sh`，在 `/work` 下以前台方式执行，可读取环境变量 PORT。不要使用 nohup、后台运行或重定向日志。端口范围与实时预览一致。列表最多展示 64 项。
+
+杭州模板实测有 systemd 257 和 journald，未配置用户级 D-Bus。适配器直接调用镜像内的 [systemd-run](https://github.com/systemd/systemd/tree/main/src/run) 建立瞬态系统单元，通过固定 sudo 命令管理，业务脚本以 user 用户运行并启用 NoNewPrivileges。进程组、退出清理、信号和日志交给系统管理，无需安装新守护进程。适配器依赖 Linux /proc、Python 3、systemd、journalctl 和模板的非交互 sudo 能力。其他镜像需要单独验证。
+
+`POST /v1/sessions/:id/sandbox/services` 接受实例 ID 和 list、logs、start、stop 操作。浏览器不能指定执行命令、脚本路径或 PID。每次启动使用独立单元名，启停校验服务版本，并复用会话排他租约。结果不明时保留租约直至过期，不重试写操作。启动成功表示已运行启动脚本，进程仍可能因应用错误退出，需查监听状态和日志。
+
+`pnpm sandbox:check --services` 会付费创建一个临时沙箱，无需模型调用。它检查 HTTP 就绪、日志、停止、重启及旧版本请求被拒绝，结束后请求释放实例。2026-12-25 已通过杭州实测，另用真实 DeepSeek 和 Chrome 验证了从会话启动、查看日志、停止、重新启动及打开预览。

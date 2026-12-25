@@ -3,6 +3,7 @@ import { previewPort } from "@navi/protocol/public";
 import type { WebSocket } from "ws";
 import type { E2BConfig } from "./config.ts";
 import { previewGuest } from "./e2b.ts";
+import { listeners } from "./listeners.ts";
 import type { Guest } from "./session.ts";
 
 type Stream = {
@@ -23,25 +24,7 @@ const defaults = [5173, 3000, 4173, 8080, 8000, 5174, 3001, 4200, 4321, 5000, 85
 
 // Probe the invoking user's listening sockets. Repeat inside the tunnel command
 // to avoid a second RPC and refuse a listener that changed owners after lookup.
-const listeners = `
-import os, sys
-apps = {}
-uid = str(os.getuid())
-for name, address, allowed in (
-    ("tcp", "127.0.0.1", ("00000000", "0100007F")),
-    ("tcp6", "::1", ("0"*32, "0"*24+"01000000"))):
-    path = "/proc/net/" + name
-    if name == "tcp6" and not os.path.exists(path):
-        continue
-    with open(path) as stream:
-        for line in stream:
-            row = line.split()
-            if len(row) < 10 or row[3] != "0A" or row[7] != uid:
-                continue
-            addr, raw = row[1].split(":")
-            if addr in allowed:
-                apps.setdefault(int(raw,16), address)
-port = next((int(p) for p in sys.argv[1:] if int(p) in apps), None)
+const probe = `${listeners}port = next((int(p) for p in sys.argv[1:] if int(p) in apps), None)
 `;
 
 // Aliyun forwards traffic credentials to applications on public HTTP tunnels.
@@ -70,7 +53,7 @@ with socket.create_connection((apps[port], port), timeout=4) as app:
 `;
 
 function command(ports: number[], stream = false) {
-  return `/usr/bin/python3 -I -S -u -c '${listeners}${stream ? tunnel : "print(port or 0)"}' ${ports.map((port) => previewPort.parse(port)).join(" ")}`;
+  return `/usr/bin/python3 -I -S -u -c '${probe}${stream ? tunnel : "print(port or 0)"}' ${ports.map((port) => previewPort.parse(port)).join(" ")}`;
 }
 
 export async function lookupPreview(

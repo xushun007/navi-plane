@@ -222,3 +222,34 @@ export const previewResult = z.discriminatedUnion("state", [
 ]);
 export type PreviewRequest = z.infer<typeof previewRequest>;
 export type PreviewResult = z.infer<typeof previewResult>;
+
+const serviceRevision = z.string().regex(/^[a-f0-9]{64}$/);
+export const serviceAction = z.discriminatedUnion("action", [
+  z.strictObject({ id: sandboxId, action: z.literal("list") }),
+  z.strictObject({ id: sandboxId, action: z.literal("logs"), port: previewPort }),
+  z.strictObject({
+    id: sandboxId,
+    action: z.enum(["start", "stop"]),
+    port: previewPort,
+    revision: serviceRevision,
+  }),
+]);
+export type ServiceAction = z.infer<typeof serviceAction>;
+export const serviceInfo = z.strictObject({
+  port: previewPort,
+  listening: z.boolean(),
+  state: z.enum(["running", "stopped", "external"]),
+  revision: serviceRevision,
+  pid: z.int().positive().nullable(),
+});
+export type ServiceInfo = z.infer<typeof serviceInfo>;
+export const serviceReply = z.discriminatedUnion("state", [
+  z.strictObject({
+    state: z.literal("ready"),
+    services: z.array(serviceInfo).max(64),
+    truncated: z.boolean(),
+  }),
+  z.strictObject({ state: z.literal("logs"), log: z.string().max(32768) }),
+  z.strictObject({ state: z.enum(["started", "stopped", "conflict", "unavailable", "unknown"]) }),
+]);
+export type ServiceReply = z.infer<typeof serviceReply>;

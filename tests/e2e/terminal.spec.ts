@@ -76,8 +76,10 @@ test("terminal renders split UTF-8, sends keystrokes, resizes, and waits for sav
 
 test("unexpected disconnect requires explicit reconnect without replay", async ({ page }) => {
   const { terminal, frames, connections, send } = await openTerminal(page);
+  // Re-enabling xterm also emits resize frames, which may follow the keystroke.
+  const sent = frames.length;
   await page.keyboard.type("x");
-  await expect.poll(() => frames.at(-1)?.type).toBe("input");
+  await expect.poll(() => frames.slice(sent)).toContainEqual({ type: "input", data: "x" });
   await connections[0].close();
   await expect(terminal.getByRole("alert")).toContainText("最近的修改可能未保存");
   expect(connections).toHaveLength(1);
@@ -110,7 +112,9 @@ test("failed preflight keeps the shell available to repair /work", async ({ page
   send({ type: "error", code: "CHECKPOINT_FAILED" });
   await expect(terminal.getByRole("alert")).toContainText("工作区保存失败");
   await expect(terminal.getByRole("button", { name: "仍然断开" })).toBeVisible();
+  // Re-enabling xterm also emits resize frames, which may follow the keystroke.
+  const sent = frames.length;
   await page.keyboard.type("x");
-  await expect.poll(() => frames.at(-1)?.type).toBe("input");
+  await expect.poll(() => frames.slice(sent)).toContainEqual({ type: "input", data: "x" });
   expect(frames.filter((f) => f.type === "close")).toHaveLength(0);
 });

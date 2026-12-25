@@ -29,7 +29,8 @@ const Panel = createContext<{
   changes: (url: string, path?: string) => void;
   workspace?: string;
   live?: string;
-  preview: (id: string) => void;
+  requestedPort?: { port: number };
+  preview: (id: string, port?: number) => void;
   collapse: () => void;
   lastBash?: { session: string; step: string };
   syncBash: (value: { session: string; step: string }) => void;
@@ -58,11 +59,13 @@ export function ArtifactWorkspace({ children }: { children: ReactNode }) {
   const [navigation, navigate] = useState(0);
   const [workspace, browse] = useState<string>();
   const [comparison, compare] = useState<{ url: string; path?: string }>();
+  const [requestedPort, requestPort] = useState<{ port: number }>();
   const [live, preview] = useState<string>();
   const [lastBash, syncBash] = useState<{ session: string; step: string }>();
   const [revision, sync] = useState("");
   const close = useCallback(() => {
     compare(undefined);
+    requestPort(undefined);
     preview(undefined);
     browse(undefined);
     select(null);
@@ -93,9 +96,11 @@ export function ArtifactWorkspace({ children }: { children: ReactNode }) {
           },
           visible: !!(comparison || document || workspace || live) && !minimized,
           live,
-          preview: (id) => {
+          requestedPort,
+          preview: (id, port) => {
             if (live === id) minimize(false);
             else if (close()) preview(id);
+            if (port) requestPort({ port });
           },
           collapse: () => minimize(true),
           lastBash,

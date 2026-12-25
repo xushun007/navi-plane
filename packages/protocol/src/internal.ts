@@ -12,6 +12,7 @@ import {
   prompt,
   sandboxAction,
   sandboxResource,
+  serviceAction,
   step,
   target,
   terminalServer,
@@ -172,3 +173,10 @@ export const previewEndpoint = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("ready"), port: previewPort }),
 ]);
 export type PreviewEndpoint = z.infer<typeof previewEndpoint>;
+
+export const serviceRequest = terminalOpen
+  .omit({ type: true })
+  .extend({ command: serviceAction })
+  .strict()
+  .refine((value) => value.command.id === value.id);
+export type ServiceRequest = z.infer<typeof serviceRequest>;

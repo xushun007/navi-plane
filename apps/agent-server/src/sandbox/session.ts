@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
 import type { SandboxInfo } from "@navi/protocol/internal";
+import { previewPort } from "@navi/protocol/public";
 import type { z } from "zod";
 import type { shellState } from "../workspace/work-file.ts";
 import type { E2BConfig } from "./config.ts";
 import { type Binding, createE2B } from "./e2b.ts";
 import { SandboxFailure } from "./failure.ts";
+import { systemdCommand } from "./systemd.ts";
 import { captureCommand, decodeSnapshot, reconcileCommand, restoreCommand } from "./transfer.ts";
 
 type State = z.infer<typeof shellState>;
@@ -118,7 +120,9 @@ export function cloudSession(
       phase = "execute";
       signal.throwIfAborted();
 
-      const output = await guest.run(command, {
+      const launch = /^navi-service start ([1-9][0-9]{3,4})$/.exec(command.trim());
+      const port = launch ? previewPort.safeParse(Number(launch[1])) : undefined;
+      const output = await guest.run(port?.success ? systemdCommand("start", port.data) : command, {
         ...common,
         cwd: "/work",
         timeoutMs: 0,
@@ -126,6 +130,14 @@ export function cloudSession(
         progress,
       });
       signal.throwIfAborted();
+      if (port?.success && output.exitCode === 0 && JSON.parse(output.stdout).state !== "started") {
+        return {
+          exitCode: 1,
+          stdout: "",
+          stderr: "Service not started. Check the launch script and port.",
+          state,
+        };
+      }
       const result = {
         stdout: clip(output.stdout),
         stderr: clip(output.stderr),

@@ -34,6 +34,7 @@ import { registerEvents } from "./events.ts";
 import { installIdentity } from "./identity.ts";
 import { registerPreview } from "./preview.ts";
 import { registerSandbox } from "./sandbox.ts";
+import { registerServices } from "./services.ts";
 import { registerTerminal } from "./terminal.ts";
 import { registerWorkspace } from "./workspace.ts";
 
@@ -205,4 +206,5 @@ registerTerminal(app);
 registerWorkspace(app);
 registerPreview(app);
 registerSandbox(app);
+registerServices(app);
 await registerEvents(app);

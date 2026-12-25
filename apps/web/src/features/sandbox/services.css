@@ -1,0 +1,71 @@
+.service-tabs,
+.service-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.service-tabs {
+  padding: 3px;
+  background: #f1f4fa;
+  border-radius: 10px;
+  margin: 8px 0 14px;
+}
+.service-tabs button {
+  flex: 1;
+}
+.service-tabs [aria-pressed="true"] {
+  background: white;
+  box-shadow: 0 1px 4px #273f6417;
+  color: #1f55c9;
+}
+.service-item {
+  border: 1px solid #dde3ed;
+  border-radius: 12px;
+  margin-block: 10px;
+  padding: 12px;
+}
+.service-row strong {
+  font-size: 14px;
+  font-weight: 600;
+  margin-right: auto;
+}
+.service-row [data-live] {
+  background: #f1f4fa;
+  color: #50617e;
+  padding: 4px 9px;
+  border-radius: 12px;
+  font-size: 12px;
+}
+.service-row [data-live="true"] {
+  background: #dff8eb;
+  color: #156347;
+}
+.service-row small {
+  color: #5c6985;
+}
+.services button {
+  font-size: 13px;
+  padding: 6px 9px;
+  min-height: 32px;
+}
+.service-confirm {
+  border-top: 1px solid var(--line);
+  margin-top: 6px;
+}
+.service-item pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: auto;
+  max-height: 31dvh;
+  font:
+    12px / 1.6 ui-monospace,
+    monospace;
+  color: #e4edf8;
+  background: #172033;
+  border-radius: 8px;
+  padding: 12px;
+}
+.services p {
+  overflow-wrap: anywhere;
+}

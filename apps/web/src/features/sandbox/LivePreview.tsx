@@ -1,6 +1,6 @@
 import { previewPort } from "@navi/protocol/public";
 import { AppWindow, Monitor, RefreshCw, Smartphone } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "../../shared/ui/Button";
 import { ArtifactPanel } from "../artifacts/ArtifactPanel";
@@ -24,6 +24,11 @@ export function LivePreview({ session }: { session: string }) {
   const preview = useLivePreview(session, step);
   const root = document.getElementById("root");
   const open = panel.live === session;
+  const request = panel.requestedPort;
+  const check = useEffectEvent((port: number) => void preview.check(port));
+  useEffect(() => {
+    if (open && request) check(request.port);
+  }, [request, open]);
   const ready = preview.result?.state === "ready" ? preview.result.port : undefined;
   return (
     <>
@@ -42,7 +47,12 @@ export function LivePreview({ session }: { session: string }) {
         <bdi>实时预览{ready ? ` · ${ready}` : ""}</bdi>
         {ready && <i role="status" aria-label={`端口 ${ready} 可预览`} />}
       </Button>
-      {open && root && createPortal(<PreviewPanel {...preview} />, root)}
+      {open &&
+        root &&
+        createPortal(
+          <PreviewPanel key={request?.port} {...preview} port={request?.port ?? preview.port} />,
+          root,
+        )}
     </>
   );
 }
