@@ -11,7 +11,7 @@ export const guest = {
   estimatedCny: 0.0104,
   busy: false,
   idleSeconds: 1800,
-  retentionSeconds: 86400,
+  retentionSeconds: 7200,
 };
 
 export async function visit(page: Page, initial = guest) {

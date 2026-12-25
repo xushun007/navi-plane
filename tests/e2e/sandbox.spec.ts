@@ -9,6 +9,7 @@ test("shows cloud resources, pauses, resumes and confirms destruction against th
 }) => {
   const { panel, posts, trigger, local } = await visit(page);
   await expect(panel.getByText(guest.id)).toBeVisible();
+  await expect(panel.getByText("空闲 30 分钟 后休眠，连续 2 小时 未使用将释放。")).toBeVisible();
   for (const text of ["运行中", "2 vCPU", "4 GiB", "2 分钟", "¥0.0104"])
     await expect(panel.getByText(text, { exact: true })).toBeVisible();
   await panel.getByRole("button", { name: "休眠" }).click();

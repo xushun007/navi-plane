@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  defaultSandboxRetentionSeconds,
   type SandboxInfo,
   type SandboxRequest,
   sandboxInfo,
@@ -67,7 +68,7 @@ export function resource(saved: Binding | null, now: number, busy: boolean, unkn
       state: "empty",
       busy,
       idleSeconds: 1800,
-      retentionSeconds: 604800,
+      retentionSeconds: defaultSandboxRetentionSeconds,
       activeMs: 0,
     });
   const { observedAt, ...data } = saved;

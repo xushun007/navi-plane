@@ -41,7 +41,7 @@ it("keeps cloud credentials and private endpoint settings out of capabilities", 
       domain: "agent.example",
       template: "code-interpreter-v1",
       idleSeconds: 1800,
-      retentionSeconds: 604800,
+      retentionSeconds: 7200,
       maxConcurrent: 3,
       allowInternet: false,
     });

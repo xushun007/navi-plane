@@ -58,6 +58,7 @@ const harnessState = z
   .nullable();
 const publication = z.strictObject({ workspaceVersion: z.uuid(), harnessState });
 export type Publication = z.infer<typeof publication>;
+export const defaultSandboxRetentionSeconds = 2 * 60 * 60;
 export const sandboxInfo = sandboxResource
   .pick({ cpu: true, memoryMB: true, startedAt: true, idleSeconds: true, retentionSeconds: true })
   .extend({ id: sandboxAction.shape.id, state: z.enum(["running", "paused", "released"]) });

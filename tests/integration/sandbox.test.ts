@@ -25,7 +25,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       memoryMB: 4096,
       startedAt: Date.now() - 3600000,
       idleSeconds: 1800,
-      retentionSeconds: 604800,
+      retentionSeconds: 7200,
     };
     let state = "running";
     const target = {
@@ -115,7 +115,12 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
    WHERE id=${session.id}`;
     }
     try {
-      expect((await call()).json()).toMatchObject({ state: "empty", busy: false });
+      expect((await call()).json()).toMatchObject({
+        state: "empty",
+        busy: false,
+        idleSeconds: 1800,
+        retentionSeconds: 7200,
+      });
       const lease = await start();
       expect((await call()).json().busy).toBe(true);
       await execute(lease, app.log);
@@ -170,7 +175,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       await Promise.all([sweepSandboxes(), sweepSandboxes()]);
       expect(actions.at(-1)).toBe("pause");
       expect((await call()).json().state).toBe("paused");
-      await age(604801);
+      await age(7201);
       await Promise.all([sweepSandboxes(), sweepSandboxes()]);
       expect(actions.filter((a) => a === "destroy")).toHaveLength(1);
       expect((await call()).json().state).toBe("released");

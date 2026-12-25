@@ -1,3 +1,4 @@
+import { defaultSandboxRetentionSeconds } from "@navi/protocol/internal";
 import { z } from "zod";
 import { type AgenticFS, parseStorage } from "./agenticfs.ts";
 
@@ -56,7 +57,7 @@ export function parseSandbox(env: NodeJS.ProcessEnv): E2BConfig | undefined {
     domain: env.SANDBOX_DOMAIN?.trim(),
     template: env.SANDBOX_TEMPLATE ?? "code-interpreter-v1",
     idleSeconds: env.SANDBOX_IDLE_TIMEOUT_SECONDS ?? 1800,
-    retentionSeconds: env.SANDBOX_RETENTION_SECONDS ?? 604800,
+    retentionSeconds: env.SANDBOX_RETENTION_SECONDS ?? defaultSandboxRetentionSeconds,
     maxConcurrent: env.SANDBOX_MAX_CONCURRENT ?? 3,
     allowedDomains: env.SANDBOX_ALLOWED_DOMAINS?.trim()
       ? env.SANDBOX_ALLOWED_DOMAINS.split(",").map((item) => item.trim())
@@ -67,7 +68,7 @@ export function parseSandbox(env: NodeJS.ProcessEnv): E2BConfig | undefined {
     const fields = result.error.issues.map((issue) => issue.path[0]).join(", ");
     throw new Error(`Invalid E2B sandbox configuration (${fields})`);
   }
-  if ((result.data.retentionSeconds ?? 604800) <= result.data.idleSeconds)
+  if ((result.data.retentionSeconds ?? defaultSandboxRetentionSeconds) <= result.data.idleSeconds)
     throw new Error("Invalid E2B sandbox configuration (retentionSeconds)");
   if (result.data.allowedDomains && result.data.allowInternet)
     throw new Error("Choose SANDBOX_ALLOWED_DOMAINS or SANDBOX_ALLOW_INTERNET");

@@ -16,7 +16,7 @@ SANDBOX_API_URL=https://api.cn-shanghai.sandbox.aliyuncs.com
 SANDBOX_DOMAIN=cn-shanghai.sandbox.aliyuncs.com
 SANDBOX_TEMPLATE=code-interpreter-v1
 SANDBOX_IDLE_TIMEOUT_SECONDS=1800
-SANDBOX_RETENTION_SECONDS=604800
+SANDBOX_RETENTION_SECONDS=7200
 SANDBOX_MAX_CONCURRENT=3
 SANDBOX_ALLOW_INTERNET=false
 ```
@@ -33,7 +33,7 @@ SANDBOX_ALLOW_INTERNET=false
 打开已选「云端 Linux」的会话，点击顶部「云沙箱」。首次调用 Bash 时创建实例，普通对话不会创建或唤醒。面板展示实例 ID、状态、CPU 与内存规格、启动与最近使用时间、累计运行时长和算力费估算。打开时每 10 秒更新，查看面板不会续期。费用按中国内地通用型的 [公开单价](https://help.aliyun.com/zh/agent-sandbox/product-overview/billing-overview) 和观察到的运行时间估算，不含磁盘、流量、折扣与其他费用。休眠期间仍可能产生存储费。
 
 - 可以手动休眠、唤醒、确认销毁。任务执行中禁用资源操作。销毁会停止进程并清除未持久化的文件。下次执行 Bash 时会从已保存的工作区重建。
-- 默认空闲 30 分钟休眠，自最近使用或手动唤醒起连续 7 天未使用后销毁。控制面每 30 秒扫描到期会话，跳过运行中的任务及已有操作的会话。不可用时延后处理。配置单位为秒，空闲时间至少 300 秒，保留时间必须大于空闲时间且最多 604800 秒。
+- 默认空闲 30 分钟休眠，自最近使用或手动唤醒起连续 2 小时未使用后销毁。前 30 分钟计入这 2 小时。控制面每 30 秒扫描到期会话，跳过运行中的任务及已有操作的会话。不可用时延后处理。配置单位为秒，空闲时间至少 300 秒，保留时间必须大于空闲时间且最多 604800 秒。
 - 调用 [E2B 兼容接口](https://help.aliyun.com/zh/agent-sandbox/lifecycle) 前请确认账号支持暂停与恢复。平台同时请求云端在超时后暂停。控制面停机或网络异常时，实际状态和费用应在云控制台核实。
 - 实例绑定和计时由 PostgreSQL 保存。仅当前租户和所有者可访问。GET /v1/sessions/:id/sandbox 只读查询，POST 同一路径携带实例 id 和 action（pause、resume、destroy）。手动操作与新任务互斥，旧实例或冲突返回 409。网络结果不明确时先刷新确认，操作保留期最长 90 秒。
 - 升级时先排空旧任务，再同步更新控制面和所有 Agent Server。旧会话不会自动找回已销毁的实例，首次调用时可从已有工作区重新开始。

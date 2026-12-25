@@ -1,4 +1,9 @@
-import { type SandboxInfo, type SandboxRequest, sandboxInfo } from "@navi/protocol/internal";
+import {
+  defaultSandboxRetentionSeconds,
+  type SandboxInfo,
+  type SandboxRequest,
+  sandboxInfo,
+} from "@navi/protocol/internal";
 import type { Sandbox } from "e2b";
 import { storageMetadata } from "./agenticfs.ts";
 import { type E2BConfig, packageEnvironment } from "./config.ts";
@@ -45,7 +50,7 @@ async function inspect(
   const policy = {
     id,
     idleSeconds: config.idleSeconds,
-    retentionSeconds: config.retentionSeconds ?? 604800,
+    retentionSeconds: config.retentionSeconds ?? defaultSandboxRetentionSeconds,
   };
   try {
     const info = await client.Sandbox.getInfo(id, { requestTimeoutMs });
