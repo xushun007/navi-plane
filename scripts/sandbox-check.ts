@@ -1,13 +1,42 @@
+import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseEnv } from "node:util";
 import { type E2BConfig, parseSandbox } from "../apps/agent-server/src/sandbox/config.ts";
-import { checkE2B } from "../apps/agent-server/src/sandbox/e2b.ts";
+import { checkE2B, createE2B } from "../apps/agent-server/src/sandbox/e2b.ts";
 import { SandboxFailure } from "../apps/agent-server/src/sandbox/failure.ts";
 import { cloudSession } from "../apps/agent-server/src/sandbox/session.ts";
 import { bashSession } from "../apps/agent-server/src/tools/bash/bash.ts";
 import { readWorkFile } from "../apps/agent-server/src/workspace/work-file.ts";
+
+async function verifyStorage(config: E2BConfig) {
+  const sessionId = randomUUID();
+  const marker = randomUUID();
+  const file = `/mnt/data/navi-check-${marker}`;
+  for (const command of [
+    `set -C; printf %s '${marker}' > '${file}'`,
+    `test "$(cat '${file}')" = '${marker}' && rm -- '${file}'`,
+  ]) {
+    const guest = await createE2B(
+      { ...config, idleSeconds: 300, allowInternet: false, allowedDomains: undefined },
+      { sessionId, report: () => {} },
+    );
+    try {
+      const result = await guest.run(command, {
+        user: "user",
+        cwd: "/",
+        timeoutMs: 15000,
+        limit: 4096,
+        signal: AbortSignal.timeout(20000),
+      });
+      if (result.exitCode !== 0) throw new Error("Storage probe failed");
+    } finally {
+      await guest.close();
+    }
+  }
+  console.log("AgenticFS 跨实例读写通过，测试文件已清理。");
+}
 
 async function verify(config: E2BConfig) {
   const cwd = await mkdtemp(join(tmpdir(), "navi-sandbox-check-"));
@@ -22,7 +51,10 @@ python3 -c 'from pathlib import Path; Path("answer.txt").write_text(str(int(Path
     ];
     for (const [index, command] of commands.entries()) {
       const signal = AbortSignal.timeout(90000);
-      const session = cloudSession({ ...config, allowInternet: false, idleSeconds: 120 }, signal);
+      const session = cloudSession(
+        { ...config, allowInternet: false, allowedDomains: undefined, idleSeconds: 120 },
+        signal,
+      );
       try {
         const run = bashSession(
           cwd,
@@ -64,7 +96,10 @@ async function main() {
     return;
   }
   console.log("沙箱列表读取成功，认证通过。");
-  if (process.argv.includes("--live")) await verify(config);
+  if (process.argv.includes("--live")) {
+    if (config.agenticFS) await verifyStorage(config);
+    else await verify(config);
+  }
 }
 main().catch((error) => {
   process.exitCode = 1;

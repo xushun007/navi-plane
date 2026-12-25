@@ -1,6 +1,10 @@
 import { expect, it } from "vitest";
 import { loadRegistry } from "../../apps/agent-server/src/bootstrap/config.ts";
-import { parseSandbox, sandboxEnvironment } from "../../apps/agent-server/src/sandbox/config.ts";
+import {
+  packageEnvironment,
+  parseSandbox,
+  sandboxEnvironment,
+} from "../../apps/agent-server/src/sandbox/config.ts";
 import { capabilities, matchesTarget } from "../../packages/protocol/src/public.ts";
 
 const agent = { id: "developer", name: "Developer", model: "model", instructions: "Run code." };
@@ -114,4 +118,85 @@ it("rejects incomplete or malformed cloud configuration without disclosing value
       /^Invalid E2B sandbox configuration \([a-zA-Z, ]+\)$/,
     );
   expect(() => parseSandbox({ SANDBOX_PROVIDER: "unknown" })).toThrow(/^Invalid SANDBOX_PROVIDER$/);
+});
+
+it("pins normalized exact outbound domains without changing offline sessions", () => {
+  const runtime = (names: string) =>
+    loadRegistry({ ...local, ...cloud, SANDBOX_ALLOWED_DOMAINS: names });
+  const registry = runtime("PyPI.org, github.com,pypi.org");
+  const option = registry.capabilities.target;
+  if (!option) throw new Error("missing cloud target");
+  expect(option.cloud).toEqual({
+    allowInternet: false,
+    allowedDomains: ["github.com", "pypi.org"],
+  });
+  expect(runtime("github.com,pypi.org").capabilities.target).toEqual(option);
+  expect(runtime("github.com").resolve(option)).toBeNull();
+  expect(runtime("").resolve(option)).toBeNull();
+  expect(registry.resolve({ ...option, cloud: { allowInternet: false } })).toBeNull();
+  for (const names of [
+    "*.org",
+    "http://example.com",
+    "127.0.0.1",
+    "localhost",
+    "pypi.org,",
+    "0.0.0.0/0",
+    "example.com:443",
+  ]) {
+    expect(() => runtime(names)).toThrow();
+  }
+  expect(() =>
+    parseSandbox({ ...cloud, SANDBOX_ALLOWED_DOMAINS: "pypi.org", SANDBOX_ALLOW_INTERNET: "true" }),
+  ).toThrow();
+});
+
+const fsEnv = {
+  ...cloud,
+  SANDBOX_DOMAIN: "cn-hangzhou.sandbox.aliyuncs.com",
+  SANDBOX_API_URL: "https://api.cn-hangzhou.sandbox.aliyuncs.com",
+  SANDBOX_AGENTICFS_ACCESS_POINT: "ap-abc.fs-abc.cn-hangzhou.nas.aliyuncs.com:/",
+  SANDBOX_ROLE_ARN: "acs:ram::1234567890123456:role/sandbox-role",
+  SANDBOX_VPC_ID: "vpc-abc",
+  SANDBOX_SECURITY_GROUP_ID: "sg-abc",
+  SANDBOX_VSWITCH_ID: "vsw-abc",
+};
+it("binds AgenticFS to the target without exposing private infrastructure", () => {
+  const registry = loadRegistry({ ...local, ...fsEnv });
+  const target = registry.capabilities.target;
+  if (!target) throw new Error("missing target");
+  expect(target.cloud?.storage).toBe("agenticfs");
+  expect(JSON.stringify(registry.capabilities)).not.toMatch(
+    /aliyuncs|ap-abc|acs:ram|vpc-|sg-abc|vsw-/,
+  );
+  expect(
+    loadRegistry({ ...local, ...fsEnv, SANDBOX_VPC_ID: "vpc-other" }).resolve(target),
+  ).toBeNull();
+  expect(registry.resolve({ ...target, cloud: { allowInternet: false } })).toBeNull();
+  for (const value of [
+    "",
+    "host.example:/",
+    "ap-x.fs.cn-shanghai.nas.aliyuncs.com:/",
+    `${fsEnv.SANDBOX_AGENTICFS_ACCESS_POINT}../other`,
+  ]) {
+    expect(() => parseSandbox({ ...fsEnv, SANDBOX_AGENTICFS_ACCESS_POINT: value })).toThrow(
+      /AgenticFS/,
+    );
+  }
+  expect(() => parseSandbox({ ...fsEnv, SANDBOX_ROLE_ARN: "" })).toThrow(/AgenticFS/);
+});
+
+it("uses package indexes only when the required hosts are allowed", () => {
+  const config = parseSandbox(cloud);
+  if (!config) throw Error("missing config");
+  expect(packageEnvironment(config)).toEqual({});
+  expect(packageEnvironment({ ...config, allowedDomains: ["pypi.org"] })).toEqual({});
+  expect(
+    packageEnvironment({
+      ...config,
+      allowedDomains: ["registry.npmjs.org", "files.pythonhosted.org", "pypi.org"],
+    }),
+  ).toEqual({
+    npm_config_registry: "https://registry.npmjs.org/",
+    PIP_INDEX_URL: "https://pypi.org/simple",
+  });
 });

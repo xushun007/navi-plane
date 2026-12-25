@@ -749,7 +749,7 @@ export function workspaceVersion(ref: WorkspaceRef) {
 export async function getWorkspace(actor: Principal, id: string) {
   const [row] = await db.execute<WorkspaceRef & { running: boolean; target: unknown }>(sql`
     SELECT s.id AS "sessionId",s.workspace_version AS "workspaceVersion",s.work_checkpoint AS "workCheckpoint",s.target,
-      EXISTS (SELECT FROM runs WHERE "sessionId"=s.id AND status='RUNNING') AS running
+      (coalesce(s.sandbox_until > clock_timestamp(),false) OR EXISTS (SELECT FROM runs WHERE "sessionId"=s.id AND status='RUNNING')) AS running
     FROM sessions s WHERE s.id=${id} AND ${visible(actor)}`);
   if (!row) return;
   const { target, running, ...ref } = row;
@@ -768,7 +768,7 @@ export async function commitWorkspace(actor: Principal, ref: WorkspaceRef, check
     if (!current) return "STALE_VERSION";
     const [saved] = await tx.execute(sql`
       UPDATE sessions SET work_checkpoint=${checkpoint},updated=now()
-      WHERE id=${ref.sessionId} AND NOT EXISTS (
+      WHERE id=${ref.sessionId} AND (sandbox_until IS NULL OR sandbox_until<=clock_timestamp()) AND NOT EXISTS (
         SELECT FROM runs WHERE "sessionId"=${ref.sessionId} AND status='RUNNING'
       ) RETURNING id`);
     if (!saved) return "SESSION_BUSY";

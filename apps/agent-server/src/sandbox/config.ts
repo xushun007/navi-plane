@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { type AgenticFS, parseStorage } from "./agenticfs.ts";
 
 const hostname = z.hostname().transform((host) => host.toLowerCase());
 const origin = z
@@ -24,10 +25,16 @@ const config = z.object({
   idleSeconds: z.coerce.number().int().min(300).max(86400),
   retentionSeconds: z.coerce.number().int().min(300).max(604800).optional(),
   maxConcurrent: z.coerce.number().int().positive().safe(),
+  allowedDomains: z
+    .array(hostname.refine((name) => /\.[a-z]{2,}$/.test(name) && !name.endsWith(".localhost")))
+    .min(1)
+    .max(64)
+    .transform((names) => [...new Set(names)].sort())
+    .optional(),
   allowInternet: z.enum(["true", "false"]).transform((v) => v === "true"),
 });
 
-export type E2BConfig = z.infer<typeof config>;
+export type E2BConfig = z.infer<typeof config> & { agenticFS?: AgenticFS };
 
 // An override must never redirect credentials loaded from a different source.
 export function sandboxEnvironment(file: NodeJS.ProcessEnv, processEnv: NodeJS.ProcessEnv) {
@@ -51,6 +58,9 @@ export function parseSandbox(env: NodeJS.ProcessEnv): E2BConfig | undefined {
     idleSeconds: env.SANDBOX_IDLE_TIMEOUT_SECONDS ?? 1800,
     retentionSeconds: env.SANDBOX_RETENTION_SECONDS ?? 604800,
     maxConcurrent: env.SANDBOX_MAX_CONCURRENT ?? 3,
+    allowedDomains: env.SANDBOX_ALLOWED_DOMAINS?.trim()
+      ? env.SANDBOX_ALLOWED_DOMAINS.split(",").map((item) => item.trim())
+      : undefined,
     allowInternet: env.SANDBOX_ALLOW_INTERNET ?? "false",
   });
   if (!result.success) {
@@ -59,5 +69,21 @@ export function parseSandbox(env: NodeJS.ProcessEnv): E2BConfig | undefined {
   }
   if ((result.data.retentionSeconds ?? 604800) <= result.data.idleSeconds)
     throw new Error("Invalid E2B sandbox configuration (retentionSeconds)");
-  return result.data;
+  if (result.data.allowedDomains && result.data.allowInternet)
+    throw new Error("Choose SANDBOX_ALLOWED_DOMAINS or SANDBOX_ALLOW_INTERNET");
+  const agenticFS = parseStorage(env, result.data.domain);
+  return agenticFS ? { ...result.data, agenticFS } : result.data;
+}
+
+// Images can point at regional mirrors outside the selected network policy.
+export function packageEnvironment({ allowedDomains }: E2BConfig): Record<string, string> {
+  return {
+    ...(allowedDomains?.includes("registry.npmjs.org") && {
+      npm_config_registry: "https://registry.npmjs.org/",
+    }),
+    ...(allowedDomains?.includes("pypi.org") &&
+      allowedDomains.includes("files.pythonhosted.org") && {
+        PIP_INDEX_URL: "https://pypi.org/simple",
+      }),
+  };
 }

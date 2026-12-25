@@ -47,3 +47,43 @@ SANDBOX_ALLOW_INTERNET=false
 - /work 检查点仍限制 256 项、合计 2 MiB。只保存普通文件内容和目录结构，拒绝链接、设备和特殊文件。大仓库可在 /tmp 临时处理。单次命令输出超过 1 MiB 会中止，返回给模型的每路输出最多 8192 字符加截断提示。
 - 取消任务会尝试停止当前命令，保留会话绑定。失败命令的 /work 修改不提交。后台进程、临时目录和外部操作无法通过检查点回滚。系统不自动重放命令，云服务异常不回退到本地执行。
 - 默认禁止公网入站并使用 [出网规则](https://help.aliyun.com/zh/agent-sandbox/network-access-control) 禁止 IPv4 出站。开启 SANDBOX_ALLOW_INTERNET 后允许公网出站，仍拒绝常见内网和链路本地网段。开放网络会使工作文件和附件存在外发风险。首版未提供逐命令审批和公共端口代理。
+
+## 直接查看云端文件
+
+在「云沙箱」中唤醒已有实例，再点「打开终端」。执行 `pwd; id; ls -la /work` 可核对用户和工作区。终端使用原实例上的独立 PTY，起始目录为 /work。关闭窗口后重新连接会创建新 Shell，平台不会重放命令。网页终端不能连接宿主机，也不会公开沙箱端口。
+
+- 「保存工作区」将 /work 发布为会话检查点。正常关闭先检查能否保存，停止 PTY 后再次捕获。大文件和依赖建议放在 /tmp 或已挂载的 /mnt/data。检查点失败时请在当前终端中清理并重试。
+- 如果已保存文件与实例不一致，连接会被拒绝。先核实两端内容，再决定是否运行 Bash。下一次 Bash 会以已保存的 /work 为准。强制断网、进程崩溃或磁盘故障时，最后一次确认保存之后的更改可能遗失。
+- 终端独占会话写权限，执行任务、修改工作区和资源操作需要先关闭终端。终端无输入输出达到空闲时间后关闭，实例另行进入空闲回收。上游异常断开时保留最多 90 秒的操作租约。
+- [xterm.js](https://github.com/xtermjs/xterm.js) 和 FitAddon 按需加载，负责终端显示和尺寸适配。[Fastify WebSocket](https://github.com/fastify/fastify-websocket) 转发经过身份、来源和协议校验的消息。[E2B PTY](https://github.com/e2b-dev/E2B/tree/main/packages/js-sdk/src/sandbox/commands) 只在 Agent Server 内部访问。三者均采用 MIT 许可。部署代理须保留 Host、Origin、协议和 WebSocket Upgrade，禁止直接暴露 Agent Server。
+
+## 限定公网出站
+
+在 `.local/packages.env` 设置以下内容，保留 `.local/cloud.env` 中的 `SANDBOX_ALLOW_INTERNET=false`。运行 `pnpm dev:pool:network` 会保留 4314 云节点并增加 4315 限定联网节点。新会话选择「云端 Linux · 限定联网」。线上部署可直接将同一配置传入指定节点。
+
+```dotenv
+SANDBOX_ALLOWED_DOMAINS=github.com,codeload.github.com,raw.githubusercontent.com,api.github.com,registry.npmjs.org,pypi.org,files.pythonhosted.org
+```
+
+按精确域名配置，最多 64 个。出站策略以拒绝全部 IPv4 为基线。域名获准后，Bash 和终端会使用对应的官方 npm 或 PyPI 源。下载重定向、Git 子模块、依赖脚本仍可能访问其他域名。允许域名同时允许向这些站点发送数据，避免在含敏感文件的环境运行不可信代码。
+
+## AgenticFS 持久目录
+
+[地域和白名单](https://help.aliyun.com/zh/agent-sandbox/persistence-storage/) · [动态挂载要求](https://help.aliyun.com/zh/agent-sandbox/mount-agenticfs-dynamically)
+
+杭州可用，按产品要求申请白名单。准备同地域的 AgenticFS、AgenticSpace、已启用 RAM 认证且处于 active 的接入点，以及可达的 VPC、交换机和安全组。RAM 角色须信任函数计算并仅授予目标接入点所需权限。自定义 MicroVM 模板要预装存储客户端。使用 UID 和 GID 均为 1000 的 user 账号。
+
+将下面五项一起加入目标 Agent Server 的沙箱配置。Access Point 填根地址，含末尾的 `:/`，不要填普通 NAS 地址。为保留旧会话，请保留原节点并在独立节点上启用新策略。
+
+```dotenv
+SANDBOX_AGENTICFS_ACCESS_POINT=ap-xxx.fs-xxx.cn-hangzhou.nas.aliyuncs.com:/
+SANDBOX_ROLE_ARN=acs:ram::1234567890123456:role/navi-storage
+SANDBOX_VPC_ID=vpc-xxx
+SANDBOX_SECURITY_GROUP_ID=sg-xxx
+SANDBOX_VSWITCH_ID=vsw-xxx
+```
+
+- 服务端使用去掉连字符的会话 UUID 作为远端子目录。创建时动态挂到 /mnt/data，检查挂载和读写权限。已有实例不自动挂载。无需创建 Volume。
+- /work 继续使用原有检查点。/mnt/data 直写远端，不进入工作区检查点，取消任务无法撤销写入，销毁沙箱也不会清理数据。保留策略和费用由存储服务独立管理。
+- 接入点决定授权范围，子目录仅组织数据。单个配置适用于同一信任域。互不信任的用户或租户必须分离接入点、角色和可访问执行池。当前共享池未实现按用户分配接入点。
+- 使用配置了上述变量的 `.local/cloud.env` 或完整进程环境执行 `pnpm sandbox:check --live`。验证程序会付费创建两个临时实例，在同一随机会话写入测试文件，销毁后重建并核对文件，再清理测试文件和实例。可能留下空目录。仅运行 `pnpm sandbox:check` 只验证列表访问。

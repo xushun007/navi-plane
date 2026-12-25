@@ -178,3 +178,59 @@ it("checks provider metadata before reconnecting or destroying a session guest",
     expect(calls.at(-1)?.request).toBe("DELETE /sandboxes/sb-unit");
   });
 });
+
+it("sends exact domain exceptions with a deny-all baseline and private ingress", async () => {
+  await withApi(async (config, calls) => {
+    const guest = await createE2B({ ...config, allowedDomains: ["github.com", "pypi.org"] });
+    await guest.close();
+    expect(calls[0].body).toMatchObject({
+      network: {
+        allowPublicTraffic: false,
+        denyOut: ["0.0.0.0/0"],
+        allowOut: ["github.com", "pypi.org"],
+      },
+    });
+  });
+});
+
+it("sends AgenticFS metadata to E2B for a single session and refuses an unbound mount", async () => {
+  await withApi(async (config, calls) => {
+    const storage = {
+      accessPoint: "ap-test.fs-test.cn-hangzhou.nas.aliyuncs.com:/",
+      role: "acs:ram::1234567890123456:role/navi",
+      vpcId: "vpc-test",
+      securityGroupId: "sg-test",
+      vSwitchId: "vsw-test",
+    };
+    const opts = { ...config, agenticFS: storage };
+    await expect(createE2B(opts)).rejects.toThrow();
+    expect(calls).toHaveLength(0);
+    for (const suffix of ["1", "2"]) {
+      const sessionId = `181a72da-34b5-42a4-b22c-3b03b0a0d26${suffix}`;
+      const index = calls.length;
+      // Reject the fixture's mismatched ownership even when the create call succeeded.
+      await expect(createE2B(opts, { sessionId, report: vi.fn() })).rejects.toThrow("ownership");
+      expect(calls[index].body).toMatchObject({
+        metadata: {
+          naviSession: sessionId,
+          "fc.sandbox.storage.agenticfs": JSON.stringify({
+            userID: 1000,
+            groupID: 1000,
+            mountPoints: [
+              {
+                serverAddr: storage.accessPoint + sessionId.replaceAll("-", ""),
+                mountDir: "/mnt/data",
+              },
+            ],
+          }),
+          "fc.sandbox.network.vpc": JSON.stringify({
+            vpcId: "vpc-test",
+            securityGroupId: "sg-test",
+            vSwitchIds: ["vsw-test"],
+          }),
+          "fc.sandbox.auth.role": storage.role,
+        },
+      });
+    }
+  });
+});

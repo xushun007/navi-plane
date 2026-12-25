@@ -1,0 +1,233 @@
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import postgres from "postgres";
+import { expect, it, vi } from "vitest";
+import WebSocket, { WebSocketServer } from "ws";
+import {
+  executionProtocol,
+  type TerminalOpen,
+  terminalOpen,
+} from "../../packages/protocol/src/internal.ts";
+import {
+  type TerminalServer,
+  terminalClient,
+  terminalServer,
+} from "../../packages/protocol/src/public.ts";
+
+it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
+  "authorizes, fences and persists interactive terminal sessions, including browser disconnects",
+  async () => {
+    const database = process.env.NAVI_TEST_DATABASE_URL;
+    if (!database) throw Error("Missing test database");
+    const sql = postgres(database);
+    const token = randomUUID();
+    const tenantId = randomUUID();
+    const users = ["owner", "other"].map((username) => ({
+      username,
+      tenantId,
+      ownerId: username,
+      password: randomUUID(),
+    }));
+    const owner = users[0];
+    const target = {
+      model: "cloud",
+      sandbox: true,
+      ref: "a".repeat(64),
+      cloud: { allowInternet: false },
+    };
+    const sandbox = {
+      id: `sbx-${randomUUID()}`,
+      state: "running",
+      idleSeconds: 1800,
+      retentionSeconds: 604800,
+      lastUsedAt: Date.now(),
+      observedAt: Date.now(),
+      activeMs: 0,
+    };
+    const runtimeId = randomUUID();
+    const opens: TerminalOpen[] = [];
+    const input: string[] = [];
+    const checkpoints: string[] = [];
+    let unavailable = false;
+    let failSave = false;
+    const server = createServer((req, res) => {
+      if (req.headers.authorization !== `Bearer ${token}` || req.url !== "/capabilities")
+        return res.writeHead(403).end();
+      res.end(
+        JSON.stringify({
+          target: unavailable ? { ...target, ref: "b".repeat(64) } : target,
+          executionProtocol,
+          runtimeId,
+          capacity: 4,
+          active: 0,
+        }),
+      );
+    });
+    const ws = new WebSocketServer({ server, path: "/terminal" });
+    ws.on("connection", (socket, req) => {
+      if (req.headers.authorization !== `Bearer ${token}`) return socket.terminate();
+      socket.once("message", (data) => {
+        opens.push(terminalOpen.parse(JSON.parse(data.toString())));
+        socket.send(JSON.stringify({ type: "ready" }));
+        socket.on("message", (data) => {
+          const frame = terminalClient.parse(JSON.parse(data.toString()));
+          if (frame.type === "input") {
+            input.push(frame.data);
+            return socket.send(
+              JSON.stringify({ type: "output", data: Buffer.from(frame.data).toString("base64") }),
+            );
+          }
+          if (frame.type === "resize") return;
+          if (failSave)
+            return socket.send(JSON.stringify({ type: "error", code: "CHECKPOINT_FAILED" }));
+          const checkpoint = randomUUID();
+          checkpoints.push(checkpoint);
+          socket.send(JSON.stringify({ type: "checkpoint", checkpoint }));
+          if (frame.type === "close") {
+            socket.send(JSON.stringify({ type: "closed" }));
+            socket.close();
+          }
+        });
+      });
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const addr = server.address();
+    if (!addr || typeof addr === "string") throw Error("No agent");
+    vi.stubEnv("DATABASE_URL", database);
+    vi.stubEnv("AGENT_TOKEN", token);
+    vi.stubEnv("AGENT_URLS", `http://127.0.0.1:${addr.port}`);
+    vi.stubEnv("LOG_LEVEL", "silent");
+    vi.stubEnv("NAVI_USERS", JSON.stringify(users));
+    const { app } = await import("../../apps/control-plane/src/http/app.ts");
+    const store = await import("../../apps/control-plane/src/infrastructure/postgres/store.ts");
+    const { reserveSandbox, readSandbox, reserveTerminal, updateTerminal, dueSandboxes } =
+      await import("../../apps/control-plane/src/infrastructure/postgres/sandbox.ts");
+    const origin = await app.listen({ host: "127.0.0.1", port: 0 });
+    const { id } = await store.createSession(owner, target);
+    const workspaceVersion = randomUUID();
+    const workCheckpoint = randomUUID();
+    await sql`UPDATE sessions SET sandbox=${sql.json(sandbox)}, workspace_version=${workspaceVersion}, work_checkpoint=${workCheckpoint}, sandbox_due=now()-interval '1 minute' WHERE id=${id}`;
+    const url = `${origin.replace("http:", "ws:")}/v1/sessions/${id}/terminal`;
+    const authorization = (i: number) =>
+      `Basic ${Buffer.from(`${users[i].username}:${users[i].password}`).toString("base64")}`;
+    const connect = (i = 0, expected = sandbox.id) => {
+      const socket = new WebSocket(`${url}?expected=${expected}`, {
+        origin,
+        headers: { authorization: authorization(i) },
+      });
+      const events: TerminalServer[] = [];
+      socket.on("message", (data) =>
+        events.push(terminalServer.parse(JSON.parse(data.toString()))),
+      );
+      return {
+        socket,
+        events,
+        wait: (type: string) => vi.waitFor(() => expect(events.at(-1)?.type).toBe(type)),
+      };
+    };
+    const workspace = () => store.getWorkspace(owner, id);
+    const submit = () => store.submit(owner, id, "test", randomUUID());
+    const expire = () =>
+      sql`UPDATE sessions SET sandbox_until=now()-interval '1 second' WHERE id=${id}`;
+    try {
+      await expect(once(new WebSocket(url, { origin }), "open")).rejects.toThrow("401");
+      for (const source of [undefined, "https://untrusted.example"]) {
+        await expect(
+          once(
+            new WebSocket(url, { origin: source, headers: { authorization: authorization(0) } }),
+            "open",
+          ),
+        ).rejects.toThrow("403");
+      }
+      await connect(1).wait("error");
+      await connect(0, "sbx-stale").wait("error");
+      unavailable = true;
+      await connect().wait("error");
+      unavailable = false;
+      expect(opens).toHaveLength(0);
+      const before = await workspace();
+      if (!before) throw Error("Missing workspace");
+      const client = connect();
+      await client.wait("ready");
+      expect(opens).toEqual([
+        { type: "open", sessionId: id, id: sandbox.id, target, workspaceVersion, workCheckpoint },
+      ]);
+      await connect().wait("error");
+      expect(await submit()).toBe("SESSION_BUSY");
+      expect((await workspace())?.running).toBe(true);
+      expect(await store.commitWorkspace(owner, before.ref, randomUUID())).toBe("SESSION_BUSY");
+      expect(
+        await reserveSandbox(id, { actor: owner, command: { action: "destroy", id: sandbox.id } }),
+      ).toBe(409);
+      expect(await dueSandboxes()).not.toContainEqual({ id });
+      expect(opens).toHaveLength(1);
+      client.socket.send(JSON.stringify({ type: "input", data: "pwd\r" }));
+      await client.wait("output");
+      expect(input).toEqual(["pwd\r"]);
+      failSave = true;
+      client.socket.send(JSON.stringify({ type: "save" }));
+      await client.wait("error");
+      expect((await workspace())?.ref.workCheckpoint).toBe(workCheckpoint);
+      failSave = false;
+      client.socket.send(JSON.stringify({ type: "save" }));
+      await client.wait("saved");
+      expect((await workspace())?.ref.workCheckpoint).toBe(checkpoints[0]);
+      client.socket.send(JSON.stringify({ type: "close" }));
+      await client.wait("closed");
+      expect(client.events.slice(-2)).toEqual([{ type: "saved" }, { type: "closed" }]);
+      expect((await workspace())?.running).toBe(false);
+      expect((await workspace())?.ref.workCheckpoint).toBe(checkpoints[1]);
+      const disconnected = connect();
+      await disconnected.wait("ready");
+      expect(opens.at(-1)?.workCheckpoint).toBe(checkpoints[1]);
+      disconnected.socket.terminate();
+      await vi.waitFor(async () => expect((await readSandbox(owner, id))?.busy).toBe(false));
+      expect(checkpoints).toHaveLength(3);
+      expect((await workspace())?.ref.workCheckpoint).toBe(checkpoints[2]);
+      const illegal = connect();
+      await illegal.wait("ready");
+      illegal.socket.send(JSON.stringify(opens[0]));
+      await illegal.wait("error");
+      expect(illegal.events.at(-1)).toEqual({ type: "error", code: "TERMINAL_PROTOCOL" });
+      await vi.waitFor(async () => expect((await readSandbox(owner, id))?.busy).toBe(false));
+      const stale = connect();
+      await stale.wait("ready");
+      await expire();
+      const claim = await reserveTerminal(owner, id);
+      if (typeof claim === "number") throw Error("Could not claim");
+      const previous = await workspace();
+      stale.socket.send(JSON.stringify({ type: "save" }));
+      await stale.wait("error");
+      expect(stale.events.at(-1)).toEqual({ type: "error", code: "LEASE_LOST" });
+      expect(await workspace()).toEqual(previous);
+      expect(await updateTerminal(claim, { type: "renew" })).toBe(true);
+      expect(await updateTerminal(claim, { type: "closed" })).toBe(true);
+      expect(await updateTerminal(claim, { type: "renew" })).toBe(false);
+      // A lost upstream must not immediately admit another writer. The lease
+      // outlives the internal PTY watchdog and then expires automatically.
+      const interrupted = connect();
+      await interrupted.wait("ready");
+      for (const agent of ws.clients) agent.terminate();
+      await interrupted.wait("error");
+      expect(await submit()).toBe("SESSION_BUSY");
+      await expire();
+      const submitted = await submit();
+      if (!submitted || typeof submitted === "string") throw Error("Run admission failed");
+      await connect().wait("error");
+      const lease = await store.claim(submitted.data.id);
+      if (!lease) throw Error("Run missing");
+      await store.finish(lease, "INTERRUPTED");
+    } finally {
+      for (const client of ws.clients) client.terminate();
+      ws.close();
+      server.close();
+      await app.close();
+      await store.closeStore();
+      await sql.end();
+      vi.unstubAllEnvs();
+    }
+  },
+  15000,
+);

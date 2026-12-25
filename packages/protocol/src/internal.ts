@@ -11,6 +11,7 @@ import {
   sandboxResource,
   step,
   target,
+  terminalServer,
   traceRef,
   usage,
 } from "./public.ts";
@@ -110,7 +111,7 @@ export const agentEvent = z.discriminatedUnion("type", [
 ]);
 export type AgentEvent = z.infer<typeof agentEvent>;
 
-export const executionProtocol = "workspace-v1-session-sandbox";
+export const executionProtocol = "workspace-v1-terminal";
 export const runtimeHealth = capabilities.extend({
   executionProtocol: z.literal(executionProtocol),
   project: traceRef.shape.project.optional(),
@@ -137,3 +138,18 @@ export const workspaceReply = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("edit"), checkpoint: z.uuid(), entries: workEntries }),
 ]);
 export type WorkspaceReply = z.infer<typeof workspaceReply>;
+
+export const terminalOpen = sandboxRequest
+  .omit({ action: true })
+  .extend({
+    type: z.literal("open"),
+    workspaceVersion: z.uuid().nullable(),
+    workCheckpoint: z.uuid().nullable(),
+  })
+  .strict();
+export type TerminalOpen = z.infer<typeof terminalOpen>;
+export const terminalEvent = z.discriminatedUnion("type", [
+  ...terminalServer.options,
+  z.strictObject({ type: z.literal("checkpoint"), checkpoint: z.uuid() }),
+]);
+export type TerminalEvent = z.infer<typeof terminalEvent>;

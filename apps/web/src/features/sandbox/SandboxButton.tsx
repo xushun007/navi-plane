@@ -1,8 +1,19 @@
 import type { SandboxResource } from "@navi/protocol/public";
-import { Check, Cloud, Copy, Pause, Play, RefreshCw, Trash2, X } from "lucide-react";
+import {
+  Check,
+  Cloud,
+  Copy,
+  Pause,
+  Play,
+  RefreshCw,
+  SquareTerminal,
+  Trash2,
+  X,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "../../shared/ui/Button";
+import { TerminalDialog } from "../terminal/TerminalDialog";
 import { useSandbox } from "./useSandbox";
 import "./sandbox.css";
 
@@ -97,7 +108,15 @@ function Details({ resource }: { resource: SandboxResource }) {
   );
 }
 
-function SandboxPanel({ sessionId, close }: { sessionId: string; close: () => void }) {
+function SandboxPanel({
+  sessionId,
+  close,
+  connect,
+}: {
+  sessionId: string;
+  close: () => void;
+  connect: (id: string) => void;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   const { resource, error, pending, load } = useSandbox(sessionId);
   const [confirming, confirm] = useState<string>();
@@ -196,6 +215,12 @@ function SandboxPanel({ sessionId, close }: { sessionId: string; close: () => vo
                   <Trash2 size={15} />
                   {pending === "destroy" ? "销毁中…" : "销毁"}
                 </Button>
+                {!paused && (
+                  <Button variant="ghost" disabled={locked} onClick={() => connect(id)}>
+                    <SquareTerminal size={15} />
+                    打开终端
+                  </Button>
+                )}
                 <Button
                   disabled={locked}
                   onClick={() => load({ action: paused ? "resume" : "pause", id })}
@@ -219,6 +244,7 @@ function SandboxPanel({ sessionId, close }: { sessionId: string; close: () => vo
 
 export function SandboxButton({ sessionId }: { sessionId: string }) {
   const [open, show] = useState(false);
+  const [terminal, connect] = useState<string>();
   return (
     <>
       <Button
@@ -235,7 +261,15 @@ export function SandboxButton({ sessionId }: { sessionId: string }) {
       </Button>
       {open &&
         createPortal(
-          <SandboxPanel sessionId={sessionId} close={() => show(false)} />,
+          terminal ? (
+            <TerminalDialog
+              sessionId={sessionId}
+              sandboxId={terminal}
+              back={() => connect(undefined)}
+            />
+          ) : (
+            <SandboxPanel sessionId={sessionId} close={() => show(false)} connect={connect} />
+          ),
           document.body,
         )}
     </>

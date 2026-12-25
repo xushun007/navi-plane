@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
+import websocket from "@fastify/websocket";
 import {
   type Execution,
   execution,
@@ -16,6 +17,7 @@ import { execute } from "./execution/runner.ts";
 import { SteeringInbox } from "./execution/steering.ts";
 import { initTracing } from "./observability/tracing.ts";
 import { manageE2B } from "./sandbox/e2b.ts";
+import { terminalSession } from "./sandbox/terminal.ts";
 import { workspaceHandler } from "./workspace/api.ts";
 
 loadRegistry(); // Validate trusted definitions before accepting traffic.
@@ -46,6 +48,11 @@ app.addHook("onRequest", async (req, reply) => {
   if (req.headers.authorization !== `Bearer ${process.env.AGENT_TOKEN || "local-demo"}`)
     return reply.code(403).send();
 });
+await app.register(websocket, {
+  options: { maxPayload: 131072, perMessageDeflate: false },
+  errorHandler: (_error, socket) => socket.terminate(),
+});
+app.get("/terminal", { websocket: true }, (socket) => terminalSession(socket));
 app.post("/workspace", workspaceHandler);
 app.post("/sandbox", async (req, reply) => {
   const parsed = sandboxRequest.safeParse(req.body);

@@ -61,7 +61,7 @@ export function Chat({ id, pendingId, details, onSent, target, configured }: Pro
   const options: NonNullable<Target>[] = [...defaults, ...agents];
   const selected = id ? target : options.find((option) => option.ref === choice);
   const cloudLabel = selected?.cloud
-    ? `云端 Linux · ${selected.cloud.allowInternet ? "允许公网访问" : "已禁用公网访问"}`
+    ? `云端 Linux · ${selected.cloud.storage ? "AgenticFS /mnt/data · " : ""}${selected.cloud.allowedDomains ? `限定出站 · ${selected.cloud.allowedDomains.join(", ")}` : selected.cloud.allowInternet ? "允许公网访问" : "已禁用公网访问"}`
     : undefined;
   const sdk = id ? Boolean(target) : choice !== "fake";
   const name = sdk
@@ -290,7 +290,14 @@ export function Chat({ id, pendingId, details, onSent, target, configured }: Pro
                       ? defaults.map((model) => (
                           <option value={model.ref} key={model.ref}>
                             {model.model}
-                            {model.cloud ? " · 云端 Linux" : model.sandbox ? " · Bash" : ""}
+                            {model.cloud?.storage && " · AgenticFS"}
+                            {model.cloud
+                              ? model.cloud.allowedDomains
+                                ? " · 云端 Linux · 限定联网"
+                                : " · 云端 Linux"
+                              : model.sandbox
+                                ? " · Bash"
+                                : ""}
                           </option>
                         ))
                       : !agents.length && <option value="sdk">Claude Agent SDK</option>}
@@ -299,7 +306,9 @@ export function Chat({ id, pendingId, details, onSent, target, configured }: Pro
                         {agents.map(({ ref, agent, cloud }) => (
                           <option value={ref} key={ref}>
                             {agent.name} · {agent.id}
-                            {cloud && " · 云端 Linux"}
+                            {cloud?.storage && " · AgenticFS"}
+                            {cloud &&
+                              (cloud.allowedDomains ? " · 云端 Linux · 限定联网" : " · 云端 Linux")}
                             {agents.some((a) => a.agent.id === agent.id && a.ref !== ref)
                               ? ` · ${ref.slice(0, 8)}`
                               : ""}

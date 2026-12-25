@@ -24,7 +24,13 @@ export const agentProfile = z.object({
 });
 const modelTarget = z.object({
   sandbox: z.boolean().optional(),
-  cloud: z.object({ allowInternet: z.boolean() }).optional(),
+  cloud: z
+    .object({
+      storage: z.literal("agenticfs").optional(),
+      allowInternet: z.boolean(),
+      allowedDomains: z.array(z.hostname()).min(1).max(64).optional(),
+    })
+    .optional(),
   model: z.string().min(1),
   ref: z.string().length(64),
 });
@@ -38,7 +44,9 @@ export function matchesTarget(a: Target, b: Target) {
     a.ref === b.ref &&
     a.model === b.model &&
     Boolean(a.sandbox) === Boolean(b.sandbox) &&
+    a.cloud?.storage === b.cloud?.storage &&
     a.cloud?.allowInternet === b.cloud?.allowInternet &&
+    a.cloud?.allowedDomains?.join(",") === b.cloud?.allowedDomains?.join(",") &&
     a.agent?.id === b.agent?.id &&
     a.agent?.tools.join(",") === b.agent?.tools.join(",")
   );
@@ -171,3 +179,23 @@ export const sandboxResource = z.strictObject({
   retentionSeconds: z.number().int().positive(),
 });
 export type SandboxResource = z.infer<typeof sandboxResource>;
+
+export const terminalClient = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.literal("input"), data: z.string().min(1).max(16384) }),
+  z.strictObject({
+    type: z.literal("resize"),
+    cols: z.int().min(2).max(500),
+    rows: z.int().min(1).max(250),
+  }),
+  z.strictObject({ type: z.literal("close") }),
+  z.strictObject({ type: z.literal("save") }),
+]);
+export type TerminalClient = z.infer<typeof terminalClient>;
+export const terminalServer = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.literal("ready") }),
+  z.strictObject({ type: z.literal("output"), data: z.base64().max(262144) }),
+  z.strictObject({ type: z.literal("saved") }),
+  z.strictObject({ type: z.literal("error"), code: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/) }),
+  z.strictObject({ type: z.literal("closed") }),
+]);
+export type TerminalServer = z.infer<typeof terminalServer>;

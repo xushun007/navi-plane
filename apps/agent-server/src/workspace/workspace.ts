@@ -4,6 +4,7 @@ import { copyFile, lstat, mkdir, mkdtemp, open, opendir, rm, writeFile } from "n
 import { join, resolve } from "node:path";
 import type { Execution, WorkspaceRequest } from "@navi/protocol/internal";
 import { session } from "@navi/protocol/public";
+import type { z } from "zod";
 import { shellState } from "./work-file.ts";
 
 export class WorkspaceError extends Error {
@@ -119,8 +120,8 @@ async function saveCheckpoint(drafts: string, device: number, bytes: Buffer, sig
 }
 
 // Read only immutable virtual state. Never fork the SDK workspace for browsing.
-export async function openWorkState(input: WorkspaceRequest) {
-  if (!input.workspaceVersion && !input.workCheckpoint) return;
+export async function openWorkState(input: WorkspaceRequest, { allowEmpty = false } = {}) {
+  if (!allowEmpty && !input.workspaceVersion && !input.workCheckpoint) return;
   const root = resolve(process.env.NAVI_DATA_DIR || ".local/sessions");
   const base = join(root, uuid(input.sessionId));
   const drafts = join(base, "work-checkpoints");
@@ -131,19 +132,28 @@ export async function openWorkState(input: WorkspaceRequest) {
   for (const path of [base, input.workCheckpoint ? drafts : snapshots]) {
     if (!(await checkedEntry(path, device)).isDirectory()) throw new WorkspaceError();
   }
+  function writable(state: z.infer<typeof shellState>) {
+    return {
+      state,
+      save: () => saveCheckpoint(drafts, device, Buffer.from(JSON.stringify(state))),
+    };
+  }
+  // The first Bash call may have created a guest before any successful snapshot.
+  function empty() {
+    return allowEmpty ? writable({ files: [], directories: [] }) : undefined;
+  }
   let path: string;
   if (input.workCheckpoint) {
     path = join(drafts, uuid(input.workCheckpoint));
   } else {
-    if (!input.workspaceVersion) throw new WorkspaceError();
+    if (!input.workspaceVersion) return empty();
     const source = await snapshotSource(snapshots, uuid(input.workspaceVersion), device);
     const cwd = join(source, "workspace");
     if (!(await checkedEntry(cwd, device)).isDirectory()) throw new WorkspaceError();
     path = join(cwd, ".navi-shell.json");
-    if (!(await optionalEntry(path, device))) return;
+    if (!(await optionalEntry(path, device))) return empty();
   }
-  const { state } = await readState(path, device);
-  return { state, save: () => saveCheckpoint(drafts, device, Buffer.from(JSON.stringify(state))) };
+  return writable((await readState(path, device)).state);
 }
 
 export async function prepareWorkspace(input: Input, signal?: AbortSignal) {

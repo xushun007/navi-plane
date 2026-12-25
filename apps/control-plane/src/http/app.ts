@@ -1,3 +1,4 @@
+import websocket from "@fastify/websocket";
 import { serviceLogger } from "@navi/protocol/logging";
 import {
   bodyLimit,
@@ -34,12 +35,17 @@ import { sendDownload } from "./download.ts";
 import { registerEvents } from "./events.ts";
 import { installIdentity } from "./identity.ts";
 import { registerSandbox } from "./sandbox.ts";
+import { registerTerminal } from "./terminal.ts";
 import { registerWorkspace } from "./workspace.ts";
 
 export const app = Fastify({
   bodyLimit,
   logController: new Fastify.LogController({ disableRequestLogging: true }),
   ...serviceLogger("control-plane"),
+});
+await app.register(websocket, {
+  options: { maxPayload: 128 * 1024, perMessageDeflate: false },
+  errorHandler: (_error, socket) => socket.terminate(),
 });
 installIdentity(app);
 const params = z.object({ id: z.uuid() });
@@ -211,6 +217,7 @@ app.get("/v1/runs/:id/trace", async (req, reply) => {
   }
   return reply.code(503).type("text/plain").send("暂时无法连接 Langfuse，请稍后重试。");
 });
+registerTerminal(app);
 registerWorkspace(app);
 registerSandbox(app);
 await registerEvents(app);

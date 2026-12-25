@@ -7,10 +7,15 @@
     "dev": "node --env-file-if-exists=../../.local/control.env --import tsx src/index.ts"
   },
   "dependencies": {
+    "@fastify/websocket": "11.3.8",
+    "@navi/protocol": "workspace:*",
+    "drizzle-orm": "^0.45.4",
     "fastify": "^5.12.10",
     "postgres": "^4.3.0",
-    "drizzle-orm": "^0.45.4",
-    "zod": "^4.6.7",
-    "@navi/protocol": "workspace:*"
+    "ws": "8.23.4",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/ws": "8.18.2"
   }
 }

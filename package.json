@@ -17,6 +17,7 @@
     "test:pool": "vitest run --no-file-parallelism apps/control-plane/src/infrastructure/postgres/leases.test.ts apps/control-plane/src/infrastructure/postgres/events.test.ts tests/integration",
     "dev:pool": "AGENT_URLS=http://127.0.0.1:4312,http://127.0.0.1:4313 pnpm -r --parallel run '/^dev(:replica)?$/'",
     "sandbox:check": "tsx scripts/sandbox-check.ts",
+    "dev:pool:network": "AGENT_URLS=http://127.0.0.1:4312,http://127.0.0.1:4313,http://127.0.0.1:4314,http://127.0.0.1:4315 pnpm -r --parallel run '/^dev(:(replica|cloud|packages))?$/'",
     "dev:pool:cloud": "AGENT_URLS=http://127.0.0.1:4312,http://127.0.0.1:4313,http://127.0.0.1:4314 pnpm -r --parallel run '/^dev(:(replica|cloud))?$/'"
   },
   "devDependencies": {
@@ -25,10 +26,12 @@
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
+    "@types/ws": "8.18.2",
     "postgres": "^4.3.0",
     "tsx": "^4.23.16",
     "typescript": "^7.1.2",
     "vite": "^8.4.5",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "ws": "8.23.4"
   }
 }

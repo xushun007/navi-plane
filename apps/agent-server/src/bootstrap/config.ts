@@ -75,9 +75,17 @@ function environment(): NodeJS.ProcessEnv {
 function binding(identity: unknown[], cloud?: E2BConfig) {
   if (cloud)
     identity.push("e2b-v1", cloud.apiUrl, cloud.domain, cloud.template, cloud.allowInternet);
+  if (cloud?.agenticFS) identity.push("agenticfs-v1", cloud.agenticFS);
+  if (cloud?.allowedDomains) identity.push(cloud.allowedDomains);
   return {
     ref: createHash("sha256").update(JSON.stringify(identity)).digest("hex"),
-    ...(cloud && { cloud: { allowInternet: cloud.allowInternet } }),
+    ...(cloud && {
+      cloud: {
+        ...(cloud.agenticFS && { storage: "agenticfs" as const }),
+        allowInternet: cloud.allowInternet,
+        allowedDomains: cloud.allowedDomains,
+      },
+    }),
   };
 }
 

@@ -1,6 +1,7 @@
 import { type SandboxInfo, type SandboxRequest, sandboxInfo } from "@navi/protocol/internal";
 import type { Sandbox } from "e2b";
-import type { E2BConfig } from "./config.ts";
+import { storageMetadata } from "./agenticfs.ts";
+import { type E2BConfig, packageEnvironment } from "./config.ts";
 import { SandboxFailure } from "./failure.ts";
 import type { Guest } from "./session.ts";
 
@@ -68,18 +69,23 @@ export async function createE2B(config: E2BConfig, binding?: Binding): Promise<G
     const current = await inspect(config, binding.sessionId, binding.id);
     if (current.state !== "released") {
       const sandbox = await Sandbox.connect(current.id, { timeoutMs: config.idleSeconds * 1000 });
-      return adapter(sandbox, { ...current, state: "running" }, true);
+      return adapter(sandbox, { ...current, state: "running" }, true, config);
     }
     binding.report(current);
   }
+  if (config.agenticFS && !binding) throw new SandboxFailure("create");
   const sandbox = await Sandbox.create(config.template, {
     ...(binding && {
-      metadata: { naviSession: binding.sessionId },
+      metadata: {
+        naviSession: binding.sessionId,
+        ...(config.agenticFS && storageMetadata(config.agenticFS, binding.sessionId)),
+      },
       lifecycle: { onTimeout: "pause" as const },
     }),
     timeoutMs: config.idleSeconds * 1000,
     network: {
       allowPublicTraffic: false,
+      ...(config.allowedDomains && { allowOut: config.allowedDomains }),
       denyOut: config.allowInternet
         ? [
             "127.0.0.0/8",
@@ -100,13 +106,32 @@ export async function createE2B(config: E2BConfig, binding?: Binding): Promise<G
   try {
     const info = binding ? await inspect(config, binding.sessionId, sandbox.sandboxId) : undefined;
     if (info && info.state !== "running") throw new Error("Not running");
-    return adapter(sandbox, info, false);
+    const guest = adapter(sandbox, info, false, config);
+    if (config.agenticFS) {
+      const check = await guest.run(
+        "grep -q ' /mnt/data ' /proc/self/mountinfo && test -r /mnt/data && test -w /mnt/data && test -x /mnt/data",
+        {
+          user: "user",
+          cwd: "/",
+          signal: AbortSignal.timeout(15000),
+          timeoutMs: 12000,
+          limit: 4096,
+        },
+      );
+      if (check.exitCode !== 0) throw new SandboxFailure("restore");
+    }
+    return guest;
   } catch (error) {
     await sandbox.kill().catch(() => false);
     throw error;
   }
 }
-function adapter(sandbox: Sandbox, info: SandboxInfo | undefined, reused: boolean): Guest {
+export function adapter(
+  sandbox: Sandbox,
+  info: SandboxInfo | undefined,
+  reused: boolean,
+  config: E2BConfig,
+): Guest {
   return {
     info,
     reused,
@@ -133,6 +158,7 @@ function adapter(sandbox: Sandbox, info: SandboxInfo | undefined, reused: boolea
       try {
         const handle = await sandbox.commands.run(command, {
           background: true,
+          envs: options.user === "user" ? packageEnvironment(config) : {},
           user: options.user,
           cwd: options.cwd,
           signal,
@@ -182,4 +208,15 @@ export async function checkE2B(config: E2BConfig) {
   } catch (error) {
     return error instanceof AuthenticationError ? "unauthorized" : "unavailable";
   }
+}
+
+export async function connectTerminal(
+  config: E2BConfig,
+  sessionId: string,
+  id: string,
+): Promise<Sandbox> {
+  const info = await inspect(config, sessionId, id);
+  if (info.state !== "running") throw new Error("Sandbox unavailable");
+  const { E2B } = await import("e2b");
+  return new E2B(options(config)).Sandbox.connect(id, { timeoutMs: config.idleSeconds * 1000 });
 }
