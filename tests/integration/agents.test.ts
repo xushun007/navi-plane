@@ -6,7 +6,7 @@ import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { capabilities, run, session } from "../../packages/protocol/src/index.ts";
+import { capabilities, run, session, workList } from "../../packages/protocol/src/index.ts";
 import { messagesFixture } from "../fixtures/messages.ts";
 
 async function endpoint(server: Server) {
@@ -120,8 +120,15 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
           expect(raw).toContain(`private-role-${i}`);
           expect(raw).not.toContain("browser-override");
           expect(raw).toContain('"model":"deepseek-flash"');
-          if (i === 0) expect(raw).not.toContain("mcp__shell__bash");
-          else {
+          const snapshot = await app.inject(`/v1/sessions/${first.sessionId}/workspace`);
+          if (i === 0) {
+            expect(snapshot.statusCode).toBe(404);
+            expect(raw).not.toContain("mcp__shell__bash");
+          } else {
+            expect(workList.parse(snapshot.json())).toMatchObject({
+              running: false,
+              entries: [{ path: "amount.js", bytes: 5, text: true, kind: "file" }],
+            });
             expect(result.plan).toEqual([
               { title: "检查数据", status: "completed" },
               { title: "验证结果", status: "completed" },
@@ -183,6 +190,9 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
             .array()
             .parse((await app.inject(`/v1/sessions/${result.sessionId}/runs`)).json())[0];
           expect(completed).toMatchObject({ status: "SUCCEEDED", runtimeId: nodes[i]?.runtimeId });
+          const empty = await app.inject(`/v1/sessions/${result.sessionId}/workspace`);
+          if (i === 0) expect(empty.statusCode).toBe(404);
+          else expect(workList.parse(empty.json())).toMatchObject({ running: false, entries: [] });
           const request = requests.find((raw) => raw.includes(text));
           expect(request).toBeDefined();
           expect(request?.includes("mcp__shell__bash")).toBe(i === 1);
@@ -246,18 +256,52 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
           release = resolve;
         });
         const running = execute(draft.lease, app.log);
+        const work = `/v1/sessions/${draft.data.sessionId}/workspace`;
+        const listWork = async () => workList.parse((await app.inject(work)).json());
+        const readWork = (version: string, path = "amount.js") =>
+          app.inject(`${work}/file?${new URLSearchParams({ version, path })}`);
+        const edit = (version: string, content: string) =>
+          app.inject({
+            method: "PUT",
+            url: `${work}/file`,
+            payload: { version, path: "amount.js", content },
+          });
         const history = async () =>
           run.array().parse((await app.inject(`/v1/sessions/${draft.data.sessionId}/runs`)).json());
         try {
           await expect
             .poll(async () => (await history())[0].steps[0]?.status, { timeout: 10000 })
             .toBe("success");
+          const state = await listWork();
+          expect(state.running).toBe(true);
+          const file = await readWork(state.version);
+          expect(file.body).toBe("5050\n");
+          expect(file.headers["content-disposition"]).toContain("attachment;");
+          expect(file.headers["content-type"]).toBe("application/octet-stream");
+          expect(file.headers["x-content-type-options"]).toBe("nosniff");
+          expect(file.headers["cache-control"]).toContain("no-store");
+          expect((await edit(state.version, "race")).json()).toEqual({ code: "SESSION_BUSY" });
           await store.finish(draft.lease, "INTERRUPTED");
         } finally {
           release();
           await running;
         }
         expect((await history())[0]).toMatchObject({ status: "INTERRUPTED", files: [] });
+        const state = await listWork();
+        expect(state.running).toBe(false);
+        expect((await readWork(state.version, "../.env")).statusCode).toBe(400);
+        expect((await readWork(state.version, "missing.txt")).statusCode).toBe(404);
+        expect((await edit(state.version, "大".repeat(700000))).statusCode).toBe(413);
+        expect(await listWork()).toEqual(state);
+        const edits = ["第一份\r\n", "Second\n"];
+        const results = await Promise.all(edits.map((content) => edit(state.version, content)));
+        expect(results.map((result) => result.statusCode).sort()).toEqual([200, 409]);
+        const winner = results.findIndex((result) => result.statusCode === 200);
+        const updated = workList.parse(results[winner].json());
+        expect(updated.version).not.toBe(state.version);
+        expect(await listWork()).toEqual(updated);
+        expect((await readWork(state.version)).statusCode).toBe(409);
+        expect((await readWork(updated.version)).body).toBe(edits[winner]);
         const next = await start("restore-file-request", draft.data.sessionId);
         expect((await store.loadInput(next.lease))?.workCheckpoint).toBeTruthy();
         await execute(next.lease, app.log);
@@ -270,7 +314,10 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         const download = await app.inject(
           `/v1/sessions/${draft.data.sessionId}/files/${restored?.files[0].id}`,
         );
-        expect(download.body).toBe("5050\n");
+        expect(download.body).toBe(edits[winner]);
+        expect(
+          requests.some((r) => r.includes("restore-file-request") && r.includes("Recovered /work")),
+        ).toBe(true);
       } finally {
         await app.close();
         await store.closeStore();

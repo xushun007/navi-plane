@@ -30,8 +30,10 @@ import {
 } from "../infrastructure/postgres/store.ts";
 import { cancel } from "../modules/runs/execute.ts";
 import { agentCapabilities, headers, probe } from "../modules/scheduling/registry.ts";
+import { sendDownload } from "./download.ts";
 import { registerEvents } from "./events.ts";
 import { installIdentity } from "./identity.ts";
+import { registerWorkspace } from "./workspace.ts";
 
 export const app = Fastify({
   bodyLimit,
@@ -159,15 +161,7 @@ app.get("/v1/sessions/:id/files/:fileId", async (req, reply) => {
   const { id, fileId } = params.extend({ fileId: z.uuid() }).parse(req.params);
   const file = await download(req.principal, id, fileId);
   if (!file) return reply.code(404).send();
-  const encoded = encodeURIComponent(file.name).replaceAll("'", "%27");
-  return reply
-    .headers({
-      "Content-Type": "application/octet-stream",
-      "Content-Disposition": `attachment; filename*=UTF-8''${encoded}`,
-      "X-Content-Type-Options": "nosniff",
-      "Cache-Control": "private, no-store",
-    })
-    .send(file.data);
+  return sendDownload(reply, file.name, file.data);
 });
 app.put("/v1/runs/:id/feedback", async (req, reply) => {
   const { value } = z.object({ value: feedback }).parse(req.body);
@@ -216,4 +210,5 @@ app.get("/v1/runs/:id/trace", async (req, reply) => {
   }
   return reply.code(503).type("text/plain").send("暂时无法连接 Langfuse，请稍后重试。");
 });
+registerWorkspace(app);
 await registerEvents(app);
