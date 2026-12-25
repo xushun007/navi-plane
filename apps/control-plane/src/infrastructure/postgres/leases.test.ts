@@ -72,6 +72,7 @@ describe.skipIf(!url)("PostgreSQL run leases", () => {
     if (!next) throw new Error("No replacement");
     expect(await store.dispatch(old, [node])).toBe(undefined);
     expect(await store.dispatch(next, [node])).toBe(node);
+    expect(await store.updatePlan(old, [{ title: "stale", status: "pending" }])).toBe(false);
     await store.append(old, "stale", "delta");
     await store.markThinking(old, null);
     await store.updateSteps(old, [{ id: randomUUID(), tool: "save", status: "success" }]);
@@ -83,6 +84,7 @@ describe.skipIf(!url)("PostgreSQL run leases", () => {
       answer: "",
       thinking: null,
       steps: [],
+      plan: [],
       status: "RUNNING",
     });
     const [row] =
@@ -94,6 +96,34 @@ describe.skipIf(!url)("PostgreSQL run leases", () => {
     ]);
     await store.finish(next, "INTERRUPTED");
     expect((await store.getRun(localPrincipal, id))?.status).toBe("INTERRUPTED");
+  });
+  it("keeps the last committed plan after cancellation and isolates it by run and owner", async () => {
+    const id = await submit();
+    const lease = await store.claim(id);
+    if (!lease) throw new Error("No lease");
+    const first = [{ title: "analyze", status: "pending" as const }];
+    const latest = [{ title: "analyze", status: "in_progress" as const }];
+    expect(await store.updatePlan(lease, first)).toBe(false);
+    await store.dispatch(lease, [node]);
+    expect(await store.updatePlan(lease, first)).toBe(true);
+    expect(await store.updatePlan(lease, latest)).toBe(true);
+    await store.cancelRun(localPrincipal, id);
+    expect(await store.updatePlan(lease, latest)).toBe(false);
+    expect(await store.updatePlan(lease, [])).toBe(false);
+    const saved = await store.getRun(localPrincipal, id);
+    if (!saved) throw new Error("Missing run");
+    expect(saved).toMatchObject({ status: "CANCELLED", plan: latest, sequence: 4 });
+    const outsider = { ...localPrincipal, ownerId: randomUUID() };
+    expect(await store.getRun(outsider, id)).toBeUndefined();
+    expect(await store.eventPage(outsider, id, -1)).toEqual([]);
+    const next = await store.submit(localPrincipal, saved.sessionId, "next", randomUUID());
+    if (!next || typeof next === "string") throw new Error("Missing next run");
+    expect(next.data.plan).toEqual([]);
+    await store.cancelRun(localPrincipal, next.data.id);
+    expect((await store.history(localPrincipal, saved.sessionId))?.map((run) => run.plan)).toEqual([
+      latest,
+      [],
+    ]);
   });
   it("publishes missing context only with a fenced SDK success", async () => {
     const target = { model: "fixture", ref: "e".repeat(64) };

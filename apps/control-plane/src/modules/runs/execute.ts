@@ -12,6 +12,7 @@ import {
   renew,
   succeed,
   updateContext,
+  updatePlan,
   updateSteps,
 } from "../../infrastructure/postgres/store.ts";
 import { candidatesFor, headers } from "../scheduling/registry.ts";
@@ -111,6 +112,10 @@ export async function execute(lease: Lease, logger: FastifyBaseLogger) {
       await deltas.boundary();
       controller.signal.throwIfAborted();
       if (event.type === "tool.progress") continue;
+      if (event.type === "plan") {
+        if (!(await updatePlan(lease, event.plan))) return;
+        continue;
+      }
       if (event.type === "context") {
         if (!(await updateContext(lease, event.context))) return;
         continue;

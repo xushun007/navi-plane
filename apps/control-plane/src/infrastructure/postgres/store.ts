@@ -223,6 +223,18 @@ export const getRun = async (actor: Principal, id: string) => {
   const [row] = await db.execute(sql`SELECT * FROM runs WHERE id=${id} AND ${visibleRun(actor)}`);
   return row ? run.parse(row) : undefined;
 };
+// A repeated snapshot is accepted without advancing the SSE cursor. The row lock
+// checks the lease even when the plan has not changed.
+export async function updatePlan(lease: Lease, plan: Run["plan"]) {
+  const rows = await db.execute(sql`WITH writable AS (
+    SELECT id, plan, ${JSON.stringify(plan)}::jsonb AS incoming FROM runs
+    WHERE ${owned(lease)} AND dispatched FOR UPDATE
+  ), changed AS (
+    UPDATE runs SET plan=w.incoming,sequence=sequence+1 FROM writable w
+    WHERE runs.id=w.id AND w.plan IS DISTINCT FROM w.incoming
+  ) SELECT id FROM writable`);
+  return rows.length === 1;
+}
 export async function updateContext(lease: Lease, context: NonNullable<Run["context"]>) {
   const rows = await db.execute(
     sql`UPDATE runs SET context=${JSON.stringify(context)}::jsonb,sequence=sequence+1 WHERE ${owned(lease)} AND dispatched RETURNING id`,
