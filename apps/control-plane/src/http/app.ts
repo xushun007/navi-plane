@@ -8,6 +8,7 @@ import {
   projectDecision,
   projectEdit,
   sessionPrompt,
+  steerInput,
   traceLink,
 } from "@navi/protocol/public";
 import Fastify from "fastify";
@@ -16,6 +17,7 @@ import {
   cancelRun,
   createSession,
   download,
+  enqueueSteering,
   getRun,
   history,
   listSessions,
@@ -171,6 +173,14 @@ app.put("/v1/runs/:id/feedback", async (req, reply) => {
   const { value } = z.object({ value: feedback }).parse(req.body);
   const updated = await saveFeedback(req.principal, params.parse(req.params).id, value);
   return updated ?? reply.code(404).send();
+});
+app.post("/v1/runs/:id/steer", async (req, reply) => {
+  const { id } = params.parse(req.params);
+  const input = steerInput.parse(req.body);
+  const result = await enqueueSteering(req.principal, id, input);
+  if (!result) return reply.code(404).send();
+  if (typeof result === "string") return reply.code(409).send({ code: result });
+  return result;
 });
 app.post("/v1/runs/:id/cancel", async (req, reply) => {
   const { id } = params.parse(req.params);
