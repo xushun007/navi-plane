@@ -1,17 +1,6 @@
 import { AssistantRuntimeProvider, ComposerPrimitive, ThreadPrimitive } from "@assistant-ui/react";
 import { type Capabilities, matchesTarget, type Target, totalTokens } from "@navi/protocol/public";
-import {
-  ArrowDown,
-  ArrowUp,
-  Box,
-  Calculator,
-  CaseSensitive,
-  Code2,
-  Hand,
-  Map as MapIcon,
-  NotebookPen,
-  Square,
-} from "lucide-react";
+import { ArrowDown, ArrowUp, Box, Code2, Map as MapIcon, NotebookPen, Square } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "../../shared/ui/Button";
 import { Hero } from "../../shared/ui/Plane";
@@ -20,15 +9,12 @@ import { useArtifactPanel } from "../artifacts/ArtifactWorkspace";
 import { FilePicker, PendingFiles } from "../attachments/Files";
 import { ContextDetails } from "../runs/ContextReport";
 import { runActivity } from "../runs/RunProgress";
+import { AgentPicker } from "./AgentPicker";
 import { Message } from "./Message";
 import { SteerButton, useSteering } from "./Steering";
+import { agentName, harness, preferred, role, summary, targets } from "./targets";
 import { labels, useChat } from "./useChat";
 
-const examples = [
-  { icon: Calculator, label: "计算 24 × 7", text: "计算 24 × 7" },
-  { icon: CaseSensitive, label: "反转字符串", text: "反转 Navi Plane" },
-  { icon: Hand, label: "打个招呼", text: "你好，Navi！" },
-];
 const prompts = [
   {
     icon: MapIcon,
@@ -55,34 +41,31 @@ interface Props {
   onSent: (id: string) => void;
 }
 export function Chat({ id, pendingId, details, onSent, target, configured }: Props) {
-  const [choice, choose] = useState("fake");
-  const { target: defaultModel, agents = [] } = configured;
-  const defaults = configured.defaults ?? (defaultModel ? [defaultModel] : []);
-  const options: NonNullable<Target>[] = [...defaults, ...agents];
-  const selected = id ? target : options.find((option) => option.ref === choice);
-  const cloudLabel = selected?.cloud
-    ? `云端 Linux · ${selected.cloud.storage ? "AgenticFS /mnt/data · " : ""}${selected.cloud.allowedDomains ? `限定出站 · ${selected.cloud.allowedDomains.join(", ")}` : selected.cloud.allowInternet ? "允许公网访问" : "已禁用公网访问"}`
-    : undefined;
-  const sdk = id ? Boolean(target) : choice !== "fake";
-  const name = sdk
-    ? (selected?.agent?.name ?? selected?.model ?? "Claude Agent SDK")
-    : "演示 Agent";
-  const available =
-    (!id || target !== undefined) &&
-    (!sdk || options.some((option) => selected && matchesTarget(option, selected)));
-  const info = !sdk
-    ? "本地演示模式 · 上传文件可提取文字并下载"
-    : available
-      ? selected?.cloud && !id
-        ? "运行命令时会向云端发送工作区和文本附件，可能产生模型与沙箱费用。"
+  const options = useMemo(() => targets(configured), [configured]);
+  const [choice, choose] = useState<string>();
+  const defaults = options.filter((t) => !role(t));
+  const initial = preferred(defaults.length ? defaults : options);
+  // Pin even the initial choice. A refresh must never redirect a draft to another provider.
+  useEffect(() => {
+    if (!id && !choice && initial) choose(initial.ref);
+  }, [choice, initial, id]);
+  const selected = id ? target : choice ? options.find((t) => t.ref === choice) : initial;
+  const legacy = Boolean(id && target === null);
+  const name = selected ? (selected.agent?.name ?? selected.model) : legacy ? "离线会话" : "加载中";
+  const available = legacy || Boolean(selected && options.some((t) => matchesTarget(t, selected)));
+  const info = !available
+    ? id
+      ? "当前版本不可用，请等待服务恢复或新建会话"
+      : !options.length
+        ? "暂无可用模型，请检查服务连接和模型配置"
+        : "当前版本不可用，请重新选择"
+    : legacy
+      ? "此会话使用原有离线环境"
+      : selected?.cloud && !id
+        ? "执行命令会向云端发送工作区和文本附件，可能产生模型与沙箱费用。"
         : id
           ? "AI 生成的内容可能有误，请核实重要信息。"
-          : "发送消息将使用已配置的模型 API 额度"
-      : choice === "sdk" && !id
-        ? "请在根目录 .env 配置 MODEL_BASE_URL、MODEL_API_KEY 和 MODEL_NAME"
-        : id
-          ? "当前版本不可用，请等待服务恢复或新建会话"
-          : "当前版本不可用，请重新选择";
+          : "发送消息将使用已配置的模型 API 额度";
   const draft = useArtifactDraft();
   const { recover, rate, runtime, runs, latest, running, pending, error, disconnected } = useChat(
     id,
@@ -110,7 +93,7 @@ export function Chat({ id, pendingId, details, onSent, target, configured }: Pro
   const steering = useSteering(
     runtime.thread.composer,
     latest,
-    sdk,
+    Boolean(selected),
     available && !disconnected && !pending,
   );
 
@@ -141,8 +124,14 @@ export function Chat({ id, pendingId, details, onSent, target, configured }: Pro
                   {latest.status === "RUNNING"
                     ? runActivity(latest, disconnected)
                     : labels[latest.status]}{" "}
-                  · {sdk ? `${name} · Claude Agent SDK` : "Fake Harness"}
+                  ·{" "}
+                  {selected
+                    ? `${agentName(selected)} · ${harness(selected)} · ${summary(selected)}`
+                    : name}
                 </p>
+                {selected?.cloud?.allowedDomains && (
+                  <p>允许访问 {selected.cloud.allowedDomains.join("、")}</p>
+                )}
                 {latest.finished && (
                   <p>总耗时 {((latest.finished - latest.started) / 1000).toFixed(2)} 秒</p>
                 )}
@@ -188,7 +177,7 @@ export function Chat({ id, pendingId, details, onSent, target, configured }: Pro
             <h1>
               你好，我是 <b>Navi</b>
             </h1>
-            <p>发送一条消息，或选择下方示例开始体验</p>
+            <p>{available ? "发送一条消息，或选择示例填入输入框" : info}</p>
           </div>
         ) : (
           <div className="history">
@@ -233,21 +222,23 @@ export function Chat({ id, pendingId, details, onSent, target, configured }: Pro
           </div>
         )}
         <div className="column dock">
-          {selected && !selected.agent && selected.sandbox && available && (
+          {selected && (!id || selected.agent || selected.sandbox) && (
             <div className="agent-info">
-              <span>{cloudLabel ?? "会话沙箱 · Bash · Python · JavaScript · 文件生成"}</span>
-            </div>
-          )}
-          {selected?.agent && (
-            <div className="agent-info">
-              {selected.agent.description && !id && <span>{selected.agent.description}</span>}
-              <span>
-                {selected.model} ·{" "}
-                {selected.agent.tools
-                  .map((tool) => (tool === "bash" ? (cloudLabel ?? "虚拟 Bash") : "可生成文件"))
-                  .join("、") || "仅文本回复"}{" "}
-                · 版本 {selected.ref.slice(0, 8)}
-              </span>
+              {selected.agent?.description && !id && !selected.cloud && (
+                <span>{selected.agent.description}</span>
+              )}
+              <div>
+                {summary(selected)}
+                {selected.agent && (
+                  <span className="agent-tools">
+                    {selected.agent.tools.includes("save_file")
+                      ? " · 可生成文件"
+                      : selected.agent.tools.length === 0
+                        ? " · 仅文本回复"
+                        : ""}
+                  </span>
+                )}
+              </div>
             </div>
           )}
           {id && <ArtifactInput draft={draft} busy={pending || Boolean(running) || !available} />}
@@ -280,55 +271,18 @@ export function Chat({ id, pendingId, details, onSent, target, configured }: Pro
               />
               <div className="toolbar">
                 {!steering.active && <FilePicker />}
-                <Box size={16} />
+                <Box className="agent-icon" size={16} />
                 {id ? (
                   <span className="agent-name" title={name}>
                     {name}
                   </span>
                 ) : (
-                  <select
-                    aria-label="选择模型"
-                    value={choice}
+                  <AgentPicker
+                    options={options}
+                    selected={selected ?? undefined}
                     disabled={pending}
-                    onChange={(e) => choose(e.target.value)}
-                  >
-                    <option value="fake">演示 Agent</option>
-                    {defaults.length
-                      ? defaults.map((model) => (
-                          <option value={model.ref} key={model.ref}>
-                            {model.model}
-                            {model.cloud?.storage && " · AgenticFS"}
-                            {model.cloud
-                              ? model.cloud.allowedDomains
-                                ? " · 云端 Linux · 限定联网"
-                                : " · 云端 Linux"
-                              : model.sandbox
-                                ? " · Bash"
-                                : ""}
-                          </option>
-                        ))
-                      : !agents.length && <option value="sdk">Claude Agent SDK</option>}
-                    {agents.length > 0 && (
-                      <optgroup label="Agent">
-                        {agents.map(({ ref, agent, cloud }) => (
-                          <option value={ref} key={ref}>
-                            {agent.name} · {agent.id}
-                            {cloud?.storage && " · AgenticFS"}
-                            {cloud &&
-                              (cloud.allowedDomains ? " · 云端 Linux · 限定联网" : " · 云端 Linux")}
-                            {agents.some((a) => a.agent.id === agent.id && a.ref !== ref)
-                              ? ` · ${ref.slice(0, 8)}`
-                              : ""}
-                          </option>
-                        ))}
-                      </optgroup>
-                    )}
-                    {sdk && !selected && (choice !== "sdk" || options.length > 0) && (
-                      <option value={choice} disabled>
-                        当前版本不可用
-                      </option>
-                    )}
-                  </select>
+                    choose={choose}
+                  />
                 )}
                 {steering.active && (
                   <SteerButton
@@ -349,16 +303,16 @@ export function Chat({ id, pendingId, details, onSent, target, configured }: Pro
               </div>
             </ComposerPrimitive.Root>
           </ComposerPrimitive.AttachmentDropzone>
-          {empty && (
+          {empty && available && !legacy && (
             <div className="examples">
-              {(sdk ? prompts : examples).map(({ icon: Icon, label, text }) => (
+              {prompts.map(({ icon: Icon, label, text }) => (
                 <Button
                   key={label}
                   variant="outline"
                   disabled={pending || !available}
                   onClick={() => {
                     runtime.thread.composer.setText(text);
-                    runtime.thread.composer.send();
+                    input.current?.focus();
                   }}
                 >
                   <Icon size={16} />
@@ -368,7 +322,11 @@ export function Chat({ id, pendingId, details, onSent, target, configured }: Pro
             </div>
           )}
         </div>
-        <footer>{steering.active ? "追加文字不停止任务，模型可能在后续步骤中处理。" : info}</footer>
+        {(!empty || available) && (
+          <footer>
+            {steering.active ? "追加文字不停止任务，模型可能在后续步骤中处理。" : info}
+          </footer>
+        )}
       </ThreadPrimitive.Root>
     </AssistantRuntimeProvider>
   );

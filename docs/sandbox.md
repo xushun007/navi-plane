@@ -23,7 +23,7 @@ SANDBOX_ALLOW_INTERNET=false
 
 1. 运行 `pnpm sandbox:check`。只读取一次沙箱列表，不创建实例。401 时核对完整密钥、启用状态、有效期和所属地域。不要把 API Key ID、脱敏值或 RAM AccessKey 填进来。
 2. 运行 `pnpm sandbox:check --live` 会产生费用。仅在确认可用额度后执行。它依次创建两个临时实例，使用合成附件测试非 root 命令、Python、检查点回传和跨实例恢复。每次尝试结束都会请求销毁。没有模型请求。
-3. 使用已有的模型配置，运行 `pnpm dev:pool:cloud`。它在双实例池基础上增加 4314 云执行实例。避免和已有开发池同时占用同一端口。新建会话选择带「云端 Linux」标识的模型或 Agent。普通 `pnpm dev:pool` 不加载该文件。
+3. 使用已有的模型配置，运行 `pnpm dev:pool:cloud`。它在双实例池基础上增加 4314 云执行实例。避免和已有开发池同时占用同一端口。新建会话选择 Agent，在「高级设置」将沙箱设为「云端 Linux」并应用。普通 `pnpm dev:pool` 不加载该文件。
 4. 可发送「请在 /work 用 Python 计算 6×7 并写入 result.txt」。打开工作区查看结果。下一轮验证 Agent 能否读到该文件。
 
 单实例与 Compose 可改用根目录 `.env` 或 Agent Server 的进程环境。Compose 共享配置会影响两个 Agent Server。所有 SANDBOX_* 变量应来自同一来源。通过进程传入模型参数时，也要通过进程传入沙箱配置。请勿设置 E2B_SANDBOX_URL。更换 Key 后重启读取该文件的实例。
@@ -59,7 +59,7 @@ SANDBOX_ALLOW_INTERNET=false
 
 ## 限定公网出站
 
-在 `.local/packages.env` 设置以下内容，保留 `.local/cloud.env` 中的 `SANDBOX_ALLOW_INTERNET=false`。运行 `pnpm dev:pool:network` 会保留 4314 云节点并增加 4315 限定联网节点。新会话选择「云端 Linux · 限定联网」。线上部署可直接将同一配置传入指定节点。
+在 `.local/packages.env` 设置以下内容，保留 `.local/cloud.env` 中的 `SANDBOX_ALLOW_INTERNET=false`。运行 `pnpm dev:pool:network` 会保留 4314 云节点并增加 4315 限定联网节点。新会话在「高级设置」选择「云端 Linux」，将网络策略设为「限定联网」并应用。线上部署可直接将同一配置传入指定节点。
 
 ```dotenv
 SANDBOX_ALLOWED_DOMAINS=github.com,codeload.github.com,raw.githubusercontent.com,api.github.com,registry.npmjs.org,pypi.org,files.pythonhosted.org

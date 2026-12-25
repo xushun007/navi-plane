@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { offlineFixture } from "./offlineFixture";
 
 test.use({ channel: "chrome", baseURL: process.env.NAVI_E2E_URL ?? "http://127.0.0.1:4173" });
 
@@ -15,6 +16,7 @@ test("reuses the key after lost first and follow-up responses, then rotates afte
     if ([1, 3, 4].includes(attempts.length)) return route.abort("failed");
     await route.fulfill({ response });
   });
+  await offlineFixture(page);
   await page.goto("/");
   const input = page.getByRole("textbox");
   const send = page.getByRole("button", { name: "发送", exact: true });
@@ -48,6 +50,7 @@ test("recovers an acknowledged first submission after refresh without reuploadin
     ids.push((await response.json()).sessionId);
     await route.abort("failed");
   });
+  await offlineFixture(page);
   await page.goto("/");
   const pick = page.waitForEvent("filechooser");
   await page.getByRole("button", { name: "添加附件" }).click();
