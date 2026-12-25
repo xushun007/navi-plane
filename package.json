@@ -15,7 +15,9 @@
     "format": "biome format --write .",
     "e2e": "playwright test tests/e2e",
     "test:pool": "vitest run --no-file-parallelism apps/control-plane/src/infrastructure/postgres/leases.test.ts apps/control-plane/src/infrastructure/postgres/events.test.ts tests/integration",
-    "dev:pool": "AGENT_URLS=http://127.0.0.1:4312,http://127.0.0.1:4313 pnpm -r --parallel run '/^dev(:replica)?$/'"
+    "dev:pool": "AGENT_URLS=http://127.0.0.1:4312,http://127.0.0.1:4313 pnpm -r --parallel run '/^dev(:replica)?$/'",
+    "sandbox:check": "tsx scripts/sandbox-check.ts",
+    "dev:pool:cloud": "AGENT_URLS=http://127.0.0.1:4312,http://127.0.0.1:4313,http://127.0.0.1:4314 pnpm -r --parallel run '/^dev(:(replica|cloud))?$/'"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.11",

@@ -1,0 +1,146 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, it, vi } from "vitest";
+import { cloudSession, type Guest } from "../../apps/agent-server/src/sandbox/session.ts";
+import { captureCommand, restoreCommand } from "../../apps/agent-server/src/sandbox/transfer.ts";
+import { bashSession } from "../../apps/agent-server/src/tools/bash/bash.ts";
+import { readWorkFile } from "../../apps/agent-server/src/workspace/work-file.ts";
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+const config = {
+  apiKey: "test-key",
+  apiUrl: "https://api.example.test",
+  domain: "example.test",
+  template: "test",
+  allowInternet: false,
+  idleSeconds: 60,
+  maxConcurrent: 1,
+};
+const state = { files: [], directories: [] };
+const ok = { stdout: "", stderr: "", exitCode: 0 };
+function fixture() {
+  const captured = { directories: [], files: [["/work/a.txt", "NDI="]] };
+  const guest = {
+    upload: vi.fn<Guest["upload"]>().mockResolvedValue(undefined),
+    renew: vi.fn<Guest["renew"]>().mockResolvedValue(undefined),
+    close: vi.fn<Guest["close"]>().mockResolvedValue(undefined),
+    run: vi.fn<Guest["run"]>(async (command) => {
+      if (command === captureCommand()) return { ...ok, stdout: JSON.stringify(captured) };
+      if (command === restoreCommand()) return ok;
+      if (command === "bad") return { ...ok, exitCode: 7, stderr: "failed" };
+      return { ...ok, stdout: "a".repeat(9000) };
+    }),
+  };
+  const create = vi.fn(async () => guest);
+  const controller = new AbortController();
+  const session = cloudSession(config, controller.signal, create);
+  return { create, guest, session, controller, captured };
+}
+it("serializes cloud commands, checkpoints only successes and rebuilds after rollback", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "navi-cloud-"));
+  const { create, guest, session, controller, captured } = fixture();
+  try {
+    const run = bashSession(
+      cwd,
+      [{ name: "data.csv", text: "x,42" }],
+      controller.signal,
+      undefined,
+      "test",
+      false,
+      undefined,
+      session,
+    );
+    expect(create).not.toHaveBeenCalled();
+    const changes = vi.fn();
+    const [first, failed] = await Promise.all([run("write", changes), run("bad", changes)]);
+    expect(first.stdout).toMatch(/\[truncated\]$/);
+    expect(failed.exitCode).toBe(7);
+    expect(changes).toHaveBeenCalledTimes(1);
+    expect(await readWorkFile(cwd, "a.txt")).toBe("42");
+    expect(guest.close).toHaveBeenCalledTimes(1);
+    expect(create).toHaveBeenCalledTimes(1);
+    await run("read");
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(guest.upload.mock.calls[1][0])).toEqual({
+      ...captured,
+      attachments: [["data.csv", "x,42"]],
+    });
+    expect(guest.run).toHaveBeenCalledWith(
+      "read",
+      expect.objectContaining({ user: "user", cwd: "/work", timeoutMs: 0 }),
+    );
+  } finally {
+    await session.close();
+    await rm(cwd, { recursive: true, force: true });
+  }
+  expect(guest.close).toHaveBeenCalledTimes(2);
+});
+it("renews active commands beyond idle TTL without replay and cancels the guest", async () => {
+  vi.useFakeTimers();
+  const { session, guest, controller } = fixture();
+  const started = deferred<void>();
+  guest.run.mockResolvedValueOnce(ok).mockImplementationOnce(async (_, opts) => {
+    started.resolve();
+    return new Promise((_, reject) =>
+      opts.signal.addEventListener("abort", () => reject(Error("provider detail"))),
+    );
+  });
+  try {
+    const task = session.run("long", state, []);
+    await started.promise;
+    await vi.advanceTimersByTimeAsync(92000);
+    expect(guest.renew).toHaveBeenCalledTimes(4);
+    controller.abort();
+    await expect(task).rejects.toMatchObject({ name: "AbortError" });
+    expect(guest.run).toHaveBeenCalledTimes(2);
+  } finally {
+    await session.close();
+    vi.useRealTimers();
+  }
+  expect(guest.close).toHaveBeenCalledTimes(1);
+});
+it("reclaims a late allocation and enforces capacity even during creation", async () => {
+  const { session, guest, create, controller } = fixture();
+  const second = fixture();
+  const pending = deferred<typeof guest>();
+  create.mockReturnValueOnce(pending.promise);
+  try {
+    const task = session.run("start", state, []);
+    await expect(second.session.run("other", state, [])).rejects.toMatchObject({
+      reason: "capacity",
+    });
+    controller.abort();
+    pending.resolve(guest);
+    await expect(task).rejects.toMatchObject({ name: "AbortError" });
+    expect(guest.run).not.toHaveBeenCalled();
+    expect(guest.close).toHaveBeenCalledOnce();
+    await second.session.run("other", state, []);
+  } finally {
+    await session.close();
+    await second.session.close();
+  }
+});
+it("discards an invalid checkpoint and hides provider diagnostics", async () => {
+  const { session, guest, create } = fixture();
+  try {
+    guest.run
+      .mockResolvedValueOnce(ok)
+      .mockResolvedValueOnce(ok)
+      .mockResolvedValueOnce({ ...ok, stdout: "invalid" });
+    await expect(session.run("write", state, [])).rejects.toMatchObject({ reason: "capture" });
+    expect(guest.close).toHaveBeenCalledOnce();
+    create.mockRejectedValueOnce(Error(config.apiKey));
+    await expect(session.run("retry", state, [])).rejects.toThrow(
+      /^Cloud sandbox failure: create\. No workspace changes committed\. Do not automatically repeat commands\.$/,
+    );
+  } finally {
+    await session.close();
+  }
+});

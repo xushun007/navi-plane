@@ -4,12 +4,14 @@ import { parseEnv } from "node:util";
 import { type AgentTarget, agentProfile, matchesTarget, type Target } from "@navi/protocol/public";
 import { z } from "zod";
 import { rates } from "../harness/claude/usage.ts";
+import { type E2BConfig, parseSandbox, sandboxEnvironment } from "../sandbox/config.ts";
 
 const reasoningEffort = z.enum(["low", "medium", "high", "xhigh", "max"]);
 
 export interface Provider {
   effort?: z.infer<typeof reasoningEffort>;
   sandbox?: boolean;
+  cloud?: E2BConfig;
   githubSessions?: string[];
   agent?: z.infer<typeof definition>;
   pricing?: ReturnType<typeof rates>;
@@ -57,7 +59,7 @@ function environment(): NodeJS.ProcessEnv {
   try {
     const env = parseEnv(readFileSync(new URL("../../../../.env", import.meta.url), "utf8"));
     return {
-      ...env,
+      ...sandboxEnvironment(env, process.env),
       MODEL_REASONING_EFFORT: process.env.MODEL_REASONING_EFFORT ?? env.MODEL_REASONING_EFFORT,
       NAVI_DEFAULT_SANDBOX: process.env.NAVI_DEFAULT_SANDBOX ?? env.NAVI_DEFAULT_SANDBOX,
       NAVI_GITHUB_SESSIONS: process.env.NAVI_GITHUB_SESSIONS ?? env.NAVI_GITHUB_SESSIONS,
@@ -68,15 +70,24 @@ function environment(): NodeJS.ProcessEnv {
     throw error;
   }
 }
+// Keep the existing local references stable. Pin cloud sessions to a template,
+// endpoint and network policy, independent of secret rotation and host capacity.
+function binding(identity: unknown[], cloud?: E2BConfig) {
+  if (cloud)
+    identity.push("e2b-v1", cloud.apiUrl, cloud.domain, cloud.template, cloud.allowInternet);
+  return {
+    ref: createHash("sha256").update(JSON.stringify(identity)).digest("hex"),
+    ...(cloud && { cloud: { allowInternet: cloud.allowInternet } }),
+  };
+}
+
 export function describe(provider: Provider | null) {
   if (!provider) return null;
   const { model, baseURL } = provider;
   return {
     model,
     ...(provider.sandbox ? { sandbox: true } : {}),
-    ref: createHash("sha256")
-      .update(JSON.stringify(["default-v1", baseURL, model, Boolean(provider.sandbox)]))
-      .digest("hex"),
+    ...binding(["default-v1", baseURL, model, Boolean(provider.sandbox)], provider.cloud),
   };
 }
 
@@ -103,12 +114,14 @@ function definitions(raw?: string) {
 
 export function loadRegistry(env: NodeJS.ProcessEnv = environment()) {
   const provider = parseProvider(env);
+  const cloud = parseSandbox(env);
   const githubSessions = (env.NAVI_GITHUB_SESSIONS ?? "")
     .split(",")
     .map((v) => v.trim())
     .filter((v) => z.uuid().safeParse(v).success);
   if (provider && env.NAVI_DEFAULT_SANDBOX === "true") {
     provider.sandbox = true;
+    provider.cloud = cloud;
     provider.githubSessions = githubSessions;
   }
   const target = describe(provider);
@@ -119,11 +132,10 @@ export function loadRegistry(env: NodeJS.ProcessEnv = environment()) {
     const selected = parseProvider({ ...env, MODEL_NAME: agent.model });
     if (!selected) throw new Error("NAVI_AGENTS requires a valid model endpoint and credential");
     if (agent.model !== provider?.model) selected.pricing = undefined;
-    const ref = createHash("sha256")
-      .update(JSON.stringify(["agent-v1", selected.baseURL, agent]))
-      .digest("hex");
-    agents.push({ model: agent.model, ref, agent: agentProfile.parse(agent) });
-    providers.set(ref, { ...selected, agent, githubSessions });
+    if (agent.tools.includes("bash")) selected.cloud = cloud;
+    const policy = binding(["agent-v1", selected.baseURL, agent], selected.cloud);
+    agents.push({ model: agent.model, ...policy, agent: agentProfile.parse(agent) });
+    providers.set(policy.ref, { ...selected, agent, githubSessions });
   }
   return {
     capabilities: { target, agents },

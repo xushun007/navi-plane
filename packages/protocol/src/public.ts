@@ -24,6 +24,7 @@ export const agentProfile = z.object({
 });
 const modelTarget = z.object({
   sandbox: z.boolean().optional(),
+  cloud: z.object({ allowInternet: z.boolean() }).optional(),
   model: z.string().min(1),
   ref: z.string().length(64),
 });
@@ -37,6 +38,7 @@ export function matchesTarget(a: Target, b: Target) {
     a.ref === b.ref &&
     a.model === b.model &&
     Boolean(a.sandbox) === Boolean(b.sandbox) &&
+    a.cloud?.allowInternet === b.cloud?.allowInternet &&
     a.agent?.id === b.agent?.id &&
     a.agent?.tools.join(",") === b.agent?.tools.join(",")
   );

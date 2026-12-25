@@ -1,0 +1,139 @@
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { expect, it, vi } from "vitest";
+import type { E2BConfig } from "../../apps/agent-server/src/sandbox/config.ts";
+import { checkE2B, createE2B } from "../../apps/agent-server/src/sandbox/e2b.ts";
+
+type Call = { request: string; authenticated: boolean; body: unknown };
+
+// Exercise the installed SDK over loopback, including its URL selection, headers,
+// timeout conversion and retry behavior. No model or cloud account is needed.
+async function withApi(test: (config: E2BConfig, calls: Call[]) => Promise<void>, status = 201) {
+  const calls: Call[] = [];
+  const apiKey = "unit-test-key";
+  const server = createServer(async (req, res) => {
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    calls.push({
+      request: `${req.method} ${req.url}`,
+      authenticated: req.headers["x-api-key"] === apiKey,
+      body: raw ? JSON.parse(raw) : null,
+    });
+    if (req.method === "GET") {
+      res
+        .writeHead(status, { "Content-Type": "application/json" })
+        .end(JSON.stringify(status === 200 ? [] : { code: status, message: "api key is invalid" }));
+      return;
+    }
+    if (req.url !== "/v2/sandboxes") return res.writeHead(204).end();
+    const body =
+      status === 201
+        ? {
+            sandboxID: "sb-unit",
+            envdVersion: "0.5.1",
+            envdAccessToken: "test-envd",
+            trafficAccessToken: "test-traffic",
+          }
+        : { code: status, message: "unavailable" };
+    res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(body));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  try {
+    const addr = server.address();
+    if (!addr || typeof addr === "string") throw Error("Missing test port");
+    vi.stubEnv("E2B_SANDBOX_URL", undefined);
+    await test(
+      {
+        apiUrl: `http://127.0.0.1:${addr.port}`,
+        apiKey,
+        domain: "sandbox.test",
+        template: "code-interpreter-v1",
+        idleSeconds: 900,
+        maxConcurrent: 3,
+        allowInternet: false,
+      },
+      calls,
+    );
+  } finally {
+    vi.unstubAllEnvs();
+    server.close();
+  }
+}
+
+it("creates a private sandbox, renews its TTL in seconds and releases it via the E2B SDK", async () => {
+  await withApi(async (config, calls) => {
+    const guest = await createE2B(config);
+    try {
+      await guest.renew(120, new AbortController().signal);
+    } finally {
+      await guest.close();
+    }
+    expect(calls).toEqual([
+      {
+        request: "POST /v2/sandboxes",
+        authenticated: true,
+        body: expect.objectContaining({
+          templateID: config.template,
+          timeout: 900,
+          network: expect.objectContaining({ allowPublicTraffic: false, denyOut: ["0.0.0.0/0"] }),
+        }),
+      },
+      { request: "POST /sandboxes/sb-unit/timeout", authenticated: true, body: { timeout: 120 } },
+      { request: "DELETE /sandboxes/sb-unit", authenticated: true, body: null },
+    ]);
+    expect(calls[0].body).not.toHaveProperty("envVars");
+  });
+});
+it("does not replay a failed create request", async () => {
+  await withApi(async (config, calls) => {
+    await expect(createE2B(config)).rejects.toThrow();
+    expect(calls.map((call) => call.request)).toEqual(["POST /v2/sandboxes"]);
+  }, 503);
+});
+it("rejects an ambient SDK sandbox URL override before provisioning", async () => {
+  await withApi(async (config, calls) => {
+    vi.stubEnv("E2B_SANDBOX_URL", "https://example.invalid");
+    await expect(createE2B(config)).rejects.toThrow();
+    expect(calls).toEqual([]);
+  });
+});
+
+it("keeps ingress private and denies internal destinations when public egress is enabled", async () => {
+  await withApi(async (config, calls) => {
+    const guest = await createE2B({ ...config, allowInternet: true });
+    await guest.close();
+    expect(calls[0].body).toMatchObject({
+      network: {
+        allowPublicTraffic: false,
+        denyOut: expect.arrayContaining([
+          "10.0.0.0/8",
+          "172.16.0.0/12",
+          "192.168.0.0/16",
+          "169.254.0.0/16",
+          "100.64.0.0/10",
+        ]),
+      },
+    });
+    expect(calls[0].body).not.toMatchObject({
+      network: { denyOut: expect.arrayContaining(["0.0.0.0/0"]) },
+    });
+  });
+});
+
+it("checks credentials against the selected endpoint without creating a guest", async () => {
+  for (const status of [200, 401]) {
+    await withApi(async (config, calls) => {
+      expect(await checkE2B(config)).toBe(status === 200 ? "ready" : "unauthorized");
+      expect(calls).toHaveLength(1);
+      expect(calls[0].request).toMatch(/^GET \/v2\/sandboxes/);
+      expect(calls[0].authenticated).toBe(true);
+    }, status);
+  }
+});
+
+it("reports rejected credentials without the provider response", async () => {
+  await withApi(async (config) => {
+    await expect(createE2B(config)).rejects.toMatchObject({ reason: "auth" });
+  }, 401);
+});

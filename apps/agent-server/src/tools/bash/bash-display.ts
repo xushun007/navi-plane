@@ -44,6 +44,16 @@ function resultText(content: unknown) {
 
 // Do not persist SDK diagnostics. They may echo source code or credentials.
 const failures = new Map([
+  ["Cloud sandbox failure: auth.", "云沙箱认证失败，请核对 API Key、有效期和地域。"],
+  ["Cloud sandbox failure: provider_busy.", "云沙箱服务繁忙或触发限流，请检查配额或稍后再试。"],
+  ["Cloud sandbox failure: capacity.", "当前实例的云沙箱并发已满，请稍后再试。"],
+  ["Cloud sandbox failure: create.", "云沙箱创建失败，请检查配置、网络和配额。"],
+  ["Cloud sandbox failure: restore.", "云沙箱无法还原工作区，请检查模板用户和文件路径。"],
+  ["Cloud sandbox failure: execute.", "云沙箱执行中断或已过期，工作区未更新。请核对外部操作结果。"],
+  [
+    "Cloud sandbox failure: capture.",
+    "无法保存云沙箱文件，请检查链接、文件数量和总大小。已保留之前的版本。",
+  ],
   [
     "Command failed, cancelled or exceeded sandbox limits.",
     "命令执行失败、取消或超出沙箱限制，文件变更未提交。",

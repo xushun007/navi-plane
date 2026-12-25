@@ -51,6 +51,8 @@ NAVI_AGENTS='[{"id":"editor","name":"文字编辑","description":"润色草稿�
 
 ## Bash 工作台
 
+默认使用 just-bash。启用远程 Linux 请参阅[云沙箱配置与验收](sandbox.md)。以下虚拟命令与 GitHub 下载规则适用于本地模式。
+
 在 `NAVI_AGENTS` 数组内加入以下定义并替换模型名。保存后新建会话选择「Bash 工作台」。注册自定义 Agent 不会改变默认模型的沙箱开关。
 
 ```json

@@ -60,6 +60,9 @@ export function Chat({ id, pendingId, details, onSent, target, configured }: Pro
   const defaults = configured.defaults ?? (defaultModel ? [defaultModel] : []);
   const options: NonNullable<Target>[] = [...defaults, ...agents];
   const selected = id ? target : options.find((option) => option.ref === choice);
+  const cloudLabel = selected?.cloud
+    ? `云端 Linux · ${selected.cloud.allowInternet ? "允许公网访问" : "已禁用公网访问"}`
+    : undefined;
   const sdk = id ? Boolean(target) : choice !== "fake";
   const name = sdk
     ? (selected?.agent?.name ?? selected?.model ?? "Claude Agent SDK")
@@ -70,9 +73,11 @@ export function Chat({ id, pendingId, details, onSent, target, configured }: Pro
   const info = !sdk
     ? "本地演示模式 · 上传文件可提取文字并下载"
     : available
-      ? id
-        ? "AI 生成的内容可能有误，请核实重要信息。"
-        : "发送消息将使用已配置的模型 API 额度"
+      ? selected?.cloud && !id
+        ? "运行命令时会向云端发送工作区和文本附件，可能产生模型与沙箱费用。"
+        : id
+          ? "AI 生成的内容可能有误，请核实重要信息。"
+          : "发送消息将使用已配置的模型 API 额度"
       : choice === "sdk" && !id
         ? "请在根目录 .env 配置 MODEL_BASE_URL、MODEL_API_KEY 和 MODEL_NAME"
         : id
@@ -223,7 +228,7 @@ export function Chat({ id, pendingId, details, onSent, target, configured }: Pro
         <div className="column dock">
           {selected && !selected.agent && selected.sandbox && available && (
             <div className="agent-info">
-              <span>会话沙箱 · Bash · Python · JavaScript · 文件生成</span>
+              <span>{cloudLabel ?? "会话沙箱 · Bash · Python · JavaScript · 文件生成"}</span>
             </div>
           )}
           {selected?.agent && (
@@ -232,7 +237,7 @@ export function Chat({ id, pendingId, details, onSent, target, configured }: Pro
               <span>
                 {selected.model} ·{" "}
                 {selected.agent.tools
-                  .map((tool) => (tool === "bash" ? "虚拟 Bash" : "可生成文件"))
+                  .map((tool) => (tool === "bash" ? (cloudLabel ?? "虚拟 Bash") : "可生成文件"))
                   .join("、") || "仅文本回复"}{" "}
                 · 版本 {selected.ref.slice(0, 8)}
               </span>
@@ -285,15 +290,16 @@ export function Chat({ id, pendingId, details, onSent, target, configured }: Pro
                       ? defaults.map((model) => (
                           <option value={model.ref} key={model.ref}>
                             {model.model}
-                            {model.sandbox ? " · Bash" : ""}
+                            {model.cloud ? " · 云端 Linux" : model.sandbox ? " · Bash" : ""}
                           </option>
                         ))
                       : !agents.length && <option value="sdk">Claude Agent SDK</option>}
                     {agents.length > 0 && (
                       <optgroup label="Agent">
-                        {agents.map(({ ref, agent }) => (
+                        {agents.map(({ ref, agent, cloud }) => (
                           <option value={ref} key={ref}>
                             {agent.name} · {agent.id}
+                            {cloud && " · 云端 Linux"}
                             {agents.some((a) => a.agent.id === agent.id && a.ref !== ref)
                               ? ` · ${ref.slice(0, 8)}`
                               : ""}
