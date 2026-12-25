@@ -1,12 +1,22 @@
 import { type FileInfo, projectHistory } from "@navi/protocol";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArtifactPanel } from "./ArtifactPanel";
-import { loadProject, ProjectViewer, type ProjectViewerProps } from "./ProjectViewer";
+import type { ArtifactSelection } from "./ArtifactWorkspace";
+import {
+  loadProject,
+  type ProjectStatus,
+  ProjectViewer,
+  type ProjectViewerProps,
+} from "./ProjectViewer";
 import { network } from "./readSource";
 import "./project-versions.css";
 
-type Props = ProjectViewerProps & { busy: boolean };
-export function ProjectVersions({ busy, ...props }: Props) {
+type Props = ProjectViewerProps & {
+  status?: ProjectStatus;
+  onSelection: (value: ArtifactSelection | null) => void;
+};
+export function ProjectVersions({ status, onSelection, ...props }: Props) {
+  const busy = !!(status?.dirty || status?.saving);
   const [history, update] = useState<FileInfo[][] | null>();
   const [selected, select] = useState(0);
   const [restoring, restore] = useState(false);
@@ -15,7 +25,56 @@ export function ProjectVersions({ busy, ...props }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const path = `${props.href}/project-versions`;
   const original = props.file.id;
+  const [refreshPending, setRefreshPending] = useState(false);
+  // Applying an accepted edit in chat must never overwrite an editor draft.
   useEffect(() => {
+    const changed = (event: Event) => {
+      if (event instanceof CustomEvent && event.detail?.fileId === original)
+        setRefreshPending(true);
+    };
+    window.addEventListener("navi:project-saved", changed);
+    return () => window.removeEventListener("navi:project-saved", changed);
+  }, [original]);
+  useEffect(() => {
+    if (refreshPending && !busy && history !== undefined) {
+      setRefreshPending(false);
+      update(undefined);
+      fail("");
+    }
+  }, [refreshPending, busy, history]);
+
+  const manifest = history?.[selected];
+  const entry = manifest?.find((f) => f.name === props.file.name);
+  useLayoutEffect(() => {
+    onSelection(
+      entry && manifest && status?.verified === manifest && !refreshPending
+        ? {
+            file: entry,
+            href: props.href,
+            project: manifest,
+            fileId: original,
+            baseId: entry.id,
+            version: selected + 1,
+            latest: selected + 1 === history?.length,
+            dirty: status.dirty,
+            saving: status.saving || restoring,
+          }
+        : null,
+    );
+  }, [
+    onSelection,
+    entry,
+    manifest,
+    status,
+    refreshPending,
+    props.href,
+    original,
+    selected,
+    history?.length,
+    restoring,
+  ]);
+  useEffect(() => {
+    if (history !== undefined) return;
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]);
     async function read() {
@@ -32,7 +91,7 @@ export function ProjectVersions({ busy, ...props }: Props) {
       if (!controller.signal.aborted) update(null);
     });
     return () => controller.abort();
-  }, [path, original]);
+  }, [path, original, history]);
   if (history === undefined)
     return (
       <ArtifactPanel {...props} title="项目预览" controls={null}>
@@ -149,6 +208,11 @@ export function ProjectVersions({ busy, ...props }: Props) {
             <button type="button" disabled={busy || restoring} onClick={recover}>
               恢复此版
             </button>
+          )}
+          {refreshPending && busy && (
+            <span role="alert">
+              项目已更新，当前草稿仍保留。可下载 ZIP 备份后放弃修改以加载最新版本。
+            </span>
           )}
           {error && <span role="alert">{error}</span>}
           <dialog

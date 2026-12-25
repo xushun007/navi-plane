@@ -26,14 +26,20 @@ export const Message = memo(function Message({
   if (!run)
     return (
       <MessagePrimitive.Root className="user">
-        {userRun?.artifact && (
-          <a
-            className="artifact-link"
-            href={`/v1/sessions/${userRun.sessionId}/files/${userRun.artifact.baseId}`}
-            download
-          >
-            <FileCode2 size={15} /> 下载本轮引用的 HTML 版本
-          </a>
+        {userRun?.artifact?.projectVersion ? (
+          <span className="artifact-link">
+            <FileCode2 size={15} /> 本轮引用项目 · v{userRun.artifact.projectVersion}
+          </span>
+        ) : (
+          userRun?.artifact && (
+            <a
+              className="artifact-link"
+              href={`/v1/sessions/${userRun.sessionId}/files/${userRun.artifact.baseId}`}
+              download
+            >
+              <FileCode2 size={15} /> 下载本轮引用的 HTML 版本
+            </a>
+          )
         )}
         {userRun && <Files run={userRun} kind="input" />}
         <div className="content">

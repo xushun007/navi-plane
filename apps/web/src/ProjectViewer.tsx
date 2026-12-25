@@ -22,7 +22,7 @@ const SourceTabs = lazy(async () => ({
 type Sources = Record<string, string>;
 
 const Archive = lazy(() => import("./ProjectArchive"));
-export type ProjectStatus = { dirty: boolean; saving: boolean };
+export type ProjectStatus = { dirty: boolean; saving: boolean; verified?: WebProject["project"] };
 export type ProjectViewerProps = WebProject &
   PanelProps & {
     sourceFile?: string;
@@ -112,8 +112,8 @@ export function ProjectViewer({
     if (code || sourceFile) setPreview(undefined);
   }
   useLayoutEffect(() => {
-    onStatus?.({ dirty, saving });
-  }, [dirty, saving, onStatus]);
+    onStatus?.({ dirty, saving, verified: saved ? project : undefined });
+  }, [dirty, saving, saved, project, onStatus]);
   useEffect(() => {
     if (!dirty) return;
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
