@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "dev": "tsx src/index.ts"
+    "dev": "node --env-file-if-exists=../../.local/control.env --import tsx src/index.ts"
   },
   "dependencies": {
     "fastify": "^5.12.10",

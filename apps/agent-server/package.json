@@ -4,8 +4,8 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "dev": "tsx src/index.ts",
-    "dev:replica": "AGENT_PORT=4313 tsx src/index.ts"
+    "dev": "node --env-file-if-exists=../../.local/agent.env --import tsx src/index.ts",
+    "dev:replica": "AGENT_PORT=4313 node --env-file-if-exists=../../.local/agent.env --env-file-if-exists=../../.local/replica.env --import tsx src/index.ts"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "0.3.355",

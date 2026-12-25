@@ -20,6 +20,18 @@ pnpm dev
 
 已有专用空数据库时，可跳过脚本，先在终端导出 `DATABASE_URL`。控制面启动时会执行 [数据库迁移](../apps/control-plane/src/infrastructure/postgres/migrations/) 并领取队列任务，请使用独立开发库。
 
+### 固定本地开发环境
+
+`pnpm dev` 和 `pnpm dev:pool` 可从仓库根目录的 `.local/` 读取以下可选配置。目录已被 Git 忽略。没有对应文件时沿用默认值。终端已导出的变量优先，切换前请确认数据库、工作区和产物目录属于同一套环境。
+
+| 文件 | 用途 |
+| --- | --- |
+| `.local/control.env` | 控制面的 `DATABASE_URL` 和 `NAVI_ARTIFACT_DIR` |
+| `.local/agent.env` | 所有执行实例共用的 `NAVI_DATA_DIR` |
+| `.local/replica.env` | 第二个执行实例的差异配置，如 `NAVI_DEFAULT_SANDBOX=false`，用于兼容绑定了无沙箱模型的会话 |
+
+文件采用每行一个 `变量名=值` 的格式。数据目录请填写实际的绝对路径。第二个实例先加载 `agent.env`，再加载 `replica.env`，两者必须使用同一工作目录。模型认证仍按[模型接入指南](models.md)配置。备份时一并保存本地配置。维护脚本、数据库迁移和 Compose 不读取这些开发启动文件。
+
 ## Docker Compose
 
 [Compose 配置](../compose.yaml) 启动 PostgreSQL、控制面、两个 Agent Server 和 Web。先停止占用 4173 端口的本地 Web 服务。
