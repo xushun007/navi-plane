@@ -54,13 +54,17 @@ CREATE TABLE IF NOT EXISTS runs (
  artifact jsonb,
  UNIQUE ("sessionId", request_key)
 );
--- Older v1 runs have no recorded plan. Avoid taking an exclusive table lock
+-- Older v1 runs have no recorded plan or steering. Avoid an exclusive table lock
 -- on every control-plane restart once the column exists.
 DO $$
 BEGIN
   IF NOT EXISTS (SELECT FROM pg_attribute
     WHERE attrelid='runs'::regclass AND attname='plan' AND NOT attisdropped) THEN
     ALTER TABLE runs ADD COLUMN plan jsonb NOT NULL DEFAULT '[]';
+  END IF;
+  IF NOT EXISTS (SELECT FROM pg_attribute
+    WHERE attrelid='runs'::regclass AND attname='steering' AND NOT attisdropped) THEN
+    ALTER TABLE runs ADD COLUMN steering jsonb NOT NULL DEFAULT '[]';
   END IF;
 END $$;
 CREATE UNIQUE INDEX IF NOT EXISTS one_active ON runs ("sessionId") WHERE status='RUNNING';
@@ -111,7 +115,7 @@ LANGUAGE sql STABLE AS $$
   SELECT jsonb_build_object(
     'artifact',r.artifact,'context',r.context,'trace',r.trace,'id',r.id,'sessionId',r."sessionId",'runtimeId',r."runtimeId",
     'text',r.text,'answer',r.answer,'thinking',r.thinking,
-    'files',r.files,'steps',r.steps,'plan',r.plan,'usage',r.usage,'feedback',r.feedback,
+    'files',r.files,'steps',r.steps,'plan',r.plan,'steering',r.steering,'usage',r.usage,'feedback',r.feedback,
     'status',r.status,'failure',r.failure,'sequence',r.sequence,
     'started',r.started,'finished',r.finished
   )
@@ -131,6 +135,12 @@ BEGIN
     event=jsonb_build_object('type','run.finished','run',public_run_snapshot(NEW));
   ELSIF NEW."runtimeId" IS DISTINCT FROM OLD."runtimeId" THEN
     event=jsonb_build_object('type','run.started','runtimeId',NEW."runtimeId");
+  ELSIF NEW.steering IS DISTINCT FROM OLD.steering THEN
+    event=jsonb_build_object('type','steering.updated','steering',NEW.steering);
+    -- Wake the lease owner only on append. Never expose message text in NOTIFY.
+    IF jsonb_array_length(NEW.steering)>jsonb_array_length(OLD.steering) THEN
+      PERFORM pg_notify('navi_steering',NEW.id::text);
+    END IF;
   ELSIF NEW.plan IS DISTINCT FROM OLD.plan THEN
     event=jsonb_build_object('type','plan.updated','plan',NEW.plan);
   ELSIF NEW.steps IS DISTINCT FROM OLD.steps THEN

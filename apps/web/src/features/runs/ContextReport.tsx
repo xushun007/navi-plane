@@ -17,6 +17,9 @@ export function ContextDetails({ report }: { report: ContextReport }) {
         {report.recoveredTurns > 0 && ` · 补入 ${report.recoveredTurns} 轮`}
       </div>
       {report.transcriptMissing && <div>未找到原会话记录，已使用数据库中的文本。</div>}
+      {!!report.omittedSteering && (
+        <div>受恢复上限影响，未补入 {report.omittedSteering} 条追加指令。</div>
+      )}
       {report.omittedTurns > 0 && <div>受恢复上限影响，未补入 {report.omittedTurns} 轮。</div>}
       {report.truncatedAnswers > 0 && <div>{report.truncatedAnswers} 条历史回复未完整补入。</div>}
       {lastInputTokens !== undefined && (

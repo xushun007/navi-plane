@@ -24,7 +24,7 @@ export async function resolveContext(input: Execution, config: string) {
     history?.turns.filter((t) =>
       resume ? t.gap : t.turn === 1 || t.turn > total - (contextWindow - 1),
     ) ?? [];
-  const { turns, truncatedAnswers } = fitHistory(selected, total);
+  const { turns, truncatedAnswers, omittedSteering } = fitHistory(selected, total);
   const recovered = turns.length;
   const omitted = Math.max(0, (resume ? gaps : total) - recovered);
   const source = resume ? (recovered ? "sdk+postgres" : "sdk") : recovered ? "postgres" : "new";
@@ -34,6 +34,7 @@ export async function resolveContext(input: Execution, config: string) {
     missingTurns: gaps,
     recoveredTurns: recovered,
     omittedTurns: omitted,
+    ...(omittedSteering && { omittedSteering }),
     truncatedAnswers,
     transcriptMissing: Boolean(native && !resume),
   };
@@ -60,10 +61,29 @@ export function fitHistory(selected: Turn[], latest?: number) {
     status: t.status,
     ...(t.failure && { failure: t.failure }),
     user: t.text,
+    appliedSteering: undefined as Turn["appliedSteering"],
     lastReportedPlan: undefined as Turn["plan"],
     ...(t.status === "SUCCEEDED" && { assistant: "", truncated: true }),
   }));
   while (Buffer.byteLength(JSON.stringify(entries)) > recoveryByteLimit) entries.pop();
+  // A newer correction can supersede an older one. Only restore a contiguous
+  // suffix of confirmed corrections, after reserving room for the questions.
+  let omittedSteering = 0;
+  for (let i = 0; i < entries.length; i++) {
+    const applied = priority[i].appliedSteering;
+    if (!applied?.length) continue;
+    const entry = entries[i];
+    entry.appliedSteering = [];
+    for (let j = applied.length - 1; j >= 0; j--) {
+      entry.appliedSteering.unshift(applied[j]);
+      if (Buffer.byteLength(JSON.stringify(entries)) > recoveryByteLimit) {
+        entry.appliedSteering.shift();
+        if (!entry.appliedSteering.length) entry.appliedSteering = undefined;
+        omittedSteering += j + 1;
+        break;
+      }
+    }
+  }
   // The last reported plan can help resume interrupted work. Never displace questions
   // or carry an older plan over a later turn with a different goal.
   const prior = selected.at(-1);
@@ -89,6 +109,7 @@ export function fitHistory(selected: Turn[], latest?: number) {
     }
   }
   return {
+    omittedSteering,
     turns: entries.sort((a, b) => a.turn - b.turn),
     truncatedAnswers: entries.filter((e) => e.truncated).length,
   };

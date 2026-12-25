@@ -130,3 +130,22 @@ it("rejects private fields in public context reports", () => {
       .compaction?.after,
   ).toBe(2048);
 });
+
+it("keeps recent confirmed corrections in order and reports omissions without displacing the prompt", () => {
+  const appliedSteering = Array.from({ length: 80 }, (_, index) => `${index} ${"字".repeat(800)}`);
+  const { turns, omittedSteering } = fitHistory([
+    {
+      turn: 1,
+      status: "CANCELLED",
+      gap: true,
+      text: "original",
+      answer: null,
+      truncated: false,
+      appliedSteering,
+    },
+  ]);
+  expect(omittedSteering).toBeGreaterThan(0);
+  expect(turns[0].user).toBe("original");
+  expect(turns[0].appliedSteering).toEqual(appliedSteering.slice(omittedSteering));
+  expect(Buffer.byteLength(JSON.stringify(turns))).toBeLessThanOrEqual(recoveryByteLimit);
+});

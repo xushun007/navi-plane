@@ -1,0 +1,140 @@
+import { expect, type Page, test } from "@playwright/test";
+
+test.use({ channel: "chrome", baseURL: process.env.NAVI_E2E_URL ?? "http://127.0.0.1:4173" });
+
+async function task(page: Page, sdk = true) {
+  const sessionId = crypto.randomUUID();
+  const id = crypto.randomUUID();
+  const target = sdk ? { model: "demo-test", ref: "a".repeat(64) } : null;
+  const run = {
+    id,
+    sessionId,
+    started: Date.now(),
+    status: "RUNNING",
+    finished: null,
+    text: "整理数据",
+    sequence: 1,
+    answer: "",
+  };
+  const posts: { id: string; text: string }[] = [];
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const finish = () => ({
+    ...run,
+    sequence: 3,
+    status: "SUCCEEDED",
+    answer: "完成",
+    finished: Date.now(),
+    steering: [
+      { ...posts[0], created: Date.now(), status: "applied" },
+      { id: crypto.randomUUID(), created: Date.now(), text: "最后再补摘要", status: "accepted" },
+    ],
+  });
+  let ended = false;
+  const unexpected: string[] = [];
+  await page.route("**/v1/**", async (route) => {
+    const req = route.request();
+    const path = new URL(req.url()).pathname;
+    if (path === "/v1/me") return route.fulfill({ json: { tenantId: "local", ownerId: "local" } });
+    if (path === "/v1/capabilities") return route.fulfill({ json: { target } });
+    if (path === "/v1/sessions")
+      return route.fulfill({ json: [{ id: sessionId, title: run.text, target }] });
+    if (path === `/v1/sessions/${sessionId}/runs` && req.method() === "GET")
+      return route.fulfill({ json: [ended ? finish() : run] });
+    if (path === `/v1/runs/${id}/steer` && req.method() === "POST") {
+      const body = req.postDataJSON();
+      posts.push(body);
+      if (posts.length === 1) return route.abort();
+      if (body.text === "新的方向") return route.fulfill({ status: 409, json: { code: "CLOSED" } });
+      return route.fulfill({ json: { ...body, created: Date.now(), status: "queued" } });
+    }
+    if (path === `/v1/runs/${id}/events`) {
+      await gate;
+      if (!posts.length) return route.abort();
+      ended = true;
+      const update = {
+        type: "steering.updated",
+        steering: [{ ...posts[0], created: Date.now(), status: "accepted" }],
+        sequence: 2,
+        runId: id,
+      };
+      const end = { type: "run.finished", run: finish(), sequence: 3, runId: id };
+      return route.fulfill({
+        contentType: "text/event-stream",
+        body: `id: 2\ndata: ${JSON.stringify(update)}\n\nid: 3\ndata: ${JSON.stringify(end)}\n\n`,
+      });
+    }
+    unexpected.push(path);
+    return route.abort();
+  });
+  await page.goto(`/#${sessionId}`, { waitUntil: "domcontentloaded" });
+  return { posts, release, unexpected };
+}
+
+test("steers with a stable retry key, keeps stop separate and restores receipts", async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 375, height: 800 });
+  const { posts, release, unexpected } = await task(page);
+  try {
+    const input = page.getByRole("textbox", { name: "追加指令" });
+    const submit = page.getByRole("button", { name: "追加指令" });
+    await expect(submit).toBeDisabled();
+    await expect(page.getByRole("button", { name: "停止", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "添加附件" })).toHaveCount(0);
+    await input.fill("先处理华东");
+    await input.press("Shift+Enter");
+    await input.pressSequentially("Q1");
+    await input.press("Enter");
+    await expect(page.getByText(/未收到追加确认/)).toBeVisible();
+    await expect(input).toHaveValue("先处理华东\nQ1");
+    expect(posts).toHaveLength(1);
+    await submit.click();
+    await expect(input).toHaveValue("");
+    expect(posts).toHaveLength(2);
+    expect(posts[0]).toEqual({ id: expect.any(String), text: "先处理华东\nQ1" });
+    expect(posts[0]).toEqual(posts[1]);
+    await expect(page.getByText("平台已排队")).toBeVisible();
+    await page.locator(".dock").screenshot({ path: testInfo.outputPath("steer-dock.png") });
+    expect(await page.locator(".toolbar").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+      true,
+    );
+  } finally {
+    release();
+  }
+  await expect(page.getByText("已纳入模型上下文")).toBeVisible();
+  await page.reload();
+  await expect(page.getByText("本轮已结束，未确认采用")).toBeVisible();
+  await page.getByRole("button", { name: "填入输入框" }).click();
+  await expect(page.getByRole("textbox", { name: "输入消息" })).toHaveValue("最后再补摘要");
+  expect(unexpected).toEqual([]);
+});
+
+test("a closed run retains the unsent draft", async ({ page }) => {
+  const { posts, release, unexpected } = await task(page);
+  try {
+    const input = page.getByRole("textbox", { name: "追加指令" });
+    await input.fill("新的方向");
+    await input.press("Enter");
+    await expect(page.getByText(/未收到追加确认/)).toBeVisible();
+    await input.press("Enter");
+    await expect(page.getByText(/本轮未确认追加/)).toBeVisible();
+    await expect(input).toHaveValue("新的方向");
+    expect(posts).toHaveLength(2);
+    expect(unexpected).toEqual([]);
+  } finally {
+    release();
+  }
+});
+
+test("the demo harness has no live steering action", async ({ page }) => {
+  const { release } = await task(page, false);
+  try {
+    await expect(page.getByRole("button", { name: "停止", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "追加指令" })).toHaveCount(0);
+  } finally {
+    release();
+  }
+});

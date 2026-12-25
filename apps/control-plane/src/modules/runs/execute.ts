@@ -8,6 +8,7 @@ import {
   finish,
   type Lease,
   loadInput,
+  markSteering,
   markThinking,
   renew,
   succeed,
@@ -18,6 +19,7 @@ import {
 import { candidatesFor, headers } from "../scheduling/registry.ts";
 import { deltaBatch } from "./delta-batch.ts";
 import { RunTimeout, watchExecution } from "./run-timeouts.ts";
+import { notifySteering, relaySteering } from "./steering.ts";
 
 const running = new Map<string, AbortController>();
 
@@ -68,6 +70,7 @@ export async function execute(lease: Lease, logger: FastifyBaseLogger) {
     renewing = true;
     try {
       if (!(await renew(lease))) controller.abort();
+      else notifySteering(id);
     } catch (err) {
       log.error({ err }, "lease.renew_failed");
       controller.abort();
@@ -100,6 +103,8 @@ export async function execute(lease: Lease, logger: FastifyBaseLogger) {
       throw new Error("Agent unavailable");
     }
     stage = "stream";
+    if (input.target && !controller.signal.aborted)
+      relaySteering(lease, node, controller.signal, log);
     const steps = new Map<string, Step>();
     let currentItem: string | undefined;
     let hasAnswer = false;
@@ -113,6 +118,10 @@ export async function execute(lease: Lease, logger: FastifyBaseLogger) {
       await deltas.boundary();
       controller.signal.throwIfAborted();
       if (event.type === "tool.progress") continue;
+      if (event.type === "steering") {
+        await markSteering(lease, event.id, event.status);
+        continue;
+      }
       if (event.type === "plan") {
         if (!(await updatePlan(lease, event.plan))) return;
         const active = event.plan.filter((item) => item.status === "in_progress");

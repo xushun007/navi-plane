@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import type { AgentEvent, Execution } from "@navi/protocol/internal";
-import { artifact, type Step } from "@navi/protocol/public";
+import { artifact, type SteerInput, type Step } from "@navi/protocol/public";
 import type { DocumentPart } from "../../attachments/extract.ts";
 import type { Provider } from "../../bootstrap/config.ts";
 import type { ModelObserver } from "../../observability/tracing.ts";
@@ -20,6 +20,7 @@ import { reviewName, reviewServer } from "../../tools/review.ts";
 import { transfers } from "../../tools/tool-progress.ts";
 import { resolveContext } from "./context.ts";
 import { taskPlan, todoName, todoPrompt } from "./plan.ts";
+import { liveInput } from "./steering.ts";
 import { modelUsage, summarize } from "./usage.ts";
 import { prepareClaudeWorkspace } from "./workspace.ts";
 
@@ -50,11 +51,12 @@ export async function* claude(
   provider: Provider,
   documents: DocumentPart[] = [],
   observer?: ModelObserver,
+  steering?: AsyncIterable<SteerInput>,
 ): AsyncGenerator<AgentEvent> {
   if (!provider.key) throw new Error("Missing API key");
   const attempt = await prepareClaudeWorkspace(input, abortController.signal);
   try {
-    yield* runAttempt(attempt, input, abortController, provider, documents, observer);
+    yield* runAttempt(attempt, input, abortController, provider, documents, observer, steering);
   } finally {
     await attempt.discard();
   }
@@ -67,6 +69,7 @@ async function* runAttempt(
   provider: Provider,
   documents: DocumentPart[],
   observer?: ModelObserver,
+  steering?: AsyncIterable<SteerInput>,
 ): AsyncGenerator<AgentEvent> {
   const { home, cwd, config } = attempt;
   const { prompt, resume, stats } = await resolveContext(input, config);
@@ -120,9 +123,11 @@ async function* runAttempt(
     calls.set(id, step);
     return step;
   }
+  const live = steering ? liveInput(steering) : undefined;
   const stream = query({
-    prompt:
-      documents.length || input.artifactSource
+    prompt: live
+      ? live.prompts(withAttachments(prompt, documents, input.artifactSource))
+      : documents.length || input.artifactSource
         ? withAttachments(prompt, documents, input.artifactSource)
         : prompt,
     options: {
@@ -208,6 +213,7 @@ async function* runAttempt(
         yield { type: "tool.progress" };
         continue;
       }
+      if (live) yield* live.observe(message);
       if (message.type === "system" && message.subtype === "compact_boundary") {
         const { trigger, pre_tokens, post_tokens } = message.compact_metadata;
         report = { ...report, compaction: { trigger, before: pre_tokens, after: post_tokens } };
@@ -325,7 +331,7 @@ async function* runAttempt(
           throw new Error("Claude request failed");
         if (!hasOutput && message.result) yield { type: "delta", text: message.result };
         if (!hasOutput && !message.result) throw new Error("Empty response");
-        const publication = await attempt.snapshot(message.session_id);
+        const publication = await attempt.snapshot(message.session_id, !live?.hasPending());
         yield {
           type: "done",
           artifacts: project?.changes() ?? storage?.files ?? [],
@@ -337,6 +343,7 @@ async function* runAttempt(
     }
     throw new Error("No SDK result");
   } finally {
+    live?.close();
     stream.close();
   }
 }

@@ -2,12 +2,13 @@ import { randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import { type Execution, execution, executionProtocol } from "@navi/protocol/internal";
 import { serviceLogger } from "@navi/protocol/logging";
-import { bodyLimit, traceRef } from "@navi/protocol/public";
+import { bodyLimit, steerInput, traceRef } from "@navi/protocol/public";
 import Fastify from "fastify";
 import { z } from "zod";
 import { loadRegistry } from "./bootstrap/config.ts";
 import { installDrain } from "./execution/drain.ts";
 import { execute } from "./execution/runner.ts";
+import { SteeringInbox } from "./execution/steering.ts";
 import { initTracing } from "./observability/tracing.ts";
 
 loadRegistry(); // Validate trusted definitions before accepting traffic.
@@ -57,7 +58,18 @@ app.get("/traces/:id", async (req, reply) => {
     return reply.code(503).send();
   }
 });
-async function* events(input: Execution, controller: AbortController) {
+const inboxes = new Map<string, SteeringInbox>();
+const delivery = z.strictObject({ runtimeId: z.uuid(), runId: z.uuid(), item: steerInput });
+app.post("/steer", async (req, reply) => {
+  const parsed = delivery.safeParse(req.body);
+  if (!parsed.success) return reply.code(400).send();
+  const { runId, item } = parsed.data;
+  if (parsed.data.runtimeId !== runtimeId || !inboxes.get(runId)?.offer(item))
+    return reply.code(409).send();
+  return reply.code(204).send();
+});
+
+async function* events(input: Execution, controller: AbortController, inbox?: SteeringInbox) {
   const trace = tracing?.start(input);
   const log = app.log.child({
     sessionId: input.sessionId,
@@ -70,14 +82,19 @@ async function* events(input: Execution, controller: AbortController) {
     if (trace && tracing)
       yield JSON.stringify({ type: "trace", trace: { id: trace.id, project: tracing.project } }) +
         "\n";
-    const stream = execute(input, controller, {
-      model: trace?.model,
-      complete: trace?.complete,
-      context(stats) {
-        log.info(stats, "agent.context");
-        trace?.context(stats);
+    const stream = execute(
+      input,
+      controller,
+      {
+        model: trace?.model,
+        complete: trace?.complete,
+        context(stats) {
+          log.info(stats, "agent.context");
+          trace?.context(stats);
+        },
       },
-    });
+      inbox,
+    );
     for await (const event of stream) {
       trace?.record(event);
       if (event.type === "error") log.warn({ reason: event.reason }, "agent.failed");
@@ -107,7 +124,19 @@ app.post("/execute", async (req, reply) => {
   if (runs.size >= capacity) return reply.code(429).send();
   const controller = new AbortController();
   reply.raw.once("close", () => controller.abort());
-  const stream = Readable.from(events(parsed.data, controller));
+  const { runId } = parsed.data;
+  if (inboxes.has(runId)) return reply.code(409).send();
+  const inbox = parsed.data.target ? new SteeringInbox() : undefined;
+  const stream = Readable.from(events(parsed.data, controller, inbox));
+  if (inbox) {
+    inboxes.set(runId, inbox);
+    const close = () => {
+      if (inboxes.get(runId) === inbox) inboxes.delete(runId);
+      inbox.close();
+    };
+    controller.signal.addEventListener("abort", close, { once: true });
+    stream.once("close", close);
+  }
   runs.track(controller, stream);
   return reply.type("application/x-ndjson").send(stream);
 });

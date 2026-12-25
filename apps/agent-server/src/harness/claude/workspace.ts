@@ -65,7 +65,11 @@ export async function prepareClaudeWorkspace(input: Input, signal?: AbortSignal)
     await attempt.discard();
     throw error;
   }
-  async function snapshot(id: string): Promise<Publication> {
+  async function snapshot(id: string, publishTranscript = true): Promise<Publication> {
+    // A late, unconsumed SDK message can be written to the transcript after
+    // result. Preserve the files and let PostgreSQL supply confirmed history.
+    if (!publishTranscript)
+      return { workspaceVersion: await attempt.snapshot(), harnessState: null };
     const ref = uuid(id);
     const workspaceVersion = await attempt.snapshot(async (target) => {
       if (!(await copyTranscript(home, target, ref, device))) throw new WorkspaceError();

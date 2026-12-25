@@ -68,6 +68,7 @@ export const contextReport = z.strictObject({
   missingTurns: count,
   recoveredTurns: count,
   omittedTurns: count,
+  omittedSteering: count.optional(),
   truncatedAnswers: count,
   transcriptMissing: z.boolean(),
   lastInputTokens: count.optional(),
@@ -89,7 +90,18 @@ export const plan = z
   )
   .max(50);
 export type Plan = z.infer<typeof plan>;
+export const steerInput = z.strictObject({
+  id: z.uuid().toLowerCase(),
+  text: prompt.shape.text.refine((v) => !v.includes("\0") && !/\p{Cs}/u.test(v)),
+});
+export type SteerInput = z.infer<typeof steerInput>;
+export const steeringItem = steerInput.extend({
+  status: z.enum(["queued", "accepted", "applied"]),
+  created: z.number().nonnegative(),
+});
+export type SteeringItem = z.infer<typeof steeringItem>;
 export const run = z.object({
+  steering: z.array(steeringItem).default([]),
   plan: plan.default([]),
   artifact: artifactRef.nullish(),
   context: contextReport.nullable().default(null),

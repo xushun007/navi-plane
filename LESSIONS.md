@@ -124,3 +124,9 @@
 
 - 检查点先修改 Run，提交先锁 Session，可能触发 40P01，回滚已保存步骤并中断任务。隔离库同构 SQL 已复现死锁，实际 updateSteps 被 Session 阻塞时，Run 的 SKIP LOCKED 查询返回 0 行，确认锁序反转。
 - 所有同时更新两者的事务先锁 Session。等待后重新校验租约、取消状态和 fence，步骤和检查点一起提交。leases.test.ts 强制交错实际提交和两类发布，断言等待时 Run 可锁、检查点与步骤一致、并发提交返回 SESSION_BUSY。
+
+## 追加指令不能触发隐藏的新轮次或污染下一轮
+
+- 2026-12-25，用 Claude Agent SDK 0.3.355 和本地 Messages 端点验证。流式输入若允许单独发起查询，当前回复结束后可能额外启动一次模型请求。关闭单独查询后，过晚到达的文字仍可能被 CLI 写入会话文件。仅根据发送成功判断已采用会误导用户，并可能在下一轮带入未经确认的要求。
+- 追加指令使用独立的 SDK 消息 UUID，指定 `shouldQuery: false`。只在 SDK 提供相应的消费证据后更新为已纳入上下文。SDK 已收到且仍未确认的输入会阻止本轮发布原生会话记录，工作区文件照常发布。数据库恢复只读取已确认的指令。
+- 升级 SDK 必须重新验证工具续接、直接结束、取消和阻塞队列清理。见 [SDK 测试](tests/unit/sdk-steering.test.ts)、[数据库及回放](tests/integration/steering-store.test.ts) 和 [浏览器测试](tests/e2e/steering.spec.ts)。

@@ -2,7 +2,8 @@ import { EventEmitter } from "node:events";
 import { Readable } from "node:stream";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { eventPage, getRun, listenRuns } from "../infrastructure/postgres/store.ts";
+import { eventPage, getRun, listenRuns, listenSteering } from "../infrastructure/postgres/store.ts";
+import { notifySteering } from "../modules/runs/steering.ts";
 import type { Principal } from "./identity.ts";
 
 const updates = new EventEmitter();
@@ -52,7 +53,11 @@ async function* replay(actor: Principal, id: string, after: number, signal: Abor
 
 export async function registerEvents(app: FastifyInstance) {
   const subscription = await listenRuns((id) => updates.emit(id));
-  app.addHook("onClose", async () => subscription.unlisten());
+  const steering = await listenSteering(notifySteering);
+  app.addHook("onClose", async () => {
+    await steering.unlisten();
+    await subscription.unlisten();
+  });
   app.get("/v1/runs/:id/events", async (req, reply) => {
     const { id } = z.object({ id: z.uuid() }).parse(req.params);
     const { after } = z.object({ after: z.string().optional() }).parse(req.query);

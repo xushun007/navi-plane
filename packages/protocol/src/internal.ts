@@ -29,6 +29,7 @@ const historyTurn = z.object({
   durationMs: z.number().nonnegative().nullable().optional(),
   publishedFiles: z.number().int().nonnegative().optional(),
   plan: plan.optional(),
+  appliedSteering: z.array(prompt.shape.text).optional(),
   executionSteps: z.array(step.pick({ tool: true, status: true, exitCode: true })).optional(),
 });
 export const recoveryHistory = z.object({
@@ -69,6 +70,7 @@ export const execution = prompt
   );
 export type Execution = z.infer<typeof execution>;
 export const agentEvent = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("steering"), id: z.uuid(), status: z.enum(["accepted", "applied"]) }),
   z.object({ type: z.literal("plan"), plan }),
   z.object({ type: z.literal("context"), context: contextReport }),
   z.object({ type: z.literal("tool.progress") }),
@@ -93,7 +95,7 @@ export const agentEvent = z.discriminatedUnion("type", [
 ]);
 export type AgentEvent = z.infer<typeof agentEvent>;
 
-export const executionProtocol = "workspace-v1-plan";
+export const executionProtocol = "workspace-v1-steering";
 export const runtimeHealth = capabilities.extend({
   executionProtocol: z.literal(executionProtocol),
   project: traceRef.shape.project.optional(),

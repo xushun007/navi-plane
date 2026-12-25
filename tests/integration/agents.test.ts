@@ -25,7 +25,8 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
     const root = await mkdtemp(join(tmpdir(), "navi-agents-"));
     let hold: Promise<void> | undefined;
     const { server, requests } = messagesFixture(async (index) => {
-      if (requests[index].includes("toolu_bash")) await hold;
+      if (requests[index].includes("toolu_bash") || requests[index].includes("steer-file-request"))
+        await hold;
     });
     const children: ChildProcess[] = [];
     const token = randomUUID();
@@ -199,6 +200,46 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
           if (!lease) throw new Error("Missing lease");
           return { data, lease };
         };
+        // Send while the provider is still streaming the first model response.
+        const steer = await start("steer-file-request");
+        const item = { id: randomUUID(), text: "serve-only-the-corrected-format" };
+        let resume = () => {};
+        hold = new Promise<void>((resolve) => {
+          resume = resolve;
+        });
+        const active = execute(steer.lease, app.log);
+        const readSteered = async () =>
+          run
+            .array()
+            .parse((await app.inject(`/v1/sessions/${steer.data.sessionId}/runs`)).json())[0];
+        try {
+          await expect
+            .poll(() => requests.some((raw) => raw.includes(steer.data.text)), { timeout: 10000 })
+            .toBe(true);
+          const post = () =>
+            app.inject({ method: "POST", url: `/v1/runs/${steer.data.id}/steer`, payload: item });
+          expect((await post()).statusCode).toBe(200);
+          expect((await post()).statusCode).toBe(200);
+          await expect
+            .poll(async () => (await readSteered()).steering[0]?.status, { timeout: 6000 })
+            .toBe("accepted");
+        } finally {
+          resume();
+          await active;
+        }
+        const completedRun = await readSteered();
+        expect(completedRun).toMatchObject({
+          status: "SUCCEEDED",
+          steering: [{ ...item, status: "applied" }],
+        });
+        const calls = requests.filter((raw) => raw.includes(steer.data.text));
+        expect(calls).toHaveLength(2);
+        expect(calls[1].split(item.text)).toHaveLength(2);
+        const follow = await start("verify-recovery", steer.data.sessionId);
+        expect((await store.loadInput(follow.lease))?.history?.turns[0].appliedSteering).toEqual([
+          item.text,
+        ]);
+        await store.finish(follow.lease, "INTERRUPTED");
         const draft = await start("bash-file-request");
         let release = () => {};
         hold = new Promise<void>((resolve) => {

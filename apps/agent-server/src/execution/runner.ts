@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { AgentEvent, Execution } from "@navi/protocol/internal";
-import type { Step } from "@navi/protocol/public";
+import type { SteerInput, Step } from "@navi/protocol/public";
 import { type DocumentPart, extract, LimitError } from "../attachments/extract.ts";
 import { loadRegistry } from "../bootstrap/config.ts";
 import { claude } from "../harness/claude/claude.ts";
@@ -11,6 +11,7 @@ export async function* execute(
   input: Execution,
   controller: AbortController,
   observer?: ModelObserver,
+  steering?: AsyncIterable<SteerInput>,
 ): AsyncGenerator<AgentEvent> {
   const provider = input.target ? loadRegistry().resolve(input.target) : null;
   if (input.target && !provider) {
@@ -40,6 +41,6 @@ export async function* execute(
   }
   controller.signal.throwIfAborted();
   if (provider) {
-    yield* claude(input, controller, provider, documents, observer);
+    yield* claude(input, controller, provider, documents, observer, steering);
   } else yield* fake(input.text, controller.signal, documents);
 }
