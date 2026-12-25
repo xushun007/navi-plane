@@ -40,4 +40,8 @@
 
 ### 2026-12-24 多文件预览验收
 
-真实 DeepSeek 在会话沙箱生成 HTML、CSS、JS 三个文件，通过 `save_file` 从 `/work` 发布。Chrome 验证样式、点击计数和 ZIP 完整性。另用固定 TSX 样例验证 React 状态更新和缺少依赖时的源码回退。现支持独立 TSX/JSX、项目文件定位、Sandpack 多文件编辑、ZIP 导出、项目版本保存、差异对比与恢复。已在隔离 PostgreSQL 上验证 TSX 保存、刷新和运行。项目级模型增量修改仍待接入。
+真实 DeepSeek 在会话沙箱生成 HTML、CSS、JS 三个文件，通过 `save_file` 从 `/work` 发布。Chrome 验证样式、点击计数和 ZIP 完整性。另用固定 TSX 样例验证 React 状态更新和缺少依赖时的源码回退。现支持独立 TSX/JSX、项目文件定位、Sandpack 多文件编辑、ZIP 导出、项目版本保存、差异对比与恢复。已在隔离 PostgreSQL 上验证 TSX 保存、刷新和运行。
+
+### 2026-12-25 项目增量审阅
+
+隔离 PostgreSQL、Chrome、Claude Agent SDK 与本地 Messages 模拟服务联合验证。手动编辑任务标题并保存 v2，引用该版本后模型工具读取文件并修改样式，确认后生成 v3，预览保留手改标题。另覆盖多文件部分接受、整份拒绝、过期版本、重复应用、跨会话隔离。此次未调用付费模型。
