@@ -280,7 +280,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
           expect(file.headers["content-type"]).toBe("application/octet-stream");
           expect(file.headers["x-content-type-options"]).toBe("nosniff");
           expect(file.headers["cache-control"]).toContain("no-store");
-          expect((await edit(state.version, "race")).json()).toEqual({ code: "SESSION_BUSY" });
+          expect((await edit(state.version, "race")).json()).toEqual({ code: "READ_ONLY" });
           await store.finish(draft.lease, "INTERRUPTED");
         } finally {
           release();
@@ -291,17 +291,11 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         expect(state.running).toBe(false);
         expect((await readWork(state.version, "../.env")).statusCode).toBe(400);
         expect((await readWork(state.version, "missing.txt")).statusCode).toBe(404);
-        expect((await edit(state.version, "大".repeat(700000))).statusCode).toBe(413);
+        const blocked = await edit(state.version, "attempted replacement");
+        expect(blocked.statusCode).toBe(403);
+        expect(blocked.json()).toEqual({ code: "READ_ONLY" });
         expect(await listWork()).toEqual(state);
-        const edits = ["第一份\r\n", "Second\n"];
-        const results = await Promise.all(edits.map((content) => edit(state.version, content)));
-        expect(results.map((result) => result.statusCode).sort()).toEqual([200, 409]);
-        const winner = results.findIndex((result) => result.statusCode === 200);
-        const updated = workList.parse(results[winner].json());
-        expect(updated.version).not.toBe(state.version);
-        expect(await listWork()).toEqual(updated);
-        expect((await readWork(state.version)).statusCode).toBe(409);
-        expect((await readWork(updated.version)).body).toBe(edits[winner]);
+        expect((await readWork(state.version)).body).toBe("5050\n");
         const next = await start("restore-file-request", draft.data.sessionId);
         expect((await store.loadInput(next.lease))?.workCheckpoint).toBeTruthy();
         await execute(next.lease, app.log);
@@ -314,7 +308,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         const download = await app.inject(
           `/v1/sessions/${draft.data.sessionId}/files/${restored?.files[0].id}`,
         );
-        expect(download.body).toBe(edits[winner]);
+        expect(download.body).toBe("5050\n");
         expect(
           requests.some((r) => r.includes("restore-file-request") && r.includes("Recovered /work")),
         ).toBe(true);

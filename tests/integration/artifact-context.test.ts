@@ -73,8 +73,16 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       if (!original) throw new Error("Missing HTML");
       const versions = `${path}/files/${original.id}/versions`;
       const content = `<p>user-edit-${randomUUID()}</p>`;
+      const blocked = await post(versions, { baseId: original.id, content });
+      expect(blocked.statusCode).toBe(403);
+      expect(blocked.json()).toEqual({ code: "READ_ONLY" });
+      expect((await app.inject(versions)).json()).toEqual([original]);
+      // Historical manual versions must remain usable as model context.
       const history = htmlVersions.parse(
-        (await post(versions, { baseId: original.id, content })).json(),
+        await store.versions(localPrincipal, session.id, original.id, {
+          baseId: original.id,
+          content,
+        }),
       );
       const artifact = { fileId: original.id, baseId: history[1].id };
       const payload = { text: "html-revision-request", artifact };
@@ -100,7 +108,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       });
       expect(
         (await post(versions, { baseId: artifact.baseId, content: "concurrent" })).json(),
-      ).toEqual({ code: "SESSION_BUSY" });
+      ).toEqual({ code: "READ_ONLY" });
       const lease = await claim(task.id);
       const result = await generate(lease, { name, content });
       expect(requests).toHaveLength(4);
@@ -144,9 +152,8 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
           [{ name, content: "discarded" }],
         ),
       ).toBe(false);
-      expect((await post(versions, { baseId: output.id, content: "manual" })).json()).toHaveLength(
-        4,
-      );
+      expect((await post(versions, { baseId: output.id, content: "manual" })).statusCode).toBe(403);
+      expect((await app.inject(versions)).json()).toEqual(updated);
     } finally {
       await app.close();
       await store.closeStore();

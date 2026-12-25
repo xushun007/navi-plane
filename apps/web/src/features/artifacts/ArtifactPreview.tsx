@@ -1,5 +1,6 @@
 import { Code2, Eye, Play, RotateCcw, Square } from "lucide-react";
 import { useEffect, useState } from "react";
+import { HighlightedCode } from "../../shared/code/HighlightedCode";
 import { interactivePreview } from "./interactivePreview";
 import type { staticPreview } from "./staticPreview";
 import "./artifact.css";
@@ -98,7 +99,7 @@ function Preview({ source, embedded }: PreviewProps) {
         ))}
       {mode === "source" && (
         <pre>
-          <code>{source}</code>
+          <HighlightedCode source={source} name="index.html" />
         </pre>
       )}
       {mode === "confirm" && (

@@ -136,8 +136,3 @@
 .work-main [hidden] {
   display: none;
 }
-.work-source {
-  display: flex;
-  flex: 1;
-  min-height: 0;
-}

@@ -40,25 +40,16 @@ export async function workspaceHandler(req: FastifyRequest, reply: FastifyReply)
     return reply.code(oversized ? 413 : 400).send();
   }
   const input = parsed.data;
+  if (input.action === "edit") return reply.code(403).send({ code: "READ_ONLY" });
   try {
     const workspace = await openWorkState(input);
-    const { entries, total } = describe(workspace?.state ?? { files: [], directories: [] });
+    const { entries } = describe(workspace?.state ?? { files: [], directories: [] });
     if (input.action === "list")
       return workspaceReply.parse({ action: "list", entries: [...entries.values()] });
     const entry = entries.get(input.path);
     const file = workspace?.state.files.find(([name]) => name === `/work/${input.path}`);
     if (!workspace || !entry || !file) return reply.code(404).send();
-    if (input.action === "read") return workspaceReply.parse({ action: "read", data: file[1] });
-    if (!entry.text) return reply.code(400).send();
-    const content = Buffer.from(input.content);
-    if (total - entry.bytes + content.length > 2097152) return reply.code(413).send();
-    file[1] = content.toString("base64");
-    entry.bytes = content.length;
-    return workspaceReply.parse({
-      action: "edit",
-      checkpoint: await workspace.save(),
-      entries: [...entries.values()],
-    });
+    return workspaceReply.parse({ action: "read", data: file[1] });
   } catch {
     return reply.code(503).send();
   }

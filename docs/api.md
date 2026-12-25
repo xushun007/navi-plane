@@ -37,7 +37,10 @@ curl -sS "$base/submission" -H "Idempotency-Key: $key"
 | POST /v1/sessions/:id/runs | 发送 `{"text":"计算 24 × 7"}`，可选 files 数组中每项包含 name 和 Base64 编码的 data，请求头 Idempotency-Key 为 UUID |
 | GET /v1/sessions/:id/files/:fileId | 下载该会话的原件、生成文件或指定版本 |
 | GET /v1/sessions/:id/files/:fileId/versions | 使用原始 HTML 输出文件 ID 查询版本，按创建顺序返回文件元数据 |
-| POST /v1/sessions/:id/files/:fileId/versions | 提交 `{"baseId":"当前最新版 UUID","content":"完整 HTML"}`。返回更新后的版本列表，冲突返回 409 STALE_VERSION |
+| GET /v1/sessions/:id/files/:fileId/project-versions | 查询项目历史版本 |
+| POST /v1/sessions/:id/files/:fileId/versions 或 project-versions | 禁止手动保存，返回 403 READ_ONLY |
+| PUT /v1/sessions/:id/workspace/file | 禁止从工作区面板写入，返回 403 READ_ONLY |
+| GET 或 POST /v1/runs/:id/project-review | 查询或提交项目审阅决定，仅允许采纳与 Agent 输出逐文件一致的内容或拒绝提案 |
 | GET /v1/runs/:id/trace | 302 打开对应的 Langfuse 追踪。无记录返回 404，同项目实例不可用或链接解析失败返回 503 |
 | GET /v1/runs/:id/events | SSE 依序重放并订阅 Run 事件，可传 after 或 Last-Event-ID |
 | PUT /v1/runs/:id/feedback | 提交 value 为 up、down 或 null 的反馈 |
@@ -73,7 +76,7 @@ curl -sS "$base/submission" -H "Idempotency-Key: $key"
 
 - 只有原版时两个 ID 相同。不同会话、无权限或不是 HTML 原始输出时返回 404。基准过期返回 409 `STALE_VERSION`，请先重新读取版本。首发接口不接受引用。
 - `artifact` 只接受这两个 ID。重试保留原引用和请求键，即使版本已经推进也会返回原 Run。相同请求键改动或移除引用返回 409 `KEY_CONFLICT`。
-- 服务端读取保存的源码并校验 SHA-256，作为不可信资料提供给当前模型。源码会进入模型请求和 SDK 会话历史。Run 和 SSE 的引用字段只包含 ID。绑定的 Run 未结束前，手动新增该文件版本会收到 409 `SESSION_BUSY`。
+- 服务端读取保存的源码并校验 SHA-256，作为不可信资料提供给当前模型。源码会进入模型请求和 SDK 会话历史。Run 和 SSE 的引用字段只包含 ID。手动新增版本会收到 403 `READ_ONLY`。
 - 成功调用 `save_file` 且文件名完全匹配时，控制面在 Run 成功事务中追加版本。返回的输出文件通过 `originalId` 指向原始 HTML，读取版本列表时使用 `originalId ?? id`，下载该次结果仍使用 `id`。不同名输出或未绑定时各自建立独立历史。只回复文字不会新增版本。
 
 ## SSE 断点续传

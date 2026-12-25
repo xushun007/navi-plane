@@ -76,17 +76,17 @@ async function proposal(page: Page, stale = false) {
   return { modal, posts, source };
 }
 
-test("accepts one hunk, rejects the rest, and previews exactly what gets committed", async ({
+test("accepts only complete agent files, and previews exactly what gets committed", async ({
   page,
 }) => {
   const { modal, posts, source } = await proposal(page);
   const apply = modal.getByRole("button", { name: "应用为新版本" });
   await expect(apply).toBeDisabled();
-  await modal.getByRole("button", { name: "接受", exact: true }).first().click();
-  await modal.getByRole("button", { name: "全部拒绝" }).click();
+  await expect(modal.locator(".cm-content").first()).toHaveAttribute("contenteditable", "false");
+  await modal.getByRole("button", { name: "接受此文件" }).click();
   await expect(apply).toBeDisabled();
   await modal.getByRole("button", { name: "style.css" }).click();
-  await modal.getByRole("button", { name: "全部拒绝" }).click();
+  await modal.getByRole("button", { name: "保留原文件" }).click();
   await modal.getByRole("button", { name: "预览结果" }).click();
   await expect(modal.frameLocator("iframe").getByRole("heading")).toHaveText("Manual edit");
   expect(posts).toEqual([]);
@@ -95,7 +95,12 @@ test("accepts one hunk, rejects the rest, and previews exactly what gets committ
   expect(posts).toEqual([
     {
       action: "apply",
-      files: [{ name: "index.html", content: source.replace("Manual", "Manual edit") }],
+      files: [
+        {
+          name: "index.html",
+          content: source.replace("Manual", "Manual edit").replace("keep", "drop"),
+        },
+      ],
     },
   ]);
   await page.reload();
@@ -103,9 +108,9 @@ test("accepts one hunk, rejects the rest, and previews exactly what gets committ
 });
 test("blocks stale proposals and preserves the option to reject", async ({ page }) => {
   const { modal, posts } = await proposal(page, true);
-  await modal.getByRole("button", { name: "全部接受" }).click();
+  await modal.getByRole("button", { name: "接受此文件" }).click();
   await modal.getByRole("button", { name: "style.css" }).click();
-  await modal.getByRole("button", { name: "全部接受" }).click();
+  await modal.getByRole("button", { name: "接受此文件" }).click();
   await modal.getByRole("button", { name: "应用为新版本" }).click();
   await expect(modal.getByRole("alert")).toContainText("已有新版本");
   await expect(modal.getByRole("button", { name: "应用为新版本" })).toBeDisabled();

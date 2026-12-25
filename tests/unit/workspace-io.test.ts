@@ -8,7 +8,6 @@ import { join } from "node:path";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { bashSession } from "../../apps/agent-server/src/tools/bash/bash.ts";
 import { prepareWorkspace } from "../../apps/agent-server/src/workspace/workspace.ts";
-import { workspaceReply } from "../../packages/protocol/src/internal.ts";
 
 const token = randomUUID();
 let root: string;
@@ -53,7 +52,7 @@ afterAll(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-it("reads only virtual bytes, edits by fork, and restores edits on the next Bash run", async () => {
+it("reads only virtual bytes, rejects manual edits, and restores the snapshot on the next Bash run", async () => {
   const ref = { sessionId: randomUUID(), workspaceVersion: null };
   const list = { ...ref, workCheckpoint: null, action: "list" };
   expect(await (await post(list)).json()).toEqual({ action: "list", entries: [] });
@@ -81,27 +80,18 @@ it("reads only virtual bytes, edits by fork, and restores edits on the next Bash
     expect((await post({ ...read, path })).status).toBe(400);
   }
   const edit = { ...read, action: "edit", content: "你好" };
-  expect((await post({ ...edit, path: "image" })).status).toBe(400);
-  expect((await post({ ...edit, content: "a".repeat(2097151) })).status).toBe(413);
-  const result = workspaceReply.parse(await (await post(edit)).json());
-  if (result.action !== "edit") throw Error("Missing checkpoint");
-  expect(result.entries.find((file) => file.path === read.path)?.bytes).toBe(6);
-  const workCheckpoint = result.checkpoint;
-  expect(await (await post({ ...read, workCheckpoint })).json()).toEqual({
-    action: "read",
-    data: Buffer.from(edit.content).toString("base64"),
-  });
+  expect((await post(edit)).status).toBe(403);
   expect(await (await post(read)).json()).toEqual({
     action: "read",
     data: Buffer.from("original\n").toString("base64"),
   });
-  expect(await (await post({ ...read, workCheckpoint, path: "image" })).json()).toEqual({
+  expect(await (await post({ ...read, path: "image" })).json()).toEqual({
     action: "read",
     data: "AP8=",
   });
   expect((await post({ ...read, workCheckpoint: randomUUID() })).status).toBe(503);
-  const next = await prepareWorkspace({ ...ref, workspaceVersion, workCheckpoint });
-  expect((await bashSession(next.cwd, [], signal)("cat data/result")).stdout).toBe("你好");
+  const next = await prepareWorkspace({ ...ref, workspaceVersion });
+  expect((await bashSession(next.cwd, [], signal)("cat data/result")).stdout).toBe("original\n");
   await next.discard();
 }, 15000);
 

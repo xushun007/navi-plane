@@ -56,10 +56,7 @@ async function setup(page: Page) {
       return route.fulfill({ json: next });
     }
     if (url === `${path}/files/${files[0].id}/versions`) {
-      if (req.method() === "POST") {
-        expect(req.postDataJSON()).toEqual({ baseId: files[count - 1].id, content: sources[2] });
-        count++;
-      }
+      expect(req.method()).toBe("GET");
       return route.fulfill({ json: files.slice(0, count) });
     }
     const index = files.findIndex((file) => url === `${path}/files/${file.id}`);
@@ -111,20 +108,17 @@ test("binds only an explicitly selected saved version and releases it after subm
   await expect(receipt).toBeVisible();
 });
 
-test("keeps the chat draft and requires confirmation after saving a new version", async ({
+test("keeps the chat draft and requires explicit reattachment when another run publishes a version", async ({
   page,
 }) => {
-  const { attach, input, send, posts, files, sources } = await setup(page);
+  const { attach, input, send, posts, files, advance, preview } = await setup(page);
   await input.fill("仅修改颜色");
   await attach.click();
-  await page.getByRole("button", { name: "编辑", exact: true }).click();
-  const editor = page.getByRole("dialog").locator(".cm-content[contenteditable=true]");
-  await editor.focus();
-  await editor.press("ControlOrMeta+a");
-  await page.keyboard.insertText(sources[2]);
+  await page.getByRole("button", { name: "关闭预览" }).click();
   await expect(send).toBeDisabled();
-  await expect(page.locator(".artifact-input")).toContainText("草稿尚未保存");
-  await page.getByRole("button", { name: "保存为新版" }).click();
+  advance();
+  await preview.click();
+  await expect(page.getByLabel("文件版本")).toHaveValue("2");
   await expect(page.getByRole("button", { name: "更换引用" })).toBeEnabled();
   await expect(send).toBeDisabled();
   expect(posts).toHaveLength(0);

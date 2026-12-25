@@ -38,11 +38,13 @@ it.skipIf(!url)(
       if (!entry) throw new Error("No entry");
       const versions = `${path}/files/${entry.id}/project-versions`;
       const history = async () => projectHistory.parse((await app.inject(versions)).json());
-      const saved = await post(versions, {
-        baseVersion: 1,
-        files: [{ name, content: userSource }],
-      });
-      const ref = { fileId: entry.id, baseId: saved.json()[1][0].id, projectVersion: 2 };
+      const saved = projectHistory.parse(
+        await store.projectVersions(actor, id, entry.id, {
+          baseVersion: 1,
+          files: [{ name, content: userSource }],
+        }),
+      );
+      const ref = { fileId: entry.id, baseId: saved[1][0].id, projectVersion: 2 };
       const payload = { artifact: ref, text: "add theme" };
       expect((await post(`/v1/sessions/${other.id}/runs`, payload)).statusCode).toBe(404);
       expect(
@@ -71,6 +73,14 @@ it.skipIf(!url)(
       const review = await proposal();
       expect((await app.inject(review)).json()).toEqual({ status: "pending" });
       expect((await post(review, { action: "apply", files: [style] })).statusCode).toBe(400);
+      const forged = await post(review, {
+        action: "apply",
+        files: [{ name, content: `${proposed}// forged` }],
+      });
+      expect(forged.statusCode).toBe(400);
+      expect(forged.json()).toEqual({ code: "INVALID_REVIEW" });
+      expect((await app.inject(review)).json()).toEqual({ status: "pending" });
+      expect(await history()).toEqual(saved);
       const change = { action: "apply", files: [{ name, content: proposed }] };
       const results = await Promise.all([post(review, change), post(review, change)]);
       for (const r of results) expect(r.json()).toEqual({ status: "applied", version: 3 });

@@ -143,29 +143,25 @@ test("refreshes reviewed projects and requires reattaching after a stale version
   });
 });
 
-test("never overwrites a dirty draft on review and only reloads after explicit discard", async ({
+test("keeps the chat draft intact when a reviewed update changes the displayed project", async ({
   page,
 }) => {
-  const { attach, input, send, select, advance, notify } = await fixture(page);
+  const { attach, input, send, select, advance, notify, posts } = await fixture(page);
   await attach.click();
   await input.fill("改标题");
-  await page.getByRole("button", { name: "编辑项目" }).click();
-  const editor = page.locator(".cm-content[contenteditable=true]");
-  await editor.focus();
-  await editor.press("ControlOrMeta+a");
-  await page.keyboard.insertText("localDraft");
-  await expect(send).toBeDisabled();
-  await expect(page.locator(".artifact-input")).toContainText("草稿尚未保存");
+  const preview = page.getByRole("dialog", { name: "项目预览" });
+  await preview.getByRole("button", { name: "项目源码" }).click();
+  await expect(preview.getByRole("tabpanel").locator("code")).toContainText("Title");
+  await expect(preview.getByRole("button", { name: /编辑|保存|恢复/ })).toHaveCount(0);
+  await expect(send).toBeEnabled();
   advance();
   await notify();
-  await expect(page.getByText(/当前草稿仍保留/)).toBeVisible();
-  await expect(editor).toHaveText("localDraft");
-  await expect(select).toHaveValue("1");
-  page.once("dialog", (d) => d.accept());
-  await page.getByRole("button", { name: "放弃修改" }).click();
   await expect(select).toHaveValue("2");
+  await expect(input).toHaveValue("改标题");
   await expect(send).toBeDisabled();
-  await expect(page.getByRole("button", { name: "更换引用" })).toBeEnabled();
+  await page.getByRole("button", { name: "更换引用" }).click();
+  await expect(send).toBeEnabled();
+  expect(posts).toHaveLength(0);
 });
 
 test("never offers to attach a corrupt project", async ({ page }) => {

@@ -25,12 +25,8 @@ export function PreviewCard({
         <span>
           <bdi>{file.name}</bdi>
           <small>
-            {project
-              ? file.name.split(".").at(-1)?.toUpperCase()
-              : isMarkdown(file.name)
-                ? "Markdown"
-                : "HTML"}{" "}
-            · {size}
+            {isMarkdown(file.name) ? "Markdown" : file.name.split(".").at(-1)?.toUpperCase()} ·{" "}
+            {size}
           </small>
         </span>
         {project ? (
@@ -50,8 +46,8 @@ export function PreviewCard({
           type="button"
           aria-haspopup="dialog"
           className="html-original"
-          title="单独预览与编辑 HTML"
-          aria-label={`单独预览与编辑 ${file.name}`}
+          title="单独预览 HTML"
+          aria-label={`单独预览 ${file.name}`}
           onClick={() => open({ file, href })}
         >
           <Eye size={16} />

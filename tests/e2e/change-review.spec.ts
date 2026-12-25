@@ -17,6 +17,9 @@ test.beforeAll(async () => {
         "react/jsx-dev-runtime",
         "react/jsx-runtime",
         "react-dom/client",
+        "@codemirror/language",
+        "@codemirror/language-data",
+        "@lezer/highlight",
         "@codemirror/merge",
         "@codemirror/view",
         "@codemirror/state",
@@ -44,7 +47,7 @@ async function mount(page: Page) {
  const root=createRoot(document.getElementById("review"));
  let readOnly=false;
  function draw(){
-   root.render(createElement(ChangeReview,{original:${JSON.stringify(original)},proposed:${JSON.stringify(proposed)},readOnly,
+   root.render(createElement(ChangeReview,{path:"source.js",original:${JSON.stringify(original)},proposed:${JSON.stringify(proposed)},readOnly,
      onChange(value,pending){document.getElementById("result").textContent=JSON.stringify({value,pending})}
    }));
  }
@@ -58,27 +61,19 @@ async function mount(page: Page) {
   await page.goto(`${origin}test.html`);
   const check = (value: string, pending: number) =>
     expect(page.locator("#result")).toHaveText(JSON.stringify({ value, pending }));
-  await check(proposed, 2);
+  await expect(page.locator(".cm-content")).toHaveAttribute("contenteditable", "false");
   return check;
 }
-test("reviews individual chunks without changing mixed line endings or a missing final newline", async ({
+test("only approves complete agent files, preserving exact source and line endings", async ({
   page,
 }) => {
   const check = await mount(page);
-  await expect(page.locator(".cm-content")).toHaveAttribute("contenteditable", "false");
-  await page.getByRole("button", { name: "接受", exact: true }).first().click();
-  await check(proposed, 1);
+  await expect(page.locator(".cm-chunkButtons button")).toHaveCount(0);
+  await page.getByRole("button", { name: "接受此文件" }).click();
+  await check(proposed, 0);
   await page.locator("#toggle").click();
-  await expect(page.getByRole("button", { name: "全部拒绝" })).toBeDisabled();
-  await expect(page.getByRole("button", { name: "拒绝", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "保留原文件" })).toHaveCount(0);
   await page.locator("#toggle").click();
-  await page.getByRole("button", { name: "全部拒绝" }).click();
-  await check(original.replace("old", "new"), 0);
-});
-test("accepts remaining changes while preserving a previous rejection", async ({ page }) => {
-  const check = await mount(page);
-  await page.getByRole("button", { name: "拒绝", exact: true }).first().press("Enter");
-  await check(proposed.replace("new", "old"), 1);
-  await page.getByRole("button", { name: "全部接受" }).click();
-  await check(proposed.replace("new", "old"), 0);
+  await page.getByRole("button", { name: "保留原文件" }).click();
+  await check(original, 0);
 });

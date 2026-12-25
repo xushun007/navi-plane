@@ -1,10 +1,9 @@
-import { type FileInfo, htmlEdit, htmlVersions, submissionConflict } from "@navi/protocol/public";
+import { type FileInfo, htmlVersions } from "@navi/protocol/public";
 import { Download, LoaderCircle } from "lucide-react";
 import { useEffect, useLayoutEffect, useState } from "react";
 import { ArtifactPanel, type PanelProps } from "./ArtifactPanel";
 import { ArtifactPreview } from "./ArtifactPreview";
 import type { ArtifactSelection } from "./ArtifactWorkspace";
-import { LiveEditor } from "./LiveEditor";
 import { network, readSource } from "./readSource";
 import "./versions.css";
 
@@ -18,15 +17,9 @@ export function VersionViewer({ file, href, select, ...panel }: Props) {
   const [offline, setOffline] = useState(false);
   const [index, setIndex] = useState(0);
   const [source, setSource] = useState<string | null>();
-  const [draft, setDraft] = useState<string>();
-  const [preview, setPreview] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [conflict, setConflict] = useState<{ files: FileInfo[]; text: string }>();
-  const [error, setError] = useState("");
   const selected = history?.[index] ?? file;
   const latest = history?.at(-1);
   const url = href.slice(0, href.lastIndexOf("/") + 1) + selected.id;
-  const dirty = draft !== undefined && draft !== source;
   const fileId = file.originalId ?? file.id;
   const path = `${href.slice(0, href.lastIndexOf("/") + 1)}${fileId}/versions`;
   const past = selected.id !== latest?.id;
@@ -40,19 +33,11 @@ export function VersionViewer({ file, href, select, ...panel }: Props) {
             baseId: selected.id,
             href: url,
             version: index + 1,
-            dirty,
-            latest: !past && !conflict,
-            saving,
+            latest: !past,
           }
         : null,
     );
-  }, [select, source, offline, selected, fileId, url, index, dirty, past, conflict, saving]);
-  useEffect(() => {
-    if (!dirty) return;
-    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty]);
+  }, [select, source, offline, selected, fileId, url, index, past]);
   useEffect(() => {
     if (history) return;
     const controller = new AbortController();
@@ -93,70 +78,6 @@ export function VersionViewer({ file, href, select, ...panel }: Props) {
     return () => controller.abort();
   }, [history, selected, url, source]);
 
-  function leave() {
-    if (saving || (dirty && !window.confirm("放弃未保存的修改？"))) return false;
-    setConflict(undefined);
-    setDraft(undefined);
-    setPreview(false);
-    setError("");
-    return true;
-  }
-  async function save(content: string) {
-    if (!latest || saving) return;
-    const edit = htmlEdit.safeParse({ baseId: latest.id, content });
-    if (!edit.success) {
-      setError("内容不能为空，且不能超过 128000 个字符。");
-      return;
-    }
-    setSaving(true);
-    setError("");
-    try {
-      const response = await fetch(path, {
-        ...network,
-        method: "POST",
-        signal: AbortSignal.timeout(15000),
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(edit.data),
-      });
-      if (response.status === 409) {
-        const reason = submissionConflict.safeParse(await response.json().catch(() => null));
-        if (reason.data?.code === "SESSION_BUSY") {
-          setError("会话正在执行，草稿已保留。请在本轮结束后重试保存。");
-          return;
-        }
-        setError("已有更新版本。正在读取最新源码…");
-        setPreview(false);
-        const signal = AbortSignal.timeout(15000);
-        const refreshed = await fetch(path, { ...network, signal });
-        if (!refreshed.ok) throw new Error("History unavailable");
-        const files = htmlVersions.parse(await refreshed.json());
-        const current = files.at(-1);
-        if (!current || files[0]?.id !== fileId) throw new Error("Missing latest version");
-        const text = await readSource(
-          current,
-          href.slice(0, href.lastIndexOf("/") + 1) + current.id,
-          signal,
-        );
-        setConflict({ files, text });
-        setError("已有更新版本。请对照最新源码修改草稿，再保存为新版。");
-        setDraft(content);
-        return;
-      }
-      if (!response.ok) throw new Error("Save failed");
-      const list = htmlVersions.parse(await response.json());
-      setHistory(list);
-      setIndex(list.length - 1);
-      setSource(undefined);
-      setConflict(undefined);
-      setDraft(undefined);
-      setPreview(false);
-    } catch {
-      setError("无法确认保存结果，请重试。相同内容不会重复保存。");
-    } finally {
-      setSaving(false);
-    }
-  }
-
   return (
     <ArtifactPanel
       {...panel}
@@ -166,13 +87,10 @@ export function VersionViewer({ file, href, select, ...panel }: Props) {
           {history && !offline && (
             <select
               aria-label="文件版本"
-              disabled={saving}
               value={index}
               onChange={(event) => {
-                if (leave()) {
-                  setIndex(Number(event.target.value));
-                  setSource(undefined);
-                }
+                setIndex(Number(event.target.value));
+                setSource(undefined);
               }}
             >
               {history.map((item, i) => (
@@ -182,18 +100,6 @@ export function VersionViewer({ file, href, select, ...panel }: Props) {
                 </option>
               ))}
             </select>
-          )}
-          {typeof source === "string" && !offline && draft === undefined && (
-            <>
-              {past && (
-                <button type="button" disabled={saving} onClick={() => save(source)}>
-                  恢复为新版
-                </button>
-              )}
-              <button type="button" disabled={saving} onClick={() => setDraft(source)}>
-                编辑
-              </button>
-            </>
           )}
           <a
             href={url}
@@ -221,49 +127,6 @@ export function VersionViewer({ file, href, select, ...panel }: Props) {
           </button>
         </div>
       )}
-      {error && (
-        <div className="artifact-hint" role="alert">
-          {error}
-        </div>
-      )}
-      {conflict && (
-        <div className="conflict-source">
-          <label>
-            最新源码 · v{conflict.files.length}
-            <textarea readOnly value={conflict.text} />
-          </label>
-          <button
-            type="button"
-            onClick={() => {
-              setHistory(conflict.files);
-              setIndex(conflict.files.length - 1);
-              setSource(conflict.text);
-              setConflict(undefined);
-              setError("");
-            }}
-          >
-            已对照，保留草稿
-          </button>
-        </div>
-      )}
-      {draft !== undefined && (
-        <div className="revision-actions">
-          <span>{draft.length} / 128000</span>
-          <button type="button" disabled={saving} onClick={() => leave()}>
-            取消
-          </button>
-          <button type="button" onClick={() => setPreview(!preview)}>
-            {preview ? "继续编辑" : "预览草稿"}
-          </button>
-          <button
-            type="button"
-            disabled={saving || !!conflict || (!dirty && !past)}
-            onClick={() => save(draft)}
-          >
-            {saving ? "保存中…" : "保存为新版"}
-          </button>
-        </div>
-      )}
       {source === undefined ? (
         <p role="status">
           <LoaderCircle className="spin" size={16} /> 正在读取文件…
@@ -275,10 +138,8 @@ export function VersionViewer({ file, href, select, ...panel }: Props) {
             重试
           </button>
         </p>
-      ) : panel.minimized ? null : draft !== undefined && !preview ? (
-        <LiveEditor draft={draft} readOnly={saving} change={setDraft} />
-      ) : (
-        <ArtifactPreview key={selected.id} source={draft ?? source} />
+      ) : panel.minimized ? null : (
+        <ArtifactPreview key={selected.id} source={source} />
       )}
     </ArtifactPanel>
   );

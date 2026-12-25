@@ -154,9 +154,11 @@ for (const kind of ["input", "output"])
     await expect(dialog.getByRole("heading", { name: "标题预览测试" })).toBeVisible();
     await expect(dialog.getByRole("cell", { name: "苹果" })).toBeVisible();
     await expect(dialog.locator("pre code")).toContainText("hello preview");
+    await expect(dialog.locator("pre code .tok-string")).toHaveText("'hello preview'");
     await expect(dialog.locator("script,img")).toHaveCount(0);
     await dialog.getByRole("button", { name: "源码" }).click();
     expect(await dialog.locator("pre").textContent()).toBe(source);
+    await expect(dialog.locator(".tok-heading").first()).toBeVisible();
     await dialog.getByRole("button", { name: "返回预览" }).click();
     const download = page.waitForEvent("download");
     await dialog.getByRole("link", { name: "下载 readme.md" }).click();
@@ -219,124 +221,101 @@ test("keeps standalone TSX source available when its imports are unsupported", a
   await expect(dialog.locator("iframe")).toHaveCount(0);
 });
 
-test("edits two project files, previews a draft without autorun, and confirms discard", async ({
-  page,
-}) => {
+test("keeps a project read-only when version history is unavailable", async ({ page }) => {
   const dialog = await openProject(page, sources);
-  await dialog.getByRole("button", { name: "编辑项目" }).click();
-  const editor = dialog.locator(".cm-content[contenteditable=true]");
-  const replace = async (text: string) => {
-    await editor.focus();
-    await editor.press("ControlOrMeta+a");
-    await page.keyboard.insertText(text);
-    await expect(editor).toHaveText(text);
-  };
-  await replace(
-    '<link rel="stylesheet" href="./style.css"><script src="./app.js"></script><h1>新页面</h1>',
-  );
-  await expect(dialog.getByText("草稿未保存")).toBeVisible();
-  await dialog.getByText("style.css", { exact: true }).first().click();
-  await replace("h1{color:rgb(21,30,40)}");
-  await dialog.getByRole("button", { name: "预览草稿" }).click();
-  await expect(dialog.locator("iframe")).toHaveAttribute("sandbox", "");
-  const heading = dialog.frameLocator("iframe").getByRole("heading");
-  await expect(heading).toHaveText("新页面");
-  await expect(heading).toHaveCSS("color", "rgb(21, 30, 40)");
-  const pending = page.waitForEvent("download");
-  await dialog.getByRole("link", { name: "下载项目 ZIP" }).click();
-  const download = await pending;
-  const bytes = await readFile(await download.path());
-  expect(bytes.includes(Buffer.from("style.css"))).toBe(true);
-  await dialog.getByRole("button", { name: "继续编辑" }).click();
-  await expect(editor).toHaveText("h1{color:rgb(21,30,40)}");
-  page.once("dialog", (confirm) => confirm.dismiss());
-  await dialog.getByRole("button", { name: "关闭预览" }).click();
-  await expect(dialog).toBeVisible();
-  await page.getByRole("button", { name: /index\.html.*源码/ }).click();
-  await expect(editor).toContainText("新页面");
-  page.once("dialog", (confirm) => confirm.accept());
-  await dialog.getByRole("button", { name: "放弃修改" }).click();
+  await expect(dialog.getByText("原始文件", { exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "项目源码" }).click();
   await expect(dialog.locator("code")).toContainText("本地网页");
+  await dialog.getByText("style.css", { exact: true }).first().click();
+  await expect(dialog.locator("code")).toHaveText(sources["style.css"]);
+  await expect(dialog.locator("[contenteditable=true],textarea")).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: /编辑|保存|恢复/ })).toHaveCount(0);
+  await dialog.getByRole("button", { name: "返回预览" }).click();
+  await expect(dialog.locator("iframe")).toHaveAttribute("sandbox", "");
+  await expect(dialog.frameLocator("iframe").getByRole("heading")).toHaveText("本地网页");
+  await dialog.getByRole("button", { name: "项目源码" }).click();
+  await expect(dialog.locator("code")).toHaveText(sources["style.css"]);
 });
 
-test("recovers from a broken draft without discarding source or enabling scripts", async ({
+test("keeps broken TSX read-only and never enables scripts", async ({ page }) => {
+  const invalid = "export default () => <div>missing close";
+  const dialog = await openProject(page, { "App.tsx": invalid });
+  await expect(dialog.getByRole("alert")).toContainText("无法编译");
+  await expect(dialog.locator("code")).toHaveText(invalid);
+  await expect(dialog.locator("iframe,[contenteditable=true],textarea")).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: /编辑|保存|运行交互预览/ })).toHaveCount(0);
+  await expect(dialog.getByRole("link", { name: "下载项目 ZIP" })).toBeVisible();
+});
+
+test("compares verified project versions without offering to restore or modify them", async ({
   page,
 }) => {
-  const dialog = await openProject(page, { "App.tsx": "export default ()=><div>first</div>" });
-  await dialog.getByRole("button", { name: "编辑项目" }).click();
-  const editor = dialog.locator(".cm-content[contenteditable=true]");
-  await editor.focus();
-  await editor.press("ControlOrMeta+a");
-  const invalid = "export default () => <div>missing close";
-  await page.keyboard.insertText(invalid);
-  await dialog.getByRole("button", { name: "预览草稿" }).click();
-  await expect(dialog.getByRole("alert")).toContainText("无法编译");
-  await expect(editor).toHaveText(invalid);
-  await expect(dialog.locator("iframe")).toHaveCount(0);
-  await editor.focus();
-  await editor.press("ControlOrMeta+a");
-  await page.keyboard.insertText("export default ()=><h1>fixed</h1>");
-  await dialog.getByRole("button", { name: "预览草稿" }).click();
-  await expect(dialog.locator("iframe")).toHaveAttribute("sandbox", "");
-  await dialog.getByText("运行交互预览", { exact: true }).click();
-  await dialog.getByText("确认运行").click();
-  await expect(
-    dialog.frameLocator("iframe").frameLocator("iframe").getByRole("heading"),
-  ).toHaveText("fixed");
-});
-
-test("saves a project, compares verified sources and restores a past version", async ({ page }) => {
   const { sessionId, files } = await showFiles(page, sources);
-  const versions = [files];
   const path = `**/v1/sessions/${sessionId}/files/`;
-  let stale = true;
+  const source = "<h1>第二版标题</h1>";
+  const latest = {
+    ...files[0],
+    id: crypto.randomUUID(),
+    bytes: Buffer.byteLength(source),
+    sha256: createHash("sha256").update(source).digest("hex"),
+  };
+  await page.route(path + latest.id, (route) => route.fulfill({ body: source }));
+  const methods: string[] = [];
   await page.route(`${path + files[0].id}/project-versions`, async (route) => {
-    if (route.request().method() === "POST") {
-      if (stale) {
-        stale = false;
-        return route.fulfill({ status: 409, json: { code: "STALE_VERSION" } });
-      }
-      const data = route.request().postDataJSON();
-      expect(data.baseVersion).toBe(versions.length);
-      const next = [];
-      for (const { name, content } of data.files) {
-        const id = crypto.randomUUID();
-        await page.route(path + id, (r) => r.fulfill({ body: content }));
-        next.push({
-          name,
-          id,
-          kind: "output",
-          bytes: Buffer.byteLength(content),
-          sha256: createHash("sha256").update(content).digest("hex"),
-        });
-      }
-      versions.push(next);
-    }
-    await route.fulfill({ json: versions });
+    methods.push(route.request().method());
+    await route.fulfill({ json: [files, [latest, ...files.slice(1)]] });
   });
   await page.getByRole("button", { name: /预览项目/ }).click();
   const dialog = page.getByRole("dialog", { name: "项目预览" });
-  await dialog.getByRole("button", { name: "编辑项目" }).click();
-  const editor = dialog.locator(".cm-content[contenteditable=true]");
-  await editor.focus();
-  await editor.press("ControlOrMeta+a");
-  await page.keyboard.insertText("<h1>第二版标题</h1>");
-  await dialog.getByRole("button", { name: "保存为新版" }).click();
-  await expect(dialog.getByRole("alert")).toContainText("较新版本");
-  await expect(editor).toContainText("第二版标题");
-  await dialog.getByRole("button", { name: "保存为新版" }).click();
   const select = dialog.getByRole("combobox", { name: "项目版本" });
   await expect(select).toHaveValue("1");
   await expect(dialog.frameLocator("iframe").getByRole("heading")).toHaveText("第二版标题");
+  await expect(dialog.getByRole("button", { name: /编辑|保存|恢复/ })).toHaveCount(0);
   await dialog.getByRole("button", { name: "对比", exact: true }).click();
   await expect(page.getByRole("dialog", { name: "项目差异" }).locator("pre")).toContainText(
     "+<h1>第二版标题",
   );
   await page.getByRole("button", { name: "关闭对比" }).click();
   await select.selectOption("0");
-  await expect(dialog.getByRole("button", { name: "编辑项目" })).toHaveCount(0);
-  page.once("dialog", (d) => d.accept());
-  await dialog.getByRole("button", { name: "恢复此版" }).click();
-  await expect(select).toHaveValue("2");
   await expect(dialog.frameLocator("iframe").getByRole("heading")).toHaveText("本地网页");
+  await expect(dialog.getByRole("button", { name: /编辑|保存|恢复/ })).toHaveCount(0);
+  await dialog.getByRole("button", { name: "项目源码" }).click();
+  await expect(dialog.getByRole("tabpanel").locator("code")).toHaveText(sources["index.html"]);
+  await expect(dialog.locator("[contenteditable=true],textarea")).toHaveCount(0);
+  expect(methods).toEqual(["GET"]);
+});
+
+test("opens Python and JSON as read-only highlighted source without executing markup", async ({
+  page,
+}) => {
+  const python = "def greet(name):\r\n    return '<img src=x>'  # 问候\r\n\r\n";
+  await showFiles(page, { "demo.PY": python, "meta.json": '{"count":42}' });
+  await page.getByRole("button", { name: /demo.PY.*预览/ }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.locator(".tok-keyword").first()).toHaveText("def");
+  await expect(dialog.locator(".tok-comment")).toHaveCSS("font-style", "italic");
+  expect(await dialog.locator("code").textContent()).toBe(python);
+  await expect(dialog.locator("img,iframe,[contenteditable=true]")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "关闭预览" }).click();
+  await page.getByRole("button", { name: /meta.json.*预览/ }).click();
+  await expect(dialog.locator(".tok-number")).toHaveText("42");
+  await expect(dialog.locator(".tok-keyword")).toHaveCount(0);
+});
+
+test("keeps literal source available when the syntax module cannot load", async ({ page }) => {
+  const source = "SELECT '<script>bad()</script>' AS sample;\r\n  ";
+  let blocked = false;
+  await page.route(
+    /\/(assets\/language-[^/]+\.js|src\/shared\/code\/language\.ts)(\?.*)?$/,
+    (route) => {
+      blocked = true;
+      return route.abort();
+    },
+  );
+  await showFiles(page, { "report.sql": source });
+  await page.getByRole("button", { name: /report.sql.*预览/ }).click();
+  const dialog = page.getByRole("dialog");
+  await expect.poll(() => blocked).toBe(true);
+  expect(await dialog.locator("code").textContent()).toBe(source);
+  await expect(dialog.locator("iframe,script")).toHaveCount(0);
 });

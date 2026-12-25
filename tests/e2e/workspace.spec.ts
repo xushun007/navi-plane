@@ -74,14 +74,7 @@ async function workspace(page: Page, running = false) {
       });
     if (path.endsWith("/workspace")) return list();
     if (path.endsWith("/workspace/file")) {
-      if (req.method() === "PUT") {
-        const body = req.postDataJSON();
-        if (body.version !== version)
-          return route.fulfill({ status: 409, json: { code: "STALE_VERSION" } });
-        files.set(body.path, body.content);
-        version = "b".repeat(64);
-        return list();
-      }
+      expect(req.method()).toBe("GET");
       return route.fulfill({
         contentType: "application/octet-stream",
         headers: { "Content-Disposition": "attachment; filename=data.bin" },
@@ -100,32 +93,22 @@ async function workspace(page: Page, running = false) {
     },
   };
 }
-test("edit, review, preview and protect a stale draft", async ({ page }) => {
+test("workspace stays read-only and follows Agent revisions", async ({ page }) => {
   const { files, conflict } = await workspace(page);
   await page.getByText("说明.md", { exact: true }).click();
   const editor = page.locator(".work-editor .cm-content");
-  await expect(editor).toContainText("原文");
-  await editor.locator(".cm-line").first().click();
-  await page.keyboard.press("End");
-  await page.keyboard.insertText("修订");
-  await page.getByRole("button", { name: "差异" }).click();
-  await expect(page.locator(".cm-changedLine").first()).toBeVisible();
-  await page.getByRole("button", { name: "预览", exact: true }).click();
-  await expect(page.getByRole("heading", { name: /修订/ })).toBeVisible();
-  const save = page.getByRole("button", { name: "保存", exact: true });
-  await save.click();
-  await expect(page.getByText("已保存", { exact: true })).toBeVisible();
-  expect(files.get("src/说明.md")).toBe("# 原文修订\r\n");
+  await expect(editor).toHaveAttribute("contenteditable", "false");
+  await expect(editor.locator(".tok-heading").first()).toBeVisible();
+  await expect(page.getByRole("button", { name: /^(编辑|保存|差异)$/ })).toHaveCount(0);
   await editor.click();
-  await page.keyboard.insertText("草稿");
+  await page.keyboard.type("manual");
+  await expect(editor).not.toContainText("manual");
+  await page.getByRole("button", { name: "预览", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "原文" })).toBeVisible();
+  files.set("src/说明.md", "# 由任务更新");
   conflict();
-  await save.click();
-  await expect(page.getByText("重新加载", { exact: true })).toBeVisible();
-  await expect(editor).toContainText("草稿");
-  await expect(save).toBeDisabled();
-  page.once("dialog", (dialog) => dialog.dismiss());
-  await page.getByRole("button", { name: "关闭预览" }).click();
-  await expect(editor).toBeVisible();
+  await page.getByRole("button", { name: "刷新工作区" }).click();
+  await expect(page.getByRole("heading", { name: "由任务更新" })).toBeVisible();
 });
 test("refreshes a running directory on tool events and keeps it read-only", async ({ page }) => {
   const { release } = await workspace(page, true);
@@ -146,6 +129,8 @@ test("mobile tree switches between binary download and confirmed TSX preview", a
   expect((await download).suggestedFilename()).toBe("data.bin");
   await page.getByLabel("切换目录").click();
   await page.getByText("App.tsx", { exact: true }).click();
+  await expect(page.locator(".work-editor .tok-keyword").first()).toHaveText("import");
+  await expect(page.locator(".work-editor .tok-tag").first()).toHaveText("h2");
   await page.getByRole("button", { name: "预览", exact: true }).click();
   await page.getByRole("button", { name: "运行交互预览" }).click();
   await expect(page.locator("iframe")).toHaveCount(0);

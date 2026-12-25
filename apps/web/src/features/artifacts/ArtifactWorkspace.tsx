@@ -9,9 +9,8 @@ import {
   useState,
 } from "react";
 import { ProjectVersions } from "../projects/ProjectVersions";
-import type { ProjectStatus } from "../projects/ProjectViewer";
-import { MarkdownViewer } from "./MarkdownViewer";
-import { isMarkdown } from "./readSource";
+import { DocumentViewer } from "./DocumentViewer";
+import { isHtmlArtifact } from "./readSource";
 import { VersionViewer } from "./VersionViewer";
 
 const WorkspacePanel = lazy(() => import("../workspace/WorkspacePanel"));
@@ -21,8 +20,6 @@ export type ArtifactSelection = Document & {
   baseId: string;
   version: number;
   latest: boolean;
-  dirty: boolean;
-  saving: boolean;
 };
 
 const Selection = createContext<ArtifactSelection | null>(null);
@@ -51,27 +48,20 @@ export function ArtifactWorkspace({ children }: { children: ReactNode }) {
   const [document, setDocument] = useState<Document>();
   const [minimized, minimize] = useState(false);
   const [selection, select] = useState<ArtifactSelection | null>(null);
-  const [projectStatus, setProjectStatus] = useState<ProjectStatus>();
   const [navigation, navigate] = useState(0);
   const [workspace, browse] = useState<string>();
   const [revision, sync] = useState("");
-  const [workStatus, onStatus] = useState({ dirty: false, saving: false });
-  const dirty = workStatus.dirty || selection?.dirty || projectStatus?.dirty;
-  const saving = workStatus.saving || selection?.saving || projectStatus?.saving;
   const close = useCallback(() => {
-    if (saving || (dirty && !window.confirm("放弃未保存的修改？"))) return false;
-    setProjectStatus(undefined);
     browse(undefined);
-    onStatus({ dirty: false, saving: false });
     select(null);
     setDocument(undefined);
     minimize(false);
     return true;
-  }, [dirty, saving]);
+  }, []);
 
   function open(doc: Document) {
     if (document?.file.id === doc.file.id && !!document.project === !!doc.project) {
-      if (doc.project && !saving) {
+      if (doc.project) {
         setDocument(doc);
         navigate((n) => n + 1);
       }
@@ -106,14 +96,13 @@ export function ArtifactWorkspace({ children }: { children: ReactNode }) {
             key={workspace}
             id={workspace}
             revision={revision}
-            onStatus={onStatus}
             close={close}
             minimized={minimized}
             minimize={() => minimize(true)}
           />
         </Suspense>
-      ) : document && isMarkdown(document.file.name) ? (
-        <MarkdownViewer
+      ) : document && !document.project && !isHtmlArtifact(document.file) ? (
+        <DocumentViewer
           key={document.file.id}
           {...document}
           close={close}
@@ -122,10 +111,8 @@ export function ArtifactWorkspace({ children }: { children: ReactNode }) {
         />
       ) : document?.project ? (
         <ProjectVersions
-          status={projectStatus}
           onSelection={select}
           key={document.file.id}
-          onStatus={setProjectStatus}
           navigation={navigation}
           sourceFile={document.sourceFile}
           file={document.file}

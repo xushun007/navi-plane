@@ -15,3 +15,11 @@ export async function readSource(file: FileInfo, href: string, signal: AbortSign
 }
 
 export const isMarkdown = (name: string) => /\.(md|markdown)$/i.test(name);
+
+// Keep uploaded HTML in the literal source viewer. Only published HTML gets run controls.
+export const isHtmlArtifact = (file: FileInfo) =>
+  file.kind === "output" && /\.html$/i.test(file.name);
+export const isSourceFile = (name: string) =>
+  /\.(?:md|markdown|html?|css|scss|less|sql|[cm]?[jt]sx?|jsonl?|jsonc|ndjson|ya?ml|xml|toml|ini|py|java|go|rs|c|h|cpp|cs|sh|bash|rb|php|kt|swift|vue|diff|patch|lua|r|graphql)$/i.test(
+    name,
+  );

@@ -111,7 +111,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         expect((await call(i, `${work}/file?${new URLSearchParams(file)}`)).statusCode).toBe(404);
         expect(
           (await call(i, `${work}/file`, "PUT", { ...file, content: "other" })).statusCode,
-        ).toBe(404);
+        ).toBe(403);
         expect(await store.commitWorkspace(accounts[i], state.ref, randomUUID())).toBe(
           "STALE_VERSION",
         );

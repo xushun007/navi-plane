@@ -3,6 +3,7 @@ import { memo } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
+import { HighlightedCode } from "../code/HighlightedCode";
 import { CopyText } from "./CopyText";
 import "./markdown.css";
 
@@ -15,6 +16,13 @@ function CodeHeader({ language, code }: CodeHeaderProps) {
   );
 }
 
+function SyntaxHighlighter({ language, code }: CodeHeaderProps) {
+  return (
+    <pre>
+      <HighlightedCode source={code} name={language ?? ""} fence />
+    </pre>
+  );
+}
 const safeComponents = {
   a: ({ href, children }) =>
     href && /^https?:\/\//i.test(href) ? (
@@ -41,6 +49,7 @@ export const Markdown = memo(function Markdown() {
       skipHtml
       components={{
         CodeHeader,
+        SyntaxHighlighter,
         ...safeComponents,
       }}
     />
@@ -49,7 +58,21 @@ export const Markdown = memo(function Markdown() {
 
 export const MarkdownDocument = memo(function MarkdownDocument({ source }: { source: string }) {
   return (
-    <ReactMarkdown remarkPlugins={[remarkGfm, remarkBreaks]} skipHtml components={safeComponents}>
+    <ReactMarkdown
+      remarkPlugins={[remarkGfm, remarkBreaks]}
+      skipHtml
+      components={{
+        ...safeComponents,
+        code: ({ className, children }) => {
+          const name = className?.match(/(?:^|\s)language-(\S+)/)?.[1];
+          return name && typeof children === "string" ? (
+            <HighlightedCode source={children} name={name} fence />
+          ) : (
+            <code>{children}</code>
+          );
+        },
+      }}
+    >
       {source}
     </ReactMarkdown>
   );

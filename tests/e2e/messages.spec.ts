@@ -109,6 +109,7 @@ for (const width of [1360, 390]) {
     await expect(md.locator("table tbody td")).toHaveCount(2);
     await expect(md.locator("img")).toHaveCount(0);
     await expect(md.locator("pre code")).toContainText("const value = 42;");
+    await expect(md.locator("pre .tok-keyword")).toHaveText("const");
     await page.getByRole("button", { name: "复制代码" }).click();
     await expect(page.getByText("已复制", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "跳到最新消息" }).click();

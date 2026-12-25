@@ -7,7 +7,8 @@ import { extensions, fileError, type Run, type Upload } from "@navi/protocol/pub
 import { Download, FileText, Paperclip, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { PreviewCard } from "../artifacts/PreviewCard";
-import { isMarkdown } from "../artifacts/readSource";
+import { isSourceFile } from "../artifacts/readSource";
+
 import { ProjectProposal } from "../projects/ProjectProposal";
 import { ProjectCard } from "../projects/ProjectViewer";
 import { webProject } from "../projects/projectEntry";
@@ -109,7 +110,7 @@ export function Files({ run, kind }: { run: Run; kind: "input" | "output" }) {
       {files.map((file) => {
         const href = `/v1/sessions/${run.sessionId}/files/${file.id}`;
         const project = document?.project.includes(file) ? document : undefined;
-        if (project || isMarkdown(file.name) || (kind === "output" && /\.html$/i.test(file.name)))
+        if (project || isSourceFile(file.name))
           return (
             <PreviewCard
               project={project}

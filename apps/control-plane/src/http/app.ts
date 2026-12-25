@@ -4,10 +4,8 @@ import {
   bodyLimit,
   feedback,
   firstPrompt,
-  htmlEdit,
   identity,
   projectDecision,
-  projectEdit,
   sessionPrompt,
   steerInput,
   traceLink,
@@ -131,39 +129,24 @@ app.route({
   },
 });
 const fileParams = params.extend({ fileId: z.uuid() });
-app.route({
-  method: ["GET", "POST"],
-  url: "/v1/sessions/:id/files/:fileId/project-versions",
-  async handler(req, reply) {
-    const { id, fileId } = fileParams.parse(req.params);
-    const history = await projectVersions(
-      req.principal,
-      id,
-      fileId,
-      req.method === "POST" ? projectEdit.parse(req.body) : undefined,
-    );
-    if (!history) return reply.code(404).send();
-    if (history === "conflict") return reply.code(409).send({ code: "STALE_VERSION" });
-    if (history === "invalid") return reply.code(400).send({ code: "UNKNOWN_FILE" });
-    return reply.header("Cache-Control", "no-store").send(history);
-  },
-});
+const projectPath = "/v1/sessions/:id/files/:fileId/project-versions";
 const versionPath = "/v1/sessions/:id/files/:fileId/versions";
+// Explicit rejection for older clients. Agent publications and proposal
+// decisions follow their own authorization and provenance checks.
+for (const path of [projectPath, versionPath])
+  app.post(path, (_req, reply) => reply.code(403).send({ code: "READ_ONLY" }));
+app.get(projectPath, async (req, reply) => {
+  const { id, fileId } = fileParams.parse(req.params);
+  const history = await projectVersions(req.principal, id, fileId);
+  if (!history) return reply.code(404).send();
+  return reply.header("Cache-Control", "no-store").send(history);
+});
 app.get(versionPath, async (req, reply) => {
   const { id, fileId } = fileParams.parse(req.params);
   const files = await versions(req.principal, id, fileId);
   if (!files) return reply.code(404).send();
   return reply.header("Cache-Control", "no-store").send(files);
 });
-app.post(versionPath, async (req, reply) => {
-  const { id, fileId } = fileParams.parse(req.params);
-  const files = await versions(req.principal, id, fileId, htmlEdit.parse(req.body));
-  if (!files) return reply.code(404).send();
-  if (files === "busy") return reply.code(409).send({ code: "SESSION_BUSY" });
-  if (files === "conflict") return reply.code(409).send({ code: "STALE_VERSION" });
-  return files;
-});
-
 app.get("/v1/sessions/:id/files/:fileId", async (req, reply) => {
   const { id, fileId } = params.extend({ fileId: z.uuid() }).parse(req.params);
   const file = await download(req.principal, id, fileId);

@@ -245,6 +245,7 @@ export function ProjectProposal(props: Props) {
                 {files.map((f) => (
                   <div key={f.id} className="proposal-file" hidden={!!preview || f.name !== active}>
                     <Review
+                      path={f.name}
                       original={data.before[f.name]}
                       proposed={data.after[f.name]}
                       readOnly={!!done || saving || data.stale}
@@ -262,7 +263,9 @@ export function ProjectProposal(props: Props) {
               {preview && <ArtifactPreview source={preview} />}
               {!done && (
                 <div className="artifact-tools proposal-actions">
-                  <span>{pending ? `待审阅 ${pending} 处` : `已选择 ${edited.length} 个文件`}</span>
+                  <span>
+                    {pending ? `待审阅 ${pending} 个文件` : `已选择 ${edited.length} 个文件`}
+                  </span>
                   <button
                     type="button"
                     disabled={saving}

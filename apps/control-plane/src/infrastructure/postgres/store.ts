@@ -715,8 +715,15 @@ export function reviewProject(
     if (!decision) return { status: "pending" } as const;
     let version: number | null = null;
     if (decision.action === "apply") {
-      if (decision.files.some((f) => !outputs.some((out) => out.name === f.name)))
-        return "invalid" as const;
+      // Reviewers can select proposed files, never substitute their own bytes.
+      for (const file of decision.files) {
+        const proposed = outputs.find((out) => out.name === file.name);
+        if (
+          !proposed ||
+          createHash("sha256").update(file.content).digest("hex") !== proposed.sha256
+        )
+          return "invalid" as const;
+      }
       const chain = await projectChain(tx, actor, String(proposal.id), ref.fileId);
       if (!chain || chain.history.length !== ref.projectVersion) return "conflict" as const;
       const next = await writeProject(tx, chain, {

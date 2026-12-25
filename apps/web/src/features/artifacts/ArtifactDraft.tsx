@@ -31,15 +31,11 @@ export function useArtifactDraft() {
   const same = sameVersion(candidate, artifact);
   const reason = !current
     ? "请重新打开文件或移除引用"
-    : current.saving
-      ? "正在保存，请稍候"
-      : current.dirty
-        ? "草稿尚未保存，请先保存或放弃修改"
-        : !current.latest
-          ? "请切换到最新版本"
-          : sameVersion(candidate, stale)
-            ? "版本已更新，请重新打开文件"
-            : "";
+    : !current.latest
+      ? "请切换到最新版本"
+      : sameVersion(candidate, stale)
+        ? "版本已更新，请重新打开文件"
+        : "";
   return {
     current,
     reference,

@@ -1,18 +1,16 @@
 import {
   FileTabs,
-  SandpackCodeEditor,
   SandpackProvider,
   useActiveCode,
   useSandpack,
 } from "@codesandbox/sandpack-react";
 import { fileName } from "@navi/protocol/public";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useState } from "react";
+import { HighlightedCode } from "../../shared/code/HighlightedCode";
 import "../artifacts/panel.css";
 
 type SourceProps = {
   onActive: (name: string) => void;
-  onChange?: (name: string, code: string) => void;
-  saving: boolean;
 };
 
 export function SandpackProject({
@@ -23,7 +21,6 @@ export function SandpackProject({
   files: Record<string, string>;
   sourceFile?: string;
 }) {
-  // Seed only once so editor changes do not reinitialize Sandpack or reset undo history.
   const [project] = useState(() => {
     const entries = Object.entries(files);
     if (!entries.length || entries.some(([name]) => !fileName.safeParse(name).success)) return;
@@ -60,61 +57,19 @@ export function SandpackProject({
   );
 }
 
-function Source({ onActive, onChange, saving }: SourceProps) {
+function Source({ onActive }: SourceProps) {
   const { sandpack } = useSandpack();
   const { code } = useActiveCode();
   const name = sandpack.activeFile.slice("/project/".length);
   useLayoutEffect(() => {
     onActive(name);
-    onChange?.(name, code);
-  }, [name, code, onActive, onChange]);
-  if (!onChange) return <ReadOnlySource />;
+  }, [name, onActive]);
   return (
-    <SandpackCodeEditor
-      readOnly={saving}
-      showLineNumbers
-      showRunButton={false}
-      wrapContent
-      showTabs
-      initMode="immediate"
-    />
-  );
-}
-
-// Sandpack's static highlighter can omit trailing unstyled text. Prefer exact source.
-function ReadOnlySource() {
-  const { code } = useActiveCode();
-  const view = useRef<HTMLDivElement>(null);
-  const [plain, setPlain] = useState<string>();
-  useLayoutEffect(() => {
-    if (view.current && view.current.querySelector("code")?.textContent !== code) setPlain(code);
-  }, [code]);
-  if (plain === code)
-    return (
-      <>
-        <FileTabs />
-        <pre
-          role="tabpanel"
-          style={{
-            overflow: "auto",
-            whiteSpace: "pre-wrap",
-            overflowWrap: "anywhere",
-            padding: 12,
-          }}
-        >
-          <code>{code}</code>
-        </pre>
-      </>
-    );
-  return (
-    <div ref={view} style={{ display: "contents" }}>
-      <SandpackCodeEditor
-        readOnly
-        showReadOnly={false}
-        showTabs
-        wrapContent
-        showRunButton={false}
-      />
-    </div>
+    <>
+      <FileTabs />
+      <pre role="tabpanel">
+        <HighlightedCode source={code} name={name} />
+      </pre>
+    </>
   );
 }

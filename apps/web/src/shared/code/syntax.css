@@ -1,0 +1,68 @@
+.source-code {
+  font-family: ui-monospace, "SFMono-Regular", Consolas, monospace;
+  white-space: inherit;
+}
+.artifact-live pre[role="tabpanel"] {
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 16px;
+  margin: 0;
+  line-height: 1.65;
+  tab-size: 2;
+}
+:is(.source-code, .work-editor, .change-review) {
+  .tok-keyword,
+  .tok-meta,
+  .tok-operator {
+    color: #8b289e;
+  }
+  .tok-heading,
+  .tok-strong {
+    font-weight: 700;
+    color: #183e85;
+  }
+  .tok-emphasis {
+    font-style: italic;
+  }
+  .tok-link,
+  .tok-url {
+    color: #135bb6;
+    text-decoration: underline;
+  }
+  .tok-tag,
+  .tok-propertyName,
+  .tok-labelName {
+    color: #05599f;
+  }
+  .tok-literal,
+  .tok-bool,
+  .tok-atom,
+  .tok-number {
+    color: #a24000;
+  }
+  .tok-variableName,
+  .tok-variableName2 {
+    color: #253952;
+  }
+  .tok-typeName,
+  .tok-className,
+  .tok-namespace,
+  .tok-definition,
+  .tok-macroName {
+    color: #6342b2;
+  }
+  .tok-string,
+  .tok-string2,
+  .tok-inserted {
+    color: #09684e;
+  }
+  .tok-comment {
+    color: #5d6c80;
+    font-style: italic;
+  }
+  .tok-deleted,
+  .tok-invalid {
+    color: #b7243e;
+  }
+}

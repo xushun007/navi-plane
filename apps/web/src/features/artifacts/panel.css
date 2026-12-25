@@ -78,38 +78,12 @@
   flex: 1;
   min-height: 0;
 }
-.artifact-live .sp-wrapper,
-.artifact-live .sp-editor {
+.artifact-live .sp-wrapper {
   display: flex;
   flex-direction: column;
   min-height: 0;
   flex: 1;
   overflow: hidden;
-}
-.artifact-live .sp-code-editor {
-  height: 100%;
-  overflow: auto;
-}
-.artifact-live .cm-editor {
-  font-size: 14px;
-  line-height: 1.6;
-}
-.artifact-live .cm-scroller {
-  overflow: auto;
-}
-.artifact-livebar {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  padding: 9px 16px;
-  border-block: 1px solid var(--line);
-  background: #f7f9fc;
-  color: #52617b;
-  font-size: 12px;
-}
-.artifact-livebar button {
-  margin-left: auto;
-  color: #315fc6;
 }
 @media (max-height: 580px) {
   .artifact-dialog[open] {
