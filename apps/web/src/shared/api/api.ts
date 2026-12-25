@@ -52,6 +52,7 @@ export const api = {
     continueFrom?: string,
     artifact?: ArtifactRef,
   ) => {
+    if (!id && !ref) throw new Error("请先选择可用的 Agent");
     const path = id ? `sessions/${id}/runs` : "runs";
     const body = JSON.stringify(
       id ? { text, files, continueFrom, artifact } : { ref, text, files },

@@ -1,7 +1,9 @@
 import { expect, test } from "@playwright/test";
+import { offlineFixture } from "./offlineFixture";
 
 test.use({ channel: "chrome", baseURL: process.env.NAVI_E2E_URL ?? "http://127.0.0.1:4173" });
 test("attach, extract, download and rate a reply", async ({ page, request }) => {
+  await offlineFixture(page);
   await page.goto("/");
   const pick = page.waitForEvent("filechooser");
   await page.getByRole("button", { name: "添加附件" }).click({ timeout: 4000 });

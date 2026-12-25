@@ -1,0 +1,114 @@
+.toolbar .advanced-trigger {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 0;
+  width: auto;
+  padding: 0 8px;
+  flex-shrink: 0;
+  color: #526482;
+  background: transparent;
+  border-radius: 8px;
+}
+.toolbar .advanced-trigger svg {
+  color: inherit;
+}
+.toolbar .advanced-trigger:enabled:hover {
+  background: #eef3ff;
+  color: var(--blue);
+}
+.toolbar select[aria-label="选择 Agent"] {
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+.agent-dialog {
+  width: min(420px, calc(100vw - 32px));
+  max-height: 90dvh;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  padding: 22px;
+  color: inherit;
+  box-shadow: 0 20px 80px #11274530;
+  overflow-wrap: anywhere;
+}
+.agent-dialog::backdrop {
+  background: #172c514d;
+}
+.picker-heading,
+.picker-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.agent-dialog h2 {
+  font-size: 18px;
+  margin: 0;
+}
+.agent-dialog p {
+  margin: 6px 0 18px;
+  color: #526482;
+  line-height: 1.6;
+  font-size: 13px;
+}
+.agent-dialog label {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  align-items: center;
+  margin: 12px 0;
+}
+.agent-dialog select {
+  font: inherit;
+  height: 40px;
+  padding: 0 8px;
+  color: inherit;
+  border: 1px solid #d4dcec;
+  border-radius: 9px;
+  background: white;
+  text-overflow: ellipsis;
+}
+.agent-dialog select:disabled {
+  background: #f6f8fc;
+  color: #526482;
+  opacity: 1;
+}
+.cloud-notice {
+  margin-top: 16px;
+  padding: 12px;
+  background: #f1f5ff;
+  color: #354f7b;
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.cloud-notice p {
+  margin: 6px 0 0;
+}
+.picker-actions {
+  margin-top: 22px;
+  justify-content: flex-end;
+}
+.picker-actions button {
+  min-width: 76px;
+}
+.thread.empty .dock {
+  background: transparent;
+}
+.agent-tools {
+  white-space: nowrap;
+}
+@media (max-width: 440px) {
+  .toolbar .agent-icon {
+    display: none;
+  }
+  .toolbar .advanced-trigger {
+    padding-inline: 3px;
+  }
+  .thread.empty footer {
+    padding-inline: 22px;
+    text-wrap: balance;
+  }
+  .thread.empty .agent-info {
+    margin-inline: 4px;
+  }
+}

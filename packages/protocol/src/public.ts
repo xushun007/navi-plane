@@ -22,7 +22,10 @@ export const agentProfile = z.object({
     .max(2)
     .refine((items) => new Set(items).size === items.length),
 });
+// Targets created before harness metadata was introduced all used Claude.
+export const defaultHarness = "Claude Agent SDK";
 const modelTarget = z.object({
+  harness: z.string().trim().min(1).max(64).optional(),
   sandbox: z.boolean().optional(),
   cloud: z
     .object({
@@ -42,6 +45,7 @@ export function matchesTarget(a: Target, b: Target) {
   if (!a || !b) return a === b;
   return (
     a.ref === b.ref &&
+    (a.harness ?? defaultHarness) === (b.harness ?? defaultHarness) &&
     a.model === b.model &&
     Boolean(a.sandbox) === Boolean(b.sandbox) &&
     a.cloud?.storage === b.cloud?.storage &&

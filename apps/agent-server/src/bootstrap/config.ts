@@ -1,7 +1,13 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { parseEnv } from "node:util";
-import { type AgentTarget, agentProfile, matchesTarget, type Target } from "@navi/protocol/public";
+import {
+  type AgentTarget,
+  agentProfile,
+  defaultHarness,
+  matchesTarget,
+  type Target,
+} from "@navi/protocol/public";
 import { z } from "zod";
 import { rates } from "../harness/claude/usage.ts";
 import { type E2BConfig, parseSandbox, sandboxEnvironment } from "../sandbox/config.ts";
@@ -94,6 +100,7 @@ export function describe(provider: Provider | null) {
   const { model, baseURL } = provider;
   return {
     model,
+    harness: defaultHarness,
     ...(provider.sandbox ? { sandbox: true } : {}),
     ...binding(["default-v1", baseURL, model, Boolean(provider.sandbox)], provider.cloud),
   };
@@ -142,7 +149,12 @@ export function loadRegistry(env: NodeJS.ProcessEnv = environment()) {
     if (agent.model !== provider?.model) selected.pricing = undefined;
     if (agent.tools.includes("bash")) selected.cloud = cloud;
     const policy = binding(["agent-v1", selected.baseURL, agent], selected.cloud);
-    agents.push({ model: agent.model, ...policy, agent: agentProfile.parse(agent) });
+    agents.push({
+      harness: defaultHarness,
+      model: agent.model,
+      ...policy,
+      agent: agentProfile.parse(agent),
+    });
     providers.set(policy.ref, { ...selected, agent, githubSessions });
   }
   return {
