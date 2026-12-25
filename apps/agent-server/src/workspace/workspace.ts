@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { copyFile, lstat, mkdir, mkdtemp, open, opendir, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import type { Execution } from "@navi/protocol/internal";
+import type { Execution, WorkspaceRequest } from "@navi/protocol/internal";
 import { session } from "@navi/protocol/public";
 import { shellState } from "./work-file.ts";
 
@@ -83,6 +83,69 @@ export async function optionalEntry(path: string, device: number) {
 
 type Input = Pick<Execution, "sessionId" | "workspaceVersion" | "workCheckpoint">;
 
+async function snapshotSource(snapshots: string, version: string, device: number) {
+  const source = join(snapshots, version);
+  if (!(await checkedEntry(source, device)).isDirectory()) throw new WorkspaceError();
+  const marker = await checkedEntry(join(source, ".navi-v1"), device);
+  if (!marker.isFile() || marker.nlink !== 1 || marker.size !== 0) throw new WorkspaceError();
+  return source;
+}
+
+async function readState(path: string, device: number, signal?: AbortSignal) {
+  const entry = await checkedEntry(path, device);
+  if (!entry.isFile() || entry.nlink !== 1 || entry.size > 4194304) throw new WorkspaceError();
+  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const actual = await handle.stat();
+    if (actual.ino !== entry.ino || actual.dev !== device || actual.nlink !== 1)
+      throw new WorkspaceError();
+    const bytes = await handle.readFile({ signal });
+    const state = shellState.parse(
+      JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)),
+    );
+    return { bytes, state };
+  } finally {
+    await handle.close();
+  }
+}
+
+async function saveCheckpoint(drafts: string, device: number, bytes: Buffer, signal?: AbortSignal) {
+  if (bytes.length > 4194304) throw new WorkspaceError();
+  await directory(drafts, device);
+  const version = randomUUID();
+  await writeFile(join(drafts, version), bytes, { flag: "wx", mode: 0o600, signal });
+
+  return version;
+}
+
+// Read only immutable virtual state. Never fork the SDK workspace for browsing.
+export async function openWorkState(input: WorkspaceRequest) {
+  if (!input.workspaceVersion && !input.workCheckpoint) return;
+  const root = resolve(process.env.NAVI_DATA_DIR || ".local/sessions");
+  const base = join(root, uuid(input.sessionId));
+  const drafts = join(base, "work-checkpoints");
+  const snapshots = join(base, "snapshots");
+  const storage = await checkedEntry(root);
+  if (!storage.isDirectory()) throw new WorkspaceError();
+  const device = storage.dev;
+  for (const path of [base, input.workCheckpoint ? drafts : snapshots]) {
+    if (!(await checkedEntry(path, device)).isDirectory()) throw new WorkspaceError();
+  }
+  let path: string;
+  if (input.workCheckpoint) {
+    path = join(drafts, uuid(input.workCheckpoint));
+  } else {
+    if (!input.workspaceVersion) throw new WorkspaceError();
+    const source = await snapshotSource(snapshots, uuid(input.workspaceVersion), device);
+    const cwd = join(source, "workspace");
+    if (!(await checkedEntry(cwd, device)).isDirectory()) throw new WorkspaceError();
+    path = join(cwd, ".navi-shell.json");
+    if (!(await optionalEntry(path, device))) return;
+  }
+  const { state } = await readState(path, device);
+  return { state, save: () => saveCheckpoint(drafts, device, Buffer.from(JSON.stringify(state))) };
+}
+
 export async function prepareWorkspace(input: Input, signal?: AbortSignal) {
   const id = uuid(input.sessionId);
   const version = input.workspaceVersion === null ? null : uuid(input.workspaceVersion);
@@ -95,13 +158,7 @@ export async function prepareWorkspace(input: Input, signal?: AbortSignal) {
   const device = await directory(root);
   for (const path of [base, snapshots, attempts]) await directory(path, device);
 
-  const source = version ? join(snapshots, version) : null;
-  if (source) {
-    if (!(await checkedEntry(source, device)).isDirectory()) throw new WorkspaceError();
-    const marker = await checkedEntry(join(source, ".navi-v1"), device);
-    if (!marker.isFile() || marker.nlink !== 1 || marker.size !== 0) throw new WorkspaceError();
-  }
-
+  const source = version ? await snapshotSource(snapshots, version, device) : null;
   const home = await mkdtemp(join(attempts, "run-"));
   const cwd = join(home, "workspace");
   const drafts = join(base, "work-checkpoints");
@@ -114,7 +171,7 @@ export async function prepareWorkspace(input: Input, signal?: AbortSignal) {
     signal?.throwIfAborted();
     if (input.workCheckpoint) {
       await directory(drafts, device);
-      const bytes = await readState(join(drafts, uuid(input.workCheckpoint)));
+      const { bytes } = await readState(join(drafts, uuid(input.workCheckpoint)), device, signal);
       await rm(state, { force: true });
       await writeFile(state, bytes, { flag: "wx", mode: 0o600, signal });
       lastDigest = digest(bytes);
@@ -129,29 +186,14 @@ export async function prepareWorkspace(input: Input, signal?: AbortSignal) {
     return createHash("sha256").update(bytes).digest("hex");
   }
 
-  async function readState(path: string) {
-    const entry = await checkedEntry(path, device);
-    if (!entry.isFile() || entry.nlink !== 1 || entry.size > 4194304) throw new WorkspaceError();
-    const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
-    try {
-      const bytes = await handle.readFile({ signal });
-      shellState.parse(JSON.parse(bytes.toString("utf8")));
-      return bytes;
-    } finally {
-      await handle.close();
-    }
-  }
-
   // Copy only the atomically committed virtual filesystem. Never promote a partial SDK fork.
   async function checkpoint() {
     signal?.throwIfAborted();
     if (!(await optionalEntry(state, device))) return;
-    const bytes = await readState(state);
+    const { bytes } = await readState(state, device, signal);
     const hash = digest(bytes);
     if (hash === lastDigest) return;
-    await directory(drafts, device);
-    const version = randomUUID();
-    await writeFile(join(drafts, version), bytes, { flag: "wx", mode: 0o600, signal });
+    const version = await saveCheckpoint(drafts, device, bytes, signal);
     lastDigest = hash;
     return version;
   }

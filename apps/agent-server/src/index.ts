@@ -10,6 +10,7 @@ import { installDrain } from "./execution/drain.ts";
 import { execute } from "./execution/runner.ts";
 import { SteeringInbox } from "./execution/steering.ts";
 import { initTracing } from "./observability/tracing.ts";
+import { workspaceHandler } from "./workspace/api.ts";
 
 loadRegistry(); // Validate trusted definitions before accepting traffic.
 const runtimeId = randomUUID();
@@ -39,6 +40,7 @@ app.addHook("onRequest", async (req, reply) => {
   if (req.headers.authorization !== `Bearer ${process.env.AGENT_TOKEN || "local-demo"}`)
     return reply.code(403).send();
 });
+app.post("/workspace", workspaceHandler);
 app.get("/capabilities", async () => ({
   ...loadRegistry().capabilities,
   executionProtocol,
