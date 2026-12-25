@@ -26,4 +26,4 @@
 
 同地址、同模型的节点可以配置不同的 `NAVI_DEFAULT_SANDBOX`。开关直接参与默认模型 ref 的计算。多种默认目标同时在线时，`/v1/capabilities` 额外返回 `defaults`，原 `target` 仍是首选。客户端应提交所选版本的 ref。已绑定版本离线时 Web 禁止发送，排队任务沿用原截止规则，不向其他权限的节点派发。Agent Server 执行前再次核对本地模型、沙箱和工具配置。
 
-节点必须声明 `executionProtocol: "workspace-v1"` 才会进入候选池。升级时按[重建说明](workspace.md#升级与恢复)准备新库和工作卷，同步更新前后端和实例池。
+节点必须声明 `executionProtocol: "workspace-v1-plan"` 才会进入候选池。任务计划增加了新的事件类型，升级时同步更新前后端和实例池。已有 Workspace v1 库启动时自动增加计划字段。更早的数据库请先阅读[重建说明](workspace.md#升级与恢复)。

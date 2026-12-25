@@ -94,7 +94,14 @@ export const workChange = z.object({
   kind: z.enum(["created", "modified", "deleted"]),
 });
 export const maxChangeNames = 8;
+export const planTitle = z
+  .string()
+  .trim()
+  .min(1)
+  .max(240)
+  .regex(/^[^\p{Cc}\p{Cf}\p{Cs}]+$/u);
 export const step = z.object({
+  planItem: planTitle.optional(),
   id: z.uuid(),
   tool: z.enum(["extract", "save", "calculate", "bash", "review", "read", "edit"]),
   status: z.enum(["running", "success", "failed"]),

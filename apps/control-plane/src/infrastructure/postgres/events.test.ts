@@ -59,6 +59,9 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       await reader.cancel();
       await listener.close();
       expect((await writer.getRun(localPrincipal, id))?.status).toBe("RUNNING");
+      const plan = [{ title: "检查输入", status: "in_progress" as const }];
+      expect(await writer.updatePlan(lease, plan)).toBe(true);
+      expect(await writer.updatePlan(lease, plan)).toBe(true);
       await writer.markThinking(lease, null);
       await writer.append(lease, "思考", "thinking.delta");
       await writer.markThinking(lease, 42);
@@ -74,15 +77,20 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         .filter((line) => line.startsWith("data: "))
         .map((line) => runEvent.parse(JSON.parse(line.slice(6))));
       const final = await writer.getRun(localPrincipal, id);
-      expect(frames.map((f) => f.sequence)).toEqual(Array.from({ length: 76 }, (_, i) => i + 2));
+      expect(frames.map((f) => f.sequence)).toEqual(Array.from({ length: 77 }, (_, i) => i + 2));
+      expect(frames.filter((f) => f.type === "plan.updated")).toEqual([
+        { type: "plan.updated", sequence: 2, runId: id, plan },
+      ]);
+      expect(final?.plan).toEqual(plan);
       expect(frames.at(-1)).toMatchObject({ type: "run.finished", run: final });
       expect(frames.slice(0, -1).reduce(applyRunEvent, { ...initial, sequence: 1 })).toMatchObject({
+        plan,
         answer: `${"🙂中".repeat(70)}完成`,
         thinking: { durationMs: 42, text: "思考" },
       });
       expect(text).not.toMatch(/request_key|lease_until|fence/);
       expect(
-        (await fetch(listener.url, { headers: { "Last-Event-ID": "77" }, signal })).status,
+        (await fetch(listener.url, { headers: { "Last-Event-ID": "78" }, signal })).status,
       ).toBe(204);
     } finally {
       await writer.cancelRun(localPrincipal, id);

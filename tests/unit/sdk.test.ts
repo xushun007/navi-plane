@@ -35,6 +35,7 @@ it("streams through the installed SDK and resumes its transcript against a local
       const timings = [];
       let publication: Publication | null = null;
       for await (const event of stream) {
+        expect(event.type).not.toBe("plan");
         if (event.type === "delta") chunks.push(event.text);
         else if (event.type === "thinking" || event.type === "thinking.delta") timings.push(event);
         else if (event.type === "done") {

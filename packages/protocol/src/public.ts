@@ -1,5 +1,5 @@
 import { count, timing } from "./common.ts";
-import { artifactRef, fileInfo, step, uploads } from "./files.ts";
+import { artifactRef, fileInfo, planTitle, step, uploads } from "./files.ts";
 
 export * from "./files.ts";
 
@@ -80,7 +80,17 @@ export const contextReport = z.strictObject({
     .optional(),
 });
 export type ContextReport = z.infer<typeof contextReport>;
+export const plan = z
+  .array(
+    z.strictObject({
+      title: planTitle,
+      status: z.enum(["pending", "in_progress", "completed"]),
+    }),
+  )
+  .max(50);
+export type Plan = z.infer<typeof plan>;
 export const run = z.object({
+  plan: plan.default([]),
   artifact: artifactRef.nullish(),
   context: contextReport.nullable().default(null),
   trace: traceRef.nullable().default(null),

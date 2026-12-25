@@ -11,6 +11,7 @@ export const runEvent = z.discriminatedUnion("type", [
     type: z.literal("thinking.timing"),
     durationMs: timing.shape.durationMs,
   }),
+  envelope.extend({ type: z.literal("plan.updated"), plan: run.shape.plan }),
   envelope.extend({ type: z.literal("tool.updated"), steps: run.shape.steps }),
 ]);
 export type RunEvent = z.infer<typeof runEvent>;
@@ -47,6 +48,8 @@ export function applyRunEvent(current: Run, event: RunEvent): Run {
           durationMs: current.thinking?.durationMs ?? null,
         },
       };
+    case "plan.updated":
+      return { ...next, plan: event.plan };
     case "tool.updated":
       return { ...next, steps: event.steps };
   }

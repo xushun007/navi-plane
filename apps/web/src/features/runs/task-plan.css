@@ -1,0 +1,64 @@
+.task-plan {
+  margin: 12px 0;
+  padding: 5px 14px;
+  border: 1px solid #dfe6f0;
+  border-radius: 13px;
+  color: #455772;
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.task-plan > button,
+.task-plan li {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 17px minmax(0, 1fr) auto;
+  gap: 9px;
+  padding: 6px 0;
+}
+.task-plan > button {
+  width: 100%;
+  color: #243654;
+  grid-template-columns: 17px 1fr auto 15px;
+  text-align: left;
+  font-size: 13px;
+}
+.task-plan > button span,
+.task-plan li small {
+  font-size: 12px;
+  color: #60738e;
+  font-variant-numeric: tabular-nums;
+}
+.task-plan ol {
+  margin: 2px 0 4px;
+  padding: 5px 0 0;
+  border-top: 1px solid #e9edf4;
+  list-style: none;
+}
+.task-plan li[data-status="completed"] svg {
+  color: #168264;
+}
+.task-plan li[data-status="pending"] svg {
+  color: #9baac0;
+}
+.task-plan li[data-status="in_progress"] {
+  font-weight: 500;
+  color: #2058b5;
+}
+.task-plan .plan-more,
+.plan-summary {
+  font-size: 12px;
+  color: #405e91;
+  padding: 4px 0 6px 26px;
+}
+.step-group {
+  padding: 4px 0 2px 23px;
+  color: #62728b;
+  font-size: 12px;
+}
+.steps li:has(.step-group)::before {
+  top: 48px;
+}
+.task-plan > button[aria-expanded="true"] svg:last-child {
+  transform: rotate(180deg);
+}

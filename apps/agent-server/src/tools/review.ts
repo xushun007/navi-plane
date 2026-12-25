@@ -17,6 +17,7 @@ export function reviewTurn(history: RecoveryHistory, turn?: number) {
     turn: row.turn,
     status: row.status,
     failure: row.failure ?? null,
+    ...(row.plan?.length && { plan: row.plan }),
     steps: row.executionSteps ?? null,
     publishedFiles: row.publishedFiles ?? null,
     durationMs: row.durationMs ?? null,
@@ -33,7 +34,7 @@ export function reviewServer(history: RecoveryHistory) {
     tools: [
       tool(
         "review_run",
-        "Read a prior turn's recorded status, failure code, tool outcomes and published file count in this session. Defaults to the previous turn. A successful save step only stages a file. Never infer unrecorded causes.",
+        "Read a prior turn's recorded status, failure code, last reported plan, tool outcomes and published file count in this session. Defaults to the previous turn. A successful save step only stages a file. Never infer unrecorded causes.",
         { turn: z.number().int().positive().optional() },
         async ({ turn }) => ({
           content: [{ type: "text", text: JSON.stringify(reviewTurn(history, turn)) }],

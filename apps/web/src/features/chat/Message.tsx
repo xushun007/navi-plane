@@ -8,6 +8,7 @@ import { Files } from "../attachments/Files";
 import { Execution } from "../runs/Execution";
 import { Reasoning, RunContext } from "../runs/Reasoning";
 import { ModelProgress, RunProgress } from "../runs/RunProgress";
+import { TaskPlan } from "../runs/TaskPlan";
 import { Actions, type Rate, Recovery } from "./Actions";
 import { labels } from "./useChat";
 
@@ -55,6 +56,9 @@ export const Message = memo(function Message({
         <strong>Navi</strong>
         {disconnected && <small>上次连接时的记录</small>}
       </div>
+      {run.plan.length > 0 && (
+        <TaskPlan items={run.plan} status={run.status} disconnected={disconnected} />
+      )}
       <Execution run={run} disconnected={disconnected} />
       <RunContext.Provider value={run}>
         <div className="content">

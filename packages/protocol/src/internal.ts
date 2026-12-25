@@ -5,6 +5,7 @@ import {
   capabilities,
   contextReport,
   fileName,
+  plan,
   prompt,
   step,
   target,
@@ -27,6 +28,7 @@ const historyTurn = z.object({
   failure: z.string().nullable().optional(),
   durationMs: z.number().nonnegative().nullable().optional(),
   publishedFiles: z.number().int().nonnegative().optional(),
+  plan: plan.optional(),
   executionSteps: z.array(step.pick({ tool: true, status: true, exitCode: true })).optional(),
 });
 export const recoveryHistory = z.object({
@@ -67,6 +69,7 @@ export const execution = prompt
   );
 export type Execution = z.infer<typeof execution>;
 export const agentEvent = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("plan"), plan }),
   z.object({ type: z.literal("context"), context: contextReport }),
   z.object({ type: z.literal("tool.progress") }),
   z.object({ type: z.literal("trace"), trace: traceRef }),
@@ -90,7 +93,7 @@ export const agentEvent = z.discriminatedUnion("type", [
 ]);
 export type AgentEvent = z.infer<typeof agentEvent>;
 
-export const executionProtocol = "workspace-v1";
+export const executionProtocol = "workspace-v1-plan";
 export const runtimeHealth = capabilities.extend({
   executionProtocol: z.literal(executionProtocol),
   project: traceRef.shape.project.optional(),

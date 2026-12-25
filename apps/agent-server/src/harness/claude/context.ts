@@ -24,7 +24,7 @@ export async function resolveContext(input: Execution, config: string) {
     history?.turns.filter((t) =>
       resume ? t.gap : t.turn === 1 || t.turn > total - (contextWindow - 1),
     ) ?? [];
-  const { turns, truncatedAnswers } = fitHistory(selected);
+  const { turns, truncatedAnswers } = fitHistory(selected, total);
   const recovered = turns.length;
   const omitted = Math.max(0, (resume ? gaps : total) - recovered);
   const source = resume ? (recovered ? "sdk+postgres" : "sdk") : recovered ? "postgres" : "new";
@@ -53,16 +53,28 @@ export type ContextStats = ContextReport;
 // Keep the first and newest questions before spending the remaining bytes on answers.
 export const recoveryByteLimit = 48 * 1024;
 type Turn = NonNullable<Execution["history"]>["turns"][number];
-export function fitHistory(selected: Turn[]) {
+export function fitHistory(selected: Turn[], latest?: number) {
   const priority = selected.length ? [selected[0], ...selected.slice(1).reverse()] : [];
   const entries = priority.map((t) => ({
     turn: t.turn,
     status: t.status,
     ...(t.failure && { failure: t.failure }),
     user: t.text,
+    lastReportedPlan: undefined as Turn["plan"],
     ...(t.status === "SUCCEEDED" && { assistant: "", truncated: true }),
   }));
   while (Buffer.byteLength(JSON.stringify(entries)) > recoveryByteLimit) entries.pop();
+  // The last reported plan can help resume interrupted work. Never displace questions
+  // or carry an older plan over a later turn with a different goal.
+  const prior = selected.at(-1);
+  if (prior && prior.turn === latest && prior.gap && prior.plan?.length) {
+    const entry = entries.find((item) => item.turn === latest);
+    if (entry) {
+      entry.lastReportedPlan = prior.plan;
+      if (Buffer.byteLength(JSON.stringify(entries)) > recoveryByteLimit)
+        entry.lastReportedPlan = undefined;
+    }
+  }
   // Prefer the newest successful replies, then the opening turn.
   for (let step = 1; step <= entries.length; step++) {
     const i = step % entries.length;
