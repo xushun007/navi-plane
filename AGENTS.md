@@ -55,6 +55,7 @@
 
 ## Git 规范
 
+- 重大变更（如跨模块重构、数据库迁移、协议或运行时升级）必须在独立分支和 Git worktree 中开发、测试与验收。开始前用 `git worktree list` 检查现有工作区，优先复用同一任务的专属 worktree。并行任务各用独立 worktree，运行服务时隔离端口、测试数据库和数据目录，避免影响主工作区的在途任务。
 - 每个独立功能点或缺陷修复一次 Commit，保持提交小而清晰。
 - Commit Message、Issue 和 PR 均使用英文。
 - 提交信息明确描述变更内容，例如 `feat: persist session metadata`。
