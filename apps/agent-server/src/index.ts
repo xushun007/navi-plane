@@ -17,6 +17,7 @@ import { bodyLimit, mcpCheck, steerInput, traceRef } from "@navi/protocol/public
 import Fastify from "fastify";
 import { z } from "zod";
 import { loadRegistry } from "./bootstrap/config.ts";
+import { registerSkillSource } from "./capabilities/github.ts";
 import { openMcp } from "./capabilities/mcp.ts";
 import { installDrain } from "./execution/drain.ts";
 import { execute } from "./execution/runner.ts";
@@ -129,9 +130,11 @@ app.post("/mcp/check", async (req, reply) => {
   }
   return { connected: await pending };
 });
+registerSkillSource(app);
 app.get("/capabilities", async () => ({
   ...loadRegistry().capabilities,
   skillPolicy: true,
+  skillImport: true,
   executionProtocol,
   runtimeId,
   capacity,

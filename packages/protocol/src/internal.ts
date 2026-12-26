@@ -13,6 +13,7 @@ import {
   sandboxAction,
   sandboxResource,
   serviceAction,
+  skillPreview,
   step,
   target,
   terminalServer,
@@ -82,6 +83,7 @@ export const dispatchRejection = z.strictObject({
 
 export const execution = prompt
   .extend({
+    personalSkill: skillPreview.optional(),
     disabledSkills: capabilities.shape.disabledSkills,
     projectSource: z.array(artifact).min(1).max(5).optional(),
     artifactSource: artifact.extend({ name: fileName.regex(/\.html$/i) }).optional(),
@@ -129,6 +131,7 @@ export type AgentEvent = z.infer<typeof agentEvent>;
 
 export const executionProtocol = "workspace-v1-terminal-fenced";
 export const runtimeHealth = capabilities.extend({
+  skillImport: z.literal(true).optional(),
   skillPolicy: z.literal(true).optional(),
   executionProtocol: z.literal(executionProtocol),
   project: traceRef.shape.project.optional(),

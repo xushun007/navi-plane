@@ -137,3 +137,42 @@
     font-size: 15px;
   }
 }
+.personal-skills {
+  margin: 16px 0;
+  padding: 12px;
+  background: #f7f9fc;
+  border-radius: 12px;
+}
+.personal-skills fieldset {
+  display: grid;
+  gap: 12px;
+  border: 0;
+  min-width: 0;
+  padding: 12px 0;
+}
+.personal-skills label {
+  display: grid;
+  gap: 5px;
+  font-size: 13px;
+  color: #526482;
+}
+.personal-skills input {
+  min-width: 0;
+  border-radius: 8px;
+  padding: 10px;
+  font: inherit;
+  border: 1px solid var(--line);
+}
+.personal-skills pre {
+  background: white;
+  border: 1px solid var(--line);
+  padding: 12px;
+  border-radius: 8px;
+  white-space: pre-wrap;
+  max-height: 240px;
+  overflow: auto;
+  font-size: 13px;
+}
+.personal-skills .cap-line {
+  margin: 6px 0;
+}

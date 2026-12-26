@@ -6,6 +6,7 @@ import { pipeline } from "node:stream/promises";
 import { createGunzip } from "node:zlib";
 import { x } from "tar";
 import { z } from "zod";
+import { chunks, DownloadError, github } from "../github.ts";
 
 const slug = /^[a-z0-9][a-z0-9-]{0,38}\/[a-z0-9][a-z0-9_.-]{0,99}$/i;
 const MiB = 1024 * 1024;
@@ -75,34 +76,6 @@ export async function extractRepo(file: string, destination: string, signal: Abo
     await rm(`${temp}.tar`, { force: true });
     await rm(temp, { recursive: true, force: true });
   }
-}
-
-class DownloadError extends Error {}
-async function* chunks(body: NonNullable<Response["body"]>) {
-  const reader = body.getReader();
-  try {
-    while (true) {
-      const chunk = await reader.read();
-      if (chunk.done) return;
-      yield chunk.value;
-    }
-  } finally {
-    await reader.cancel().catch(() => {});
-  }
-}
-
-async function github(url: string, signal: AbortSignal, accept = "application/vnd.github.sha") {
-  const res = await fetch(url, {
-    headers: { "User-Agent": "navi-plane", Accept: accept },
-    signal,
-    redirect: "error",
-    credentials: "omit",
-  });
-  if (!res.ok || !res.body) {
-    await res.body?.cancel();
-    throw new DownloadError(`GitHub returned HTTP ${res.status}.`);
-  }
-  return res.body;
 }
 
 const failure = (stderr: string) => ({ exitCode: 1, stdout: "", stderr });

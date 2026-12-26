@@ -9,6 +9,8 @@ import {
   type SteerInput,
   session,
   skillPreference,
+  skillPreview,
+  skillRecord,
   steeringItem,
   submissionConflict,
   submissionReceipt,
@@ -35,7 +37,24 @@ async function request(path: string, init?: RequestInit): Promise<unknown> {
   if (!response.ok) throw new Error("请求失败，请检查本地服务");
   return response.json();
 }
+async function skillRequest(action: string, body: object) {
+  const response = await fetch(`/v1/skills/${action}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(24000),
+  });
+  if (response.status === 409) throw new Error("版本已变化、来源冲突或达到上限，请刷新后核对。");
+  if (!response.ok)
+    throw new Error("无法验证技能。请检查公开仓库、提交、文件路径、重名和静态格式限制。");
+  return response.json();
+}
 export const api = {
+  skills: async () => skillRecord.array().parse(await request("skills")),
+  inspectSkill: async (source: object) => skillPreview.parse(await skillRequest("preview", source)),
+  installSkill: async (input: object) => skillRecord.parse(await skillRequest("install", input)),
+  activateSkill: async (id: string, previous: string) =>
+    skillRecord.parse(await skillRequest("activate", { id, previous })),
   activity: async () => activity.parse(await request("capabilities/activity")),
   checkMcp: async (ref: string, version: string) =>
     mcpResult.parse(

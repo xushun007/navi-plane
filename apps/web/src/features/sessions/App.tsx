@@ -243,6 +243,7 @@ function Workspace({ actor }: { actor: Identity }) {
         <Chat
           key={active}
           pendingId={local ? active : JSON.stringify([actor.tenantId, actor.ownerId, active])}
+          pinned={current?.personalSkills ?? undefined}
           target={current?.target}
           configured={configured}
           id={active}

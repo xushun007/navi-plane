@@ -102,7 +102,32 @@ export function matchesTarget(a: Target, b: Target) {
   );
 }
 
-export const session = z.object({ id: z.uuid(), title: z.string(), target });
+const githubCommit = z.string().regex(/^[a-f0-9]{40}$/);
+export const skillSource = z.strictObject({
+  repo: z
+    .string()
+    .regex(/^[a-z0-9][a-z0-9-]{0,38}\/[a-z0-9][a-z0-9_.-]{0,99}$/i)
+    .refine((s) => !s.includes(".."))
+    .toLowerCase(),
+  path: z
+    .string()
+    .max(300)
+    .regex(/^(?:[a-zA-Z0-9_-][a-zA-Z0-9._-]*\/)*SKILL\.md$/),
+  commit: githubCommit.optional(),
+});
+export const skillRevision = skillSource.extend({ commit: githubCommit, profile: skillProfile });
+export const skillPreview = skillRevision.extend({ content: z.string().min(1).max(65536) });
+export const skillRecord = skillRevision.extend({ id: z.uuid(), active: z.boolean() });
+export const skillInstall = skillRevision.extend({ previous: z.uuid().nullable() });
+export const skillActivation = z.strictObject({ id: z.uuid(), previous: z.uuid().nullable() });
+export type SkillRecord = z.infer<typeof skillRecord>;
+export const personalSkills = z.array(skillRecord).max(16);
+export const session = z.object({
+  id: z.uuid(),
+  title: z.string(),
+  target,
+  personalSkills: personalSkills.nullish(),
+});
 const tokenCounts = z.object({
   input: count,
   output: count,
@@ -232,6 +257,7 @@ export const activity = z.array(
   }),
 );
 export const capabilities = z.object({
+  personalSkills: personalSkills.optional(),
   disabledSkills: z.array(skillProfile.shape.version).optional(),
   target,
   defaults: z.array(modelTarget).optional(),

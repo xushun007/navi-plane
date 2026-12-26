@@ -46,12 +46,13 @@ const prompts = [
 interface Props {
   target?: Target;
   configured: Capabilities;
+  pinned?: Capabilities["personalSkills"];
   id: string;
   pendingId: string;
   details: boolean;
   onSent: (id: string) => void;
 }
-export function Chat({ id, pendingId, details, onSent, target, configured }: Props) {
+export function Chat({ id, pendingId, details, onSent, target, configured, pinned }: Props) {
   const options = useMemo(() => targets(configured), [configured]);
   const [choice, choose] = useState<string>();
   const defaults = options.filter((t) => !role(t));
@@ -61,7 +62,9 @@ export function Chat({ id, pendingId, details, onSent, target, configured }: Pro
     if (!id && !choice && initial) choose(initial.ref);
   }, [choice, initial, id]);
   const bound = id ? target : choice ? options.find((t) => t.ref === choice) : initial;
-  const selected = bound ? effectiveTarget(bound, configured.disabledSkills) : bound;
+  const selected = bound
+    ? effectiveTarget(bound, configured.disabledSkills, id ? pinned : configured.personalSkills)
+    : bound;
   const legacy = Boolean(id && target === null);
   const name = selected ? (selected.agent?.name ?? selected.model) : legacy ? "离线会话" : "加载中";
   const available =
@@ -301,7 +304,9 @@ export function Chat({ id, pendingId, details, onSent, target, configured }: Pro
                   </span>
                 ) : (
                   <AgentPicker
-                    options={options.map((t) => effectiveTarget(t, configured.disabledSkills))}
+                    options={options.map((t) =>
+                      effectiveTarget(t, configured.disabledSkills, configured.personalSkills),
+                    )}
                     selected={selected ?? undefined}
                     disabled={pending}
                     choose={choose}

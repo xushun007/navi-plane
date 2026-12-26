@@ -60,7 +60,9 @@ export async function execute(lease: Lease, logger: FastifyBaseLogger) {
     log = log.child({ sessionId: input.sessionId });
     stage = "schedule";
     const candidates = (await candidatesFor(input.target)).filter(
-      (node) => !input.disabledSkills?.length || node.skillPolicy,
+      (node) =>
+        (!input.disabledSkills?.length || node.skillPolicy) &&
+        (!input.personalSkill || node.skillImport),
     );
     if (controller.signal.aborted) return;
     const node = await dispatch(lease, candidates);

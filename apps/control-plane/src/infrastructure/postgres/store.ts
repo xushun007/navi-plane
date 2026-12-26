@@ -21,23 +21,13 @@ import {
   webProject,
 } from "@navi/protocol/public";
 import { sql } from "drizzle-orm";
-import { drizzle } from "drizzle-orm/postgres-js";
-import postgres from "postgres";
 import type { Principal } from "../../http/identity.ts";
 import type { NodeInfo } from "../../modules/scheduling/registry.ts";
 import { artifacts } from "../files/artifacts.ts";
-import { migrate } from "./migrate.ts";
+import { client, db } from "./database.ts";
+import { invocation, snapshotSkills } from "./skills.ts";
 
-const client = postgres(process.env.DATABASE_URL || "postgres://navi@127.0.0.1:55437/postgres", {
-  onnotice: () => {},
-});
-export const db = drizzle(client);
-try {
-  await migrate(client);
-} catch (error) {
-  await client.end();
-  throw error;
-}
+export { db };
 export const closeStore = () => client.end();
 const now = sql`extract(epoch from clock_timestamp())*1000`;
 export type Lease = { id: string; fence: string };
@@ -107,7 +97,7 @@ export async function disabledSkills(actor: Principal) {
 }
 export async function loadInput(lease: Lease) {
   const [row] =
-    await db.execute(sql`SELECT r.*,s.target,s.workspace_version,s.harness_state,s.work_checkpoint,
+    await db.execute(sql`SELECT r.*,s.target,s.personal_skills,s.workspace_version,s.harness_state,s.work_checkpoint,
  CASE WHEN s.sandbox->>'state' IN ('running','paused') THEN s.sandbox->>'id' END AS sandbox_id,s.tenant_id,s.owner_id FROM
  (SELECT * FROM runs WHERE ${owned(lease)} AND NOT dispatched) r
  JOIN sessions s ON s.id=r."sessionId"`);
@@ -161,10 +151,11 @@ export async function loadInput(lease: Lease) {
   }
   const selected = session.shape.target.parse(row.target);
   const skills = (selected?.agent ?? selected?.extensions)?.skills;
-  const disabled = skills?.length
-    ? (await disabledSkills(actor)).filter((v) => skills.some((s) => s.version === v))
-    : [];
+  const blocked = skills?.length || row.personal_skills ? await disabledSkills(actor) : [];
+  const disabled = blocked.filter((v) => skills?.some((s) => s.version === v));
+  const personalSkill = await invocation(actor, row.personal_skills, data.text, selected, blocked);
   return execution.parse({
+    ...(personalSkill && { personalSkill }),
     ...(disabled.length && { disabledSkills: disabled }),
     artifactSource,
     projectSource,
@@ -261,14 +252,14 @@ export const listSessions = async (actor: Principal) =>
     .array()
     .parse(
       await db.execute(
-        sql`SELECT id,title,target FROM sessions s WHERE ${visible(actor)} ORDER BY updated DESC`,
+        sql`SELECT id,title,target,personal_skills AS "personalSkills" FROM sessions s WHERE ${visible(actor)} ORDER BY updated DESC`,
       ),
     );
 export const createSession = async (actor: Principal, target: Target) =>
   session.parse(
     (
       await db.execute(
-        sql`INSERT INTO sessions(tenant_id,owner_id,title,target) VALUES (${actor.tenantId},${actor.ownerId},'新会话',${target ? JSON.stringify(target) : null}::jsonb) RETURNING *`,
+        sql`INSERT INTO sessions(tenant_id,owner_id,title,target,personal_skills) VALUES (${actor.tenantId},${actor.ownerId},'新会话',${target ? JSON.stringify(target) : null}::jsonb,${snapshotSkills(actor, target)}) RETURNING *, personal_skills AS "personalSkills"`,
       )
     )[0],
   );
@@ -467,8 +458,8 @@ export const submit = (
     } else {
       // The unique key serializes concurrent first messages across control planes.
       const [row] =
-        await tx.execute(sql`INSERT INTO sessions(tenant_id,owner_id,title,target,creation_key)
-        VALUES (${actor.tenantId},${actor.ownerId},'新会话',${destination ? JSON.stringify(destination) : null}::jsonb,${key})
+        await tx.execute(sql`INSERT INTO sessions(tenant_id,owner_id,title,target,creation_key,personal_skills)
+        VALUES (${actor.tenantId},${actor.ownerId},'新会话',${destination ? JSON.stringify(destination) : null}::jsonb,${key},${snapshotSkills(actor, destination)})
         ON CONFLICT (tenant_id,owner_id,creation_key) DO UPDATE SET creation_key=excluded.creation_key RETURNING *`);
       const parent = session.parse(row);
       if (parent.target?.ref !== destination?.ref) return "KEY_CONFLICT" as const;

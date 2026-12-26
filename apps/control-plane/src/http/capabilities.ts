@@ -2,15 +2,23 @@ import { activity, mcpCheck, skillPreference } from "@navi/protocol/public";
 import { sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
+import { revisions } from "../infrastructure/postgres/skills.ts";
 import { db, disabledSkills, visible } from "../infrastructure/postgres/store.ts";
 import { agentCapabilities, candidatesFor, headers } from "../modules/scheduling/registry.ts";
+import { registerSkills } from "./skills.ts";
 
 export function registerCapabilities(app: FastifyInstance) {
+  registerSkills(app);
   app.get("/v1/capabilities", async (req, reply) => {
     const current = await agentCapabilities();
     if (!current) return reply.code(503).send();
     const disabled = await disabledSkills(req.principal);
-    return { ...current, ...(disabled.length && { disabledSkills: disabled }) };
+    const personalSkills = await revisions(req.principal, true);
+    return {
+      ...current,
+      ...(personalSkills.length && { personalSkills }),
+      ...(disabled.length && { disabledSkills: disabled }),
+    };
   });
   app.put("/v1/capabilities/skill", async (req, reply) => {
     const { version, enabled } = skillPreference.parse(req.body);
@@ -18,6 +26,7 @@ export function registerCapabilities(app: FastifyInstance) {
     if (!current) return reply.code(503).send();
     const targets = [current.target, ...(current.defaults ?? []), ...current.agents];
     if (
+      !(await revisions(req.principal)).some((s) => s.profile.version === version) &&
       !targets.some((t) => (t?.agent ?? t?.extensions)?.skills?.some((s) => s.version === version))
     )
       return reply.code(404).send();

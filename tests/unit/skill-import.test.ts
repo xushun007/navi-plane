@@ -1,0 +1,54 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { inspectSkill } from "../../apps/agent-server/src/capabilities/github.ts";
+import { skillSource } from "../../packages/protocol/src/public.ts";
+
+const source = { repo: "example/skills", path: "skills/guide/SKILL.md" };
+const commit = "1".repeat(40);
+const manifest = "---\nname: guide\ndescription: Read me\n---\nVerify the result";
+const file = (raw: string) =>
+  Response.json({
+    type: "file",
+    path: source.path,
+    size: Buffer.byteLength(raw),
+    encoding: "base64",
+    content: Buffer.from(raw).toString("base64"),
+  });
+afterEach(() => vi.unstubAllGlobals());
+it("resolves HEAD once, pins the approved file and sends no credentials", async () => {
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce(new Response(commit))
+    .mockResolvedValueOnce(file(manifest));
+  vi.stubGlobal("fetch", request);
+  const result = await inspectSkill(source);
+  expect(result.commit).toBe(commit);
+  expect(result.profile.name).toBe("guide");
+  expect(request.mock.calls[1][0]).toBe(
+    `https://api.github.com/repos/example/skills/contents/skills/guide/SKILL.md?ref=${commit}`,
+  );
+  for (const [, options] of request.mock.calls) {
+    expect(options).toMatchObject({ credentials: "omit", redirect: "error" });
+    expect(options.headers.Authorization).toBeUndefined();
+  }
+});
+it("denies arbitrary URLs, path traversal, branches and injected execution settings", async () => {
+  for (const patch of [
+    { repo: "https://evil.test/org" },
+    { path: "../SKILL.md" },
+    { path: "dir/%2f/SKILL.md" },
+    { commit: "main" },
+    { path: "SKILL.md?ref=main" },
+    { token: "x" },
+  ])
+    expect(skillSource.safeParse({ ...source, ...patch }).success).toBe(false);
+  for (const raw of [
+    manifest.replace("guide", "wrong"),
+    `${manifest}\u202e`,
+    manifest.replace("description", "hooks: {}\ndescription"),
+    `${manifest} !\x60command\x60`,
+    manifest + "x".repeat(65536),
+  ]) {
+    vi.stubGlobal("fetch", async () => file(raw));
+    await expect(inspectSkill({ ...source, commit })).rejects.toThrow();
+  }
+});

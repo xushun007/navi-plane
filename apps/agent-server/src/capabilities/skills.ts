@@ -28,21 +28,27 @@ function readSkill(root: string, name: string): SkillBinding {
   try {
     const stat = fstatSync(fd);
     if (!stat.isFile() || stat.size > 65536) throw new Error();
-    const raw = readFileSync(fd, "utf8").replaceAll("\r\n", "\n");
-    const match = /^---\n([\s\S]+?)\n---\n([\s\S]+)$/.exec(raw);
-    if (!match || /!\s*\x60|\x60{3}!|\$|\0/.test(raw)) throw new Error();
-    const data = metadata.parse(
-      parse(match[1], { schema: "failsafe", maxAliasCount: 0, logLevel: "error" }),
-    );
-    if (data.name !== name || !match[2]?.trim() || /[\r\n]/.test(data.description))
-      throw new Error();
-    // Rebuild a static manifest. Never stage execution settings, sibling files or scripts.
-    const content = `---\nname: ${name}\ndescription: ${JSON.stringify(data.description)}\n---\n${match[2]}`;
-    const version = createHash("sha256").update(content).digest("hex");
-    return { profile: { name, description: data.description, version }, content };
+    return parseSkill(readFileSync(fd, "utf8"), name);
   } finally {
     closeSync(fd);
   }
+}
+
+export function parseSkill(source: string, name?: string): SkillBinding {
+  if (Buffer.byteLength(source) > 65536) throw new Error();
+  const raw = source.replaceAll("\r\n", "\n");
+  const match = /^---\n([\s\S]+?)\n---\n([\s\S]+)$/.exec(raw);
+  if (!match || /!\s*\x60|\x60{3}!|\$|\0/.test(raw)) throw new Error();
+  const data = metadata.parse(
+    parse(match[1], { schema: "failsafe", maxAliasCount: 0, logLevel: "error" }),
+  );
+  if ((name && data.name !== name) || !match[2]?.trim() || /[\r\n]/.test(data.description))
+    throw new Error();
+  name = data.name;
+  // Rebuild a static manifest. Never stage execution settings, sibling files or scripts.
+  const content = `---\nname: ${name}\ndescription: ${JSON.stringify(data.description)}\n---\n${match[2]}`;
+  const version = createHash("sha256").update(content).digest("hex");
+  return { profile: { name, description: data.description, version }, content };
 }
 
 export function skillLoader(path?: string) {

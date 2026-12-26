@@ -74,3 +74,80 @@ test("manages versioned skills, checks MCP on demand and summarizes private acti
   await page.getByRole("textbox", { name: "输入消息" }).fill("/rev");
   await expect(page.getByRole("button", { name: /review-guide/ })).toHaveCount(0);
 });
+
+test("previews a static GitHub skill before confirming its pinned version and rolling back", async ({
+  page,
+}) => {
+  const target = { model: "fixture", ref: "e".repeat(64) };
+  const versions = ["a", "b"].map((char) => ({
+    id: crypto.randomUUID(),
+    repo: "demo/skills",
+    path: "guide/SKILL.md",
+    commit: char.repeat(40),
+    profile: { name: "guide", description: "Test guide", version: char.repeat(64) },
+  }));
+  let active = -1;
+  await page.route("**/v1/**", (route) => {
+    const request = route.request();
+    switch (new URL(request.url()).pathname) {
+      case "/v1/me":
+        return route.fulfill({ json: { tenantId: "local", ownerId: "local" } });
+      case "/v1/sessions":
+        return route.fulfill({ json: [] });
+      case "/v1/capabilities":
+        return route.fulfill({
+          json: {
+            target,
+            personalSkills: active < 0 ? [] : [{ ...versions[active], active: true }],
+          },
+        });
+      case "/v1/skills/preview": {
+        const { id, ...revision } = versions[active + 1];
+        return route.fulfill({ json: { ...revision, content: "<b>external text</b>" } });
+      }
+      case "/v1/skills/install": {
+        const { id, ...revision } = versions[active + 1];
+        expect(request.postDataJSON()).toEqual({
+          ...revision,
+          previous: versions[active]?.id ?? null,
+        });
+        active++;
+        return route.fulfill({ json: { ...versions[active], active: true } });
+      }
+      case "/v1/skills":
+        return route.fulfill({ json: versions.map((v, i) => ({ ...v, active: i === active })) });
+      case "/v1/skills/activate":
+        expect(request.postDataJSON()).toEqual({ id: versions[0].id, previous: versions[1].id });
+        active = 0;
+        return route.fulfill({ json: { ...versions[0], active: true } });
+      default:
+        return route.abort();
+    }
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "能力中心" }).click();
+  const panel = page.getByRole("dialog", { name: "能力中心" });
+  await panel.getByText("从 GitHub 安装").click();
+  await panel.getByLabel("公开仓库").fill("demo/skills");
+  await panel.getByLabel("技能路径").fill("../SKILL.md");
+  await panel.getByText("检查并预览").click();
+  await expect(panel.getByRole("alert")).toBeVisible();
+  await panel.getByLabel("技能路径").fill("guide/SKILL.md");
+  await panel.getByText("检查并预览").click();
+  await expect(panel.locator("pre")).toHaveText("<b>external text</b>");
+  expect(active).toBe(-1);
+  await panel.getByText("确认安装").click();
+  await panel.locator(".personal-skills summary").click();
+  await panel.getByText("检查更新").click();
+  await panel.getByText("检查并预览").click();
+  await panel.getByText("确认升级").click();
+  await expect(panel.locator(".personal-skills summary")).toContainText("bbbbbbbbbb");
+  await panel.locator(".personal-skills summary").click();
+  await panel.getByText("版本历史").click();
+  page.once("dialog", (dialog) => dialog.accept());
+  await panel.getByText("回滚").click();
+  await expect(panel.locator(".personal-skills summary")).toContainText("aaaaaaaaaa");
+  await page.keyboard.press("Escape");
+  await page.getByRole("textbox", { name: "输入消息" }).fill("/guide");
+  await expect(page.getByRole("button", { name: /\/guide/ })).toBeVisible();
+});

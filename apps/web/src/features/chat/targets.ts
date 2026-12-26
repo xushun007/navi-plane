@@ -109,7 +109,18 @@ export function capabilitySummary(target: Option, project: boolean) {
 }
 
 // Presentation only. Session matching always uses the full signed-off profile.
-export function effectiveTarget(target: Option, disabled?: string[]): Option {
+export function effectiveTarget(
+  target: Option,
+  disabled?: string[],
+  personal?: Capabilities["personalSkills"],
+): Option {
+  if (!target.agent && personal?.length) {
+    const bound = target.extensions?.skills ?? [];
+    const extra = personal
+      .map((r) => r.profile)
+      .filter((s) => !bound.some((b) => b.name === s.name));
+    target = { ...target, extensions: { ...target.extensions, skills: [...bound, ...extra] } };
+  }
   const profile = target.agent ?? target.extensions;
   if (!disabled?.length || !profile?.skills) return target;
   const skills = profile.skills.filter((s) => !disabled.includes(s.version));

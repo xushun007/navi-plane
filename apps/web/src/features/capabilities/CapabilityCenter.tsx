@@ -6,6 +6,7 @@ import { api } from "../../shared/api/api";
 import { Button } from "../../shared/ui/Button";
 import { agentName, boundTools, type Option, summary, targets } from "../chat/targets";
 import { Activity } from "./Activity";
+import { PersonalSkills } from "./PersonalSkills";
 import "./center.css";
 
 const tabs = ["技能", "MCP 服务", "内置工具", "运行记录"];
@@ -68,9 +69,13 @@ function Catalog({
   if (tab === 0)
     return (
       <>
+        {!target.agent && <PersonalSkills config={config} refresh={refresh} />}
         <p>开关仅影响你使用此版本的会话，从下一次任务生效。已加载的历史内容会保留。</p>
         {error && <p role="alert">{error}</p>}
-        {profile?.skills?.map((s) => {
+        {[
+          ...(profile?.skills ?? []),
+          ...(target.agent ? [] : (config.personalSkills ?? [])).map((r) => r.profile),
+        ].map((s) => {
           const enabled = !config.disabledSkills?.includes(s.version);
           return (
             <article key={s.version}>
@@ -94,7 +99,10 @@ function Catalog({
               </details>
             </article>
           );
-        }) ?? <p>当前配置没有绑定技能</p>}
+        })}
+        {!profile?.skills?.length && (target.agent || !config.personalSkills?.length) && (
+          <p>当前配置没有绑定技能</p>
+        )}
       </>
     );
   if (tab === 1)

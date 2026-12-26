@@ -19,6 +19,26 @@
 
 连接测试复用官方 MCP SDK 及运行时相同的发现流程，浏览器只提交绑定引用和服务版本。不会发送模型请求或执行工具。运行记录仅投影步骤类型、技能或 MCP 调用名、状态、计时、退出码和步骤 ID，不返回文件名、原始命令、参数、输出或凭据。
 
+## 从 GitHub 安装个人技能
+
+在「能力中心 → 技能」选择通用助手配置，点击「从 GitHub 安装」。仅支持公开 GitHub 仓库中的单个静态文件。以下示例已在隔离环境验证。
+
+| 输入项 | 示例 |
+| --- | --- |
+| 公开仓库 | `anthropics/skills` |
+| 技能路径 | `skills/brand-guidelines/SKILL.md` |
+| 提交 SHA | `719bc4d770751e89b8937629f83a2f87bcdef070` |
+
+1. 输入仓库与路径。提交留空时解析默认分支当前的完整提交号，也可直接输入 40 位小写 SHA。
+2. 点击「检查并预览」。核对固定提交、完整的待安装文本和来源许可。静态检查无法判断自然语言指令是否可信。外部内容可能诱导模型调用已有工具，请勿安装不信任的内容。
+3. 点击「确认安装」。服务端重新读取相同提交，检查技能名、说明与内容摘要。客户端不能提交替换正文。
+4. 新建通用助手会话，输入 `/` 选择技能。例如发送 `/brand-guidelines 只回答指南中的橙色色值`。当前会话及自定义 Agent 的绑定保持原样。
+5. 在个人技能中展开已安装条目，点击「检查更新」。确认预览后切换版本，或通过「版本历史 → 回滚」恢复以前安装的版本。回滚使用本地存档，无需联网。新版本只影响新会话，旧会话继续使用创建时的内容。已停用的版本在恢复后仍受个人开关限制。
+
+个人技能按租户、用户隔离。每人最多 16 个活跃技能、共 128 个版本。技能名固定绑定仓库和路径。每次发布校验前一版本，避免多个标签页相互覆盖。PostgreSQL 迁移 `003.sql` 增加版本表和会话绑定字段，执行器不依赖本地安装目录。不要在执行器尚未升级时发布个人技能。
+
+只有当前消息开头的显式指令可以加载个人技能。正文作为用户级参考材料进入本轮请求，可能随原生会话历史保留。不会把个人技能注册为自动调用工具，不会复制目录资源、安装依赖、执行初始化脚本或新增工具授权。请留意当前助手已有的沙箱及外部工具权限。停用无法从历史消息中移除已发送的内容。
+
 ## 通用助手本地验证
 
 在仓库根目录运行 `pnpm mcp:example` 并保持进程运行。它只监听本机 4590 端口，提供只读词条查询。使用现有模型配置，在本机 Agent Server 环境中设置以下变量。
@@ -70,4 +90,4 @@ MCP 复用 [官方 TypeScript SDK](https://github.com/modelcontextprotocol/types
 
 界面参考 [LibreChat SkillsView](https://github.com/danny-avila/LibreChat/blob/f445c04b73675af84b80c66b4fa9c62a919620a8/client/src/components/Skills/layouts/SkillsView.tsx) 的侧栏入口和 [OpenCode MCP 对话框](https://github.com/anomalyco/opencode/blob/8d3fd1b49fa0bb8104e7e36d9cb8fdb79dac12dc/packages/tui/src/component/dialog-mcp.tsx) 的连接状态区分。直接复用项目现有的 React 按钮、原生对话框、图标和 PostgreSQL 步骤记录。未引入独立管理服务。
 
-M08.3 候选方案为 [Vercel Skills](https://github.com/vercel-labs/skills) 的程序化 API。本地检查的源码版本为 1.12.2，MIT 许可。重点评估 `src/api/resolve.ts` 的来源解析和临时资源释放、`src/api/types.ts` 的固定提交与遥测配置、`src/security/commit-policy.ts` 的提交校验。计划在隔离目录解析明确的完整提交，核对实际检出版本，关闭遥测，再复用当前静态技能校验和分发流程。[Agent Skills 参考库](https://github.com/agentskills/agentskills/tree/main/skills-ref) 自述仅供演示。当前版本未安装远程分发依赖，未开放仓库写入、自动更新或脚本执行。
+M08.3 评估了 [Vercel Skills](https://github.com/vercel-labs/skills) 1.12.2 源码中的 `src/api/resolve.ts`、`src/api/types.ts` 和 `src/security/commit-policy.ts`。借鉴先解析来源、固定提交再发布的流程。当前只需单个文件，直接复用平台已有的 GitHub 请求、YAML 校验和 PostgreSQL 迁移机制。只请求 `api.github.com`，禁止重定向与凭据转发，限制响应和解码后的内容大小。拒绝动态命令、执行配置、隐藏方向控制符和明显的私钥头。依赖脚本、额外资源或不支持的前置字段的技能可能无法安装或不能完整工作。未引入远程 CLI、仓库写入或后台自动更新。
