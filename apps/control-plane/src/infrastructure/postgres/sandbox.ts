@@ -6,10 +6,10 @@ import {
   sandboxInfo,
   terminalOpen,
 } from "@navi/protocol/internal";
+import type { Identity as Principal } from "@navi/protocol/public";
 import { sandboxAction, sandboxResource, target } from "@navi/protocol/public";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
-import type { Principal } from "../../http/identity.ts";
 import { db, type Lease, owned, visible, writable } from "./store.ts";
 
 const binding = sandboxInfo.extend({

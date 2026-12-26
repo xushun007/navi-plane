@@ -1,5 +1,5 @@
 import { globSync, readFileSync } from "node:fs";
-import { dirname, relative, resolve } from "node:path";
+import { dirname, relative, resolve, sep } from "node:path";
 import { expect, it } from "vitest";
 import * as events from "../../packages/protocol/src/events.ts";
 import * as legacy from "../../packages/protocol/src/index.ts";
@@ -35,6 +35,30 @@ it("keeps workspace imports local and the web client on public protocol entry po
             violations.push(`${file} → ${specifier}`);
         }
       }
+    }
+  }
+  expect(violations).toEqual([]);
+});
+
+it("keeps scheduling independent, HTTP out of persistence and SQL out of routes", () => {
+  const root = resolve("apps/control-plane/src");
+  const violations: string[] = [];
+  for (const file of globSync("**/*.ts", { cwd: root })) {
+    if (file.endsWith(".test.ts")) continue;
+    const source = readFileSync(resolve(root, file), "utf8");
+    const layer = file.split(sep)[0];
+    for (const [, spec] of source.matchAll(
+      /(?:\bfrom\s+|\bimport\s*(?:\(\s*)?)["']([^"']+)["']/g,
+    )) {
+      const local = spec.startsWith(".");
+      const dep = local ? relative(root, resolve(root, dirname(file), spec)).split(sep)[0] : spec;
+      if (
+        (layer === "domain" && (local ? dep !== "domain" : !spec.startsWith("@navi/protocol/"))) ||
+        (layer === "infrastructure" && local && !["infrastructure", "domain"].includes(dep)) ||
+        (layer === "modules" && dep === "http") ||
+        (layer !== "infrastructure" && /^(postgres|drizzle-orm)(\/|$)/.test(spec))
+      )
+        violations.push(`${file} → ${spec}`);
     }
   }
   expect(violations).toEqual([]);

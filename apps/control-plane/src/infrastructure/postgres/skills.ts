@@ -1,7 +1,7 @@
+import type { Identity as Principal } from "@navi/protocol/public";
 import { personalSkills, skillPreview, skillRecord, type Target } from "@navi/protocol/public";
 import { sql } from "drizzle-orm";
 import type { z } from "zod";
-import type { Principal } from "../../http/identity.ts";
 import { db } from "./database.ts";
 
 const owner = (actor: Principal) => sql`tenant_id=${actor.tenantId} AND owner_id=${actor.ownerId}`;

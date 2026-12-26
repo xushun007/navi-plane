@@ -1,10 +1,10 @@
 import { EventEmitter } from "node:events";
 import { Readable } from "node:stream";
+import type { Identity as Principal } from "@navi/protocol/public";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { eventPage, getRun, listenRuns, listenSteering } from "../infrastructure/postgres/store.ts";
 import { notifySteering } from "../modules/runs/steering.ts";
-import type { Principal } from "./identity.ts";
 
 const updates = new EventEmitter();
 const cursor = z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().max(2147483647));
