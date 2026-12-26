@@ -114,6 +114,22 @@ Lint、类型检查、构建、231 项单测、54 项隔离 PostgreSQL 集成测
 
 **整合验收**　以 `d643db7` 的技能包功能为基础，整合 ADR-009、ADR-014、ADR-015 和 ADR-016。技能资源读取经统一工具注册，节点同时声明技能包和沙箱管理能力。对照 ADR-009 整合前的代码，PostgreSQL 模块的 135 种 SQL 模板内容一致，数据库时钟表达式由四个操作模块分别声明。Lint、类型检查、构建、241 项单测、54 项隔离 PostgreSQL 集成测试和 89 项浏览器测试通过。未验证付费模型、云沙箱、Qoder 或 Docker Compose 部署。
 
+## ARCH-007
+
+### 2026-12-26 Cloud Agent 交付能力复核
+
+基线 `973aff2`。现有 Session、Run 和 Runtime 分离继续有效。平台可以回放公开事件和恢复已确认的文件。已派发的 Run 失租后按中断处理，事件回放不代表恢复任意工具调用。下一阶段优先核实资源归属与恢复行为。Task 的架构方向已采纳，实施等待真实任务。
+
+| 优先级 | 事项与当前证据 | 下一步与验收标准 |
+| --- | --- | --- |
+| P0 验证 | 已有沙箱的清理和执行使用不同选路条件 | 按 [ADR-018](ADR.md#adr-018) 和 [LP-022](ISSUES.md#lp-022) 先复现同版本、不同凭据的节点切换，再决定修复范围 |
+| P1 近期 | [上下文恢复](../apps/agent-server/src/harness/claude/context.ts)依赖原生记录及有限历史，跨实例和真实环境仍需验收 | 双实例演练刷新、节点退出、原生记录缺失和中断后续聊。逐项核对模型请求、持久化历史、工作区和页面提示。真实模型与云沙箱单独留证 |
+| P1 近期 | [Web 工具展示](../apps/web/src/features/chat/targets.ts)和[执行端注册](../apps/agent-server/src/harness/claude/tools.ts)分别维护能力信息 | 比对界面、模型请求和实际授权。覆盖技能资源、禁用工具、项目模式、MCP 拒绝和一次性批准。区分可发现与可直接执行 |
+| P1 等待场景 | [执行成功](../apps/control-plane/src/infrastructure/postgres/completion.ts)与[人工采纳](../apps/control-plane/src/infrastructure/postgres/projects.ts)已有独立记录 | 按 [ADR-017](ADR.md#adr-017) 在首个真实任务中关联产物、验证证据和人工决定。先验证阶段等待与恢复，不自动重放结果未知的操作 |
+| P1 按需 | [Agent 配置](../apps/agent-server/src/bootstrap/config.ts)包含环境策略，[Claude 适配器](../apps/agent-server/src/harness/claude/claude.ts)仍负责工作区、沙箱与工具组装 | 用真实项目或第二种实现确认 Environment、Sandbox Provider 和 Harness 的公共边界。以授权、取消、文件发布和恢复契约测试证明可替换性 |
+
+保持 TypeScript、PostgreSQL 和现有三应用部署。仅在真实任务暴露等待、恢复或容量瓶颈后评估更细粒度调度、Temporal 或外部队列。具体顺序见[路线图](ROADMAP.md)。
+
 ## 如何更新本页
 
 1. 评审时注明代码基线、观察到的耦合和影响范围。涉及取舍、迁移或跨模块契约的变化，在 [ADR.md](ADR.md) 记录理由。
