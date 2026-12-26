@@ -153,6 +153,14 @@
 
 ## P2 — 边界与工程收尾
 
+<a id="lp-021"></a>
+### LP-021 Live previews lose same-app redirects
+- 状态: FIXED
+- 位置: [Preview gateway](../apps/control-plane/src/http/preview-gateway.ts)
+- 问题: The response allowlist stripped Location while forwarding the redirect status. Chrome stopped at the initial request.
+- 验收: Resolve relative, root-relative and same-app HTTP targets within the current preview grant. Reject other grants, ports, external URLs and invalid destinations. Keep credentials isolated and WebSocket upgrades working.
+- 验证: [Chrome](../tests/e2e/preview-redirect.spec.ts) follows a local redirect chain and displays the blocked response. [Gateway tests](../tests/unit/preview-gateway.test.ts) exercise isolated grants, header filtering and WebSocket traffic over the private stream. No live cloud account was used.
+
 ### LP-011 SSE 断开检测不可靠
 - 状态: FIXED
 - 位置: `apps/control-plane/src/events.ts`（registerEvents、replay）、`events.test.ts`

@@ -73,6 +73,7 @@ export function registerPreview(app: FastifyInstance) {
         return {
           ...result,
           ...live.issue({
+            appPort: result.port,
             origin,
             valid,
             connect: () =>
