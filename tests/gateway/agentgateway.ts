@@ -16,6 +16,7 @@ export async function listen(server: Server) {
 export type Mode = "detect" | "passthrough";
 export type Governance = {
   directory: string;
+  postgres?: { port: number; password: string };
   clients: [string, string];
   tokens: number;
   requests?: number;
@@ -67,12 +68,15 @@ export async function gateway(
   await reservation[Symbol.asyncDispose]();
   const clientKey = policy?.clients[0] ?? randomUUID();
   const local = "127.0.0.1:0";
+  const database = policy?.postgres;
   const config = {
     config: {
       adminAddr: local,
       statsAddr: local,
       readinessAddr: local,
-      ...(policy && { database: { url: "sqlite://budget.db?mode=rwc" } }),
+      ...(policy && {
+        database: { url: database ? "$BUDGET_URL" : "sqlite://budget.db?mode=rwc" },
+      }),
     },
     gateways: { default: { port, bindAddress: "127.0.0.1" } },
     routes: [
@@ -112,7 +116,14 @@ export async function gateway(
     {
       stdio: "ignore",
       cwd: policy?.directory,
-      env: { CLIENT_KEY: clientKey, SECOND_KEY: policy?.clients[1], UPSTREAM_KEY: key },
+      env: {
+        ...(database && {
+          BUDGET_URL: `postgresql://probe:${database.password}@127.0.0.1:${database.port}/postgres?sslmode=disable`,
+        }),
+        CLIENT_KEY: clientKey,
+        SECOND_KEY: policy?.clients[1],
+        UPSTREAM_KEY: key,
+      },
     },
   );
   let exited = false;

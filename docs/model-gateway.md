@@ -48,10 +48,10 @@ NAVI_LIVE_PROVIDER=1 NAVI_LIVE_GATEWAY=detect pnpm test:provider
 
 **暂不切换主服务。** 后续评估采用 detect。两种模式均保留了测试中的 Messages 正文和 SSE。passthrough 没有在网关预算表中记录用量，超额请求仍能通过。detect 可识别 Anthropic 用量并拦截后续请求，但允许并发超额。
 
-`pnpm test:gateway` 包含[治理回归](../tests/gateway/governance.test.ts)。测试使用真实网关、Claude Agent SDK 和 Langfuse SDK，模拟 Messages 上游与本地 OTLP 接收端。每个用例独占一个临时 SQLite 预算库，退出后清理。真实模型测试不启用预算库。未连接线上 Langfuse、业务数据库或供应商账单。
+`pnpm test:gateway` 包含[治理回归](../tests/gateway/governance.test.ts)。测试使用真实网关、Claude Agent SDK 和 Langfuse SDK，模拟 Messages 上游与本地 OTLP 接收端。默认每个治理用例独占一个临时 SQLite 预算库，退出后清理。真实模型测试不启用预算库。未连接线上 Langfuse、业务数据库或供应商账单。
 
 - **凭据和限流**。复用网关原生 apiKey 认证和 localRateLimit。显式设置 `apiKey.mode: strict`，缺少或使用无效凭据均返回 401，无法访问上游。[1.8.1 默认模式](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/http/apikey.rs#L36-L46)允许缺少密钥的请求。按已认证的 `apiKey.name` 分桶，名称由配置提供。测试中所有请求均携带相同的自报用户头。Alice 并发发出四个请求，两个成功、两个返回 429，Bob 仍可访问。上游只收到替换后的服务凭据。此处验证单进程请求速率，未限制同时在途的请求数。
-- **预算持久化**。复用原生 Tokens 预算和 Block 策略。用户预算为 10 时，首次响应使用 12，随后返回 429。正常重启后仍拒绝，另一用户独立结算。两条请求同时进入、随后结算时，两条均成功，合计 24。预算表以凭据区分用户，实验未覆盖换钥、崩溃或跨节点共享。
+- **预算持久化**。复用原生 Tokens 预算和 Block 策略。用户预算为 10 时，首次响应使用 12，随后返回 429。正常重启后仍拒绝，另一用户独立结算。两条请求同时进入、随后结算时，两条均成功，合计 24。预算表以凭据区分用户，实验未覆盖换钥或崩溃。
 - **对账范围**。每个实验运行一个 Run，用 session.id 和 runId 筛选 Langfuse 导出的模型观察记录，再与 SDK 终态和独占预算库增量比较。网关按密钥累计，不能直接推导共享密钥下多个并发 Run 的用量。
 
 | 模拟场景 | SDK 总 Token | 网关记账 | Langfuse 导出 |
@@ -60,7 +60,15 @@ NAVI_LIVE_PROVIDER=1 NAVI_LIVE_GATEWAY=detect pnpm test:provider
 | 两次响应各带缓存读 5、写 2 | 44 | 44 | 44 |
 | 工具后收到 message_start 即断线，SDK 重试 | 40 | 30 | 30 |
 
-断流时，SDK 汇总包含未完成请求的 10 个输入 Token。Langfuse 对该次请求标记 incomplete，只有两个完整响应带用量。网关也只计入完整响应。不能据此确定上游实际收费。后续需用供应商账单对照，验证正文部分输出后的恢复、工作区检查点与跨实例并发。若必须保证费用上限，先验证支持调用前预留和结算的方案。
+断流时，SDK 汇总包含未完成请求的 10 个输入 Token。Langfuse 对该次请求标记 incomplete，只有两个完整响应带用量。网关也只计入完整响应。不能据此确定上游实际收费。后续需用供应商账单对照，验证正文部分输出后的恢复与工作区检查点。若必须保证费用上限，先验证支持调用前预留和结算的方案。
+
+## 双实例共享预算
+
+本机安装 PostgreSQL 17 并将 `initdb`、`pg_ctl` 和已验证的 agentgateway 加入 PATH 后，使用普通用户运行 `NAVI_GATEWAY_POSTGRES=1 pnpm test:gateway`。[双实例回归](../tests/gateway/postgres.test.ts)自动创建临时 PostgreSQL 集群，绑定回环地址，使用独立随机口令，结束后停库并删除临时目录。无需业务数据库连接。
+
+两个网关共用相同的测试密钥和预算库。Alice 预算为 10，两节点各放行一个请求，测试上游等待两者都到达后再返回。两次均成功，共计 24。Bob 只在第一节点消耗 12，该节点立即拒绝下一次请求。数据库出现两笔累计用量 12 和 24 后，再等待一个刷新周期，第二节点也拒绝 Bob，上游共收到三次请求。
+
+[1.8.1 的预算同步实现](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/http/budget/database.rs#L77-L88)每 5 秒触发一次刷新。实验验证跨节点结算和刷新后的拒绝，未证明实时一致性。共享 PostgreSQL 无法消除并发超额，严格控费场景暂不灰度。
 
 ## 网关准入
 
