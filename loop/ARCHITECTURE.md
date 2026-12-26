@@ -78,12 +78,18 @@
 | 优先顺序 | 当前影响 | 下一步与验收条件 |
 | --- | --- | --- |
 | 1. 沙箱生命周期 | [生命周期管理](../apps/control-plane/src/modules/sandboxes/lifecycle.ts)按原执行目标寻找节点。旧版本全部下线后，即使还有具备管理权限的节点，检查和释放也可能无法执行。此项为代码路径推断，尚未在云端复现 | 将资源管理路由与模型版本分开，校验租户、资源归属和提供方权限。模拟下线后，授权节点可清理，越权请求被拒绝，旧会话仍不能改用其他版本执行 |
-| 2. Harness 和 Web 能力 | 工具注册与 MCP 仍直接导入 Claude SDK，追踪依赖 Claude 上下文统计类型。[Web](../apps/web/src/features/chat/targets.ts) 已读取 Harness 名称，但 boundTools 仍推导工具列表，可能与执行端不一致 | 分离工具实现与 SDK 注册，公开实际可用能力。第二种实现需通过同一套流式输出、停止、文件提交测试，并核对界面和实际发给模型的工具 |
+| 2. Harness 和 Web 能力 | 工具与 MCP 已独立于 Claude 注册，追踪仍依赖 Claude 上下文统计类型。[Web](../apps/web/src/features/chat/targets.ts) 已读取 Harness 名称，但 boundTools 仍推导工具列表，可能与执行端不一致 | 公开实际可用能力。第二种实现需通过同一套流式输出、停止、文件提交测试，并核对界面和实际发给模型的工具 |
 | 3. PostgreSQL | HTTP 和业务模块仍有 13 个生产文件直接导入 PostgreSQL 实现。[Store](../apps/control-plane/src/infrastructure/postgres/store.ts) 承担输入组装、版本管理和状态提交，锁、迁移及通知依赖 PostgreSQL | 先提取只读查询，按用例收窄接口。保留会话锁序和原子发布，验证失租拒写、事务回滚、跨实例订阅和快照回放一致性 |
 
 ### 验证范围
 
 Lint、类型检查、构建、220 项单测、54 项集成测试和 84 项浏览器测试通过。使用独立 PostgreSQL 和本地服务。[事件测试](../tests/integration/http-events.test.ts)覆盖并发重投、身份隔离、实际派发正文和目标。另用离线 Harness 在浏览器核验自动执行、结果显示、刷新与去重。Claude SDK 使用本地 Messages 服务验证，未验证付费模型、真实云沙箱、Qoder 或 Docker Compose 部署。
+
+### 2026-12-26 工具注册复核
+
+在 `db4656d` 基线上落实 [ADR-014](ADR.md#adr-014) 的工具边界。五处 Claude SDK 注册收敛到[一个适配器](../apps/agent-server/src/harness/claude/tools.ts)。[架构测试](../tests/unit/architecture.test.ts)检查工具和能力模块没有导入 Claude SDK、Harness 或使用 Claude 调用标识。接口支持直接调用和文本结果，第二种真实 Harness 的权限回调、流式事件与原生恢复仍待验证。
+
+Lint、类型检查、构建、230 项单测、54 项隔离库集成测试及 87 项浏览器测试通过。测试使用本地 Messages 服务和实际 Claude SDK，未调用付费模型。
 
 ## 如何更新本页
 

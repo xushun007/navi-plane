@@ -131,6 +131,15 @@ NAVI_DEFAULT_CAPABILITIES='{"mcp":["sample"]}'
 
 支持扁平对象参数、字符串、数字、布尔值、字符串枚举和这些基础类型的数组。发现阶段总计 15 秒，单次调用 60 秒，响应最多 1 MiB，文本结果截断至 8192 个 UTF-16 代码单元。超时后外部操作可能已经生效，重试前先核实。
 
+## 工具定义与 Harness 注册
+
+[工具定义](../apps/agent-server/src/tools/definition.ts)由名称、说明、Zod 参数和 invoke 组成。文件暂存、Bash、项目草稿、历史查询及外部 MCP 都返回工具组。工具状态按执行创建，禁止跨 Run 共享审批许可、暂存文件或草稿。
+
+1. 新工具用 defineTool 声明参数并返回文本结果。通过 invoke 进入时会校验输入和调用前取消状态。执行中断仍由具体实现处理，长操作需接收 Run 的取消信号。
+2. Harness 按授权选择工具组，并将内部名称映射到模型接口。[Claude 注册器](../apps/agent-server/src/harness/claude/tools.ts)把 navi.save_file 映射为 `mcp__navi__save_file`，从 SDK 元数据提取 callId 和取消信号。重复注册会失败。Bash 缺少调用 ID 时不猜测文件变更对应的步骤。
+3. 需要确认的 MCP 工具可被发现，不能加入自动允许列表。适配器取得本次批准后才发放许可。[MCP 桥接](../apps/agent-server/src/capabilities/mcp.ts)在远端调用前核对调用 ID、工具和参数，并消费许可。无法提供可信调用 ID 的适配器不能调用受保护工具。
+4. 新适配器先跑[直接调用测试](../tests/unit/tool-registration.test.ts)和[审批用例](../tests/unit/mcp.test.ts)，再核对模型请求中的名称、参数、批准及拒绝结果。现有 Claude SDK 验证见[实例集成测试](../tests/integration/agents.test.ts)。
+
 ## 开源参考与后续分发
 
 界面参考 [LibreChat SkillsView](https://github.com/danny-avila/LibreChat/blob/f445c04b73675af84b80c66b4fa9c62a919620a8/client/src/components/Skills/layouts/SkillsView.tsx) 的侧栏入口和 [OpenCode MCP 对话框](https://github.com/anomalyco/opencode/blob/8d3fd1b49fa0bb8104e7e36d9cb8fdb79dac12dc/packages/tui/src/component/dialog-mcp.tsx) 的连接状态区分。直接复用项目现有的 React 按钮、原生对话框、图标和 PostgreSQL 步骤记录。未引入独立管理服务。

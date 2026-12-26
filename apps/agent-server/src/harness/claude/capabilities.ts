@@ -15,8 +15,7 @@ export function capabilityOptions(
     if (name === "Skill" && skills.length)
       return { tool: "skill" as const, name: selectedSkill(input) };
     if (external.search && name === "ToolSearch") return { tool: "search" as const };
-    if (external.names.includes(name))
-      return { tool: "mcp" as const, name: name.slice(5).replace("__", ".") };
+    if (external.names.includes(name)) return { tool: "mcp" as const, name };
   }
 
   const options: Pick<Options, "tools" | "skills" | "hooks" | "settingSources"> = {

@@ -186,6 +186,8 @@
 
 **决策**　[选择函数](../apps/control-plane/src/domain/scheduling.ts)按节点活跃数与数据库预留数的较大值计算容量占比，跳过满载节点，同分保留轮转顺序。数据库事务仍负责锁、预留及截止时间校验。Agent Server 的[注册表](../apps/agent-server/src/harness/registry.ts)按可信配置解析目标和技能，向 Runner 提供执行函数。只有显式空目标使用离线执行器，绑定失效时拒绝执行。
 
+**工具边界补充（2026-12-26）**　[工具组](../apps/agent-server/src/tools/definition.ts)提供可直接调用的实现。具体 Harness 承担注册、命名映射和调用元数据转换。MCP 桥接保留一次性许可校验，外部适配器不得仅依赖 SDK 的允许列表作为审批依据。[工具接入说明](../docs/capabilities.md#工具定义与-harness-注册)列出验证要求。
+
 **取舍**　允许单独调整排序或注入执行实现。数据库的并发语义、供应商工具注册与原生恢复格式仍需分别验证。维持已有进程和协议，无需引入动态插件加载。
 
 **验证**　[选择策略](../tests/unit/runtime-selection.test.ts)、[事务竞争](../apps/control-plane/src/infrastructure/postgres/leases.test.ts)、[执行适配器](../tests/unit/harness-boundary.test.ts)及[导入约束](../tests/unit/architecture.test.ts)分别覆盖各层职责。

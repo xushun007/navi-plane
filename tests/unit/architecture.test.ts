@@ -68,3 +68,14 @@ it("keeps concrete harnesses behind the server registry", () => {
   const runner = readFileSync("apps/agent-server/src/execution/runner.ts", "utf8");
   expect(runner).not.toMatch(/@anthropic-ai|harness\/(claude|fake)\/|bootstrap\/config/);
 });
+
+it("keeps tool definitions and MCP discovery independent of Claude registration", () => {
+  const root = "apps/agent-server/src";
+  const files = globSync(`${root}/{tools,capabilities}/**/*.ts`);
+  expect(files.length).toBeGreaterThan(0);
+  for (const file of files) {
+    expect(readFileSync(file, "utf8"), file).not.toMatch(
+      /@anthropic-ai\/claude-agent-sdk|claudecode\/toolUseId|mcp__|from ["'][^"']*harness\//,
+    );
+  }
+});
