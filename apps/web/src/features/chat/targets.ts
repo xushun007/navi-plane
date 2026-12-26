@@ -1,6 +1,13 @@
-import { type Capabilities, defaultHarness, type Target } from "@navi/protocol/public";
+import {
+  builtinPolicy,
+  type Capabilities,
+  defaultHarness,
+  type Target,
+} from "@navi/protocol/public";
 
-export type Option = NonNullable<Target>;
+export type Option = NonNullable<Target> & {
+  personalSkills?: Capabilities["personalSkills"];
+};
 export function targets(config: Capabilities): Option[] {
   const defaults = config.defaults ?? (config.target ? [config.target] : []);
   return [...defaults, ...(config.agents ?? [])];
@@ -82,15 +89,12 @@ export function fields(options: Option[], current: Option) {
 
 // Match the run-specific built-ins in the Claude adapter. Older targets omit agent metadata.
 export function boundTools(target: Option, history: boolean, project: boolean) {
-  const { agent } = target;
-  const shell = target.sandbox || agent?.tools.includes("bash");
+  const policy = builtinPolicy(target, history, project);
   const tools: string[] = [];
-  if (!agent || agent.tools.includes("save_file")) {
-    if (project) tools.push("list_files", "read_file", "edit_file");
-    else tools.push("save_file");
-  }
-  if (shell) tools.push("bash");
-  if (history && (!agent || shell)) tools.push("review_run");
+  if (policy.project) tools.push("list_files", "read_file", "edit_file");
+  if (policy.file) tools.push("save_file");
+  if (policy.bash) tools.push("bash");
+  if (policy.review) tools.push("review_run");
   return tools;
 }
 
@@ -116,10 +120,15 @@ export function effectiveTarget(
 ): Option {
   if (!target.agent && personal?.length) {
     const bound = target.extensions?.skills ?? [];
-    const extra = personal
-      .map((r) => r.profile)
-      .filter((s) => !bound.some((b) => b.name === s.name));
-    target = { ...target, extensions: { ...target.extensions, skills: [...bound, ...extra] } };
+    const extra = personal.filter(
+      ({ profile }) =>
+        !bound.some((b) => b.name === profile.name) && !disabled?.includes(profile.version),
+    );
+    target = {
+      ...target,
+      personalSkills: extra,
+      extensions: { ...target.extensions, skills: [...bound, ...extra.map((r) => r.profile)] },
+    };
   }
   const profile = target.agent ?? target.extensions;
   if (!disabled?.length || !profile?.skills) return target;

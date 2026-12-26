@@ -72,6 +72,23 @@ export const target = modelTarget.extend({ agent: agentProfile.optional() }).nul
 const agentTarget = modelTarget.extend({ agent: agentProfile });
 export type AgentTarget = z.infer<typeof agentTarget>;
 export type Target = z.infer<typeof target>;
+
+// Both the catalog and execution derive eligibility from their own trusted configuration.
+export function builtinPolicy(
+  config: { sandbox?: boolean; agent?: Pick<z.infer<typeof agentProfile>, "tools"> },
+  history: boolean,
+  project: boolean,
+) {
+  const { agent } = config;
+  const save = !agent || agent.tools.includes("save_file");
+  const bash = !!config.sandbox || !!agent?.tools.includes("bash");
+  return {
+    file: save && !project,
+    project: save && project,
+    bash,
+    review: history && (!agent || bash),
+  };
+}
 function sameExtensions(a?: z.infer<typeof extensions>, b?: z.infer<typeof extensions>) {
   return (
     a?.skills?.length === b?.skills?.length &&
@@ -153,7 +170,7 @@ const local = localSource
   .omit({ content: true, assets: true })
   .extend({ commit: skillProfile.shape.version, profile: skillProfile });
 export const skillRevision = z.union([remote, local]);
-const recordFields = { id: z.uuid(), active: z.boolean() };
+const recordFields = { id: z.uuid(), active: z.boolean(), hasAssets: z.boolean().optional() };
 export const skillPreview = z.union([
   remote.extend({ content: manifest, assets: skillAssets.optional() }),
   local.extend({ content: manifest, assets: skillAssets.optional() }),

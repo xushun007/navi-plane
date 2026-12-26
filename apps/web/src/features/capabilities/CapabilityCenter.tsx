@@ -1,10 +1,18 @@
-import type { Capabilities } from "@navi/protocol/public";
+import { type Capabilities, defaultHarness } from "@navi/protocol/public";
 import { Blocks, RefreshCw, X } from "lucide-react";
 import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../../shared/api/api";
 import { Button } from "../../shared/ui/Button";
-import { agentName, boundTools, type Option, summary, targets } from "../chat/targets";
+import {
+  agentName,
+  boundTools,
+  effectiveTarget,
+  harness,
+  type Option,
+  summary,
+  targets,
+} from "../chat/targets";
 import { Activity } from "./Activity";
 import { McpService } from "./McpService";
 import { PersonalSkills } from "./PersonalSkills";
@@ -13,6 +21,10 @@ import "./center.css";
 
 const tabs = ["技能", "MCP 服务", "内置工具", "运行记录"];
 const tools: Record<string, string> = {
+  TodoWrite: "记录与更新本轮任务计划。",
+  ToolSearch: "按需查找 MCP 工具。调用时仍按各工具的确认策略执行。",
+  Skill: "按需加载已启用的绑定技能。",
+  read_asset: "仅在本轮手动选中含资源的个人技能时，读取该技能包内的资源。",
   save_file: "生成可下载文件。成功完成任务后发布。",
   list_files: "列出当前选中的项目版本中的文件。",
   read_file: "读取选中项目的文件内容。",
@@ -102,9 +114,21 @@ function Catalog({
       </>
     );
   const names = new Set([...boundTools(target, true, false), ...boundTools(target, true, true)]);
+  if (harness(target) === defaultHarness) {
+    names.add("TodoWrite");
+    if (profile?.mcp?.some((s) => s.toolSearch)) names.add("ToolSearch");
+    if (profile?.skills?.some((s) => !config.disabledSkills?.includes(s.version)))
+      names.add("Skill");
+    const effective = effectiveTarget(target, config.disabledSkills, config.personalSkills);
+    if (effective.personalSkills?.some((r) => r.hasAssets)) names.add("read_asset");
+  }
   return (
     <>
-      <p>当前配置 · {summary(target)}。项目工具仅在选中项目时可用。</p>
+      <p>
+        当前配置 · {summary(target)}
+        {names.has("save_file") && "。选中项目后，项目工具将替代文件生成工具"}
+        {names.has("review_run") && "。本会话有已结束的任务后可回顾历史"}。
+      </p>
       {names.size ? (
         [...names].map((name) => (
           <article key={name}>

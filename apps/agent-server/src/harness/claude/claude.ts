@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { CanUseTool, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import type { AgentEvent, Execution } from "@navi/protocol/internal";
-import { artifact, type SteerInput, type Step } from "@navi/protocol/public";
+import { artifact, builtinPolicy, type SteerInput, type Step } from "@navi/protocol/public";
 import type { DocumentPart } from "../../attachments/extract.ts";
 import type { Provider } from "../../bootstrap/config.ts";
 import { openMcp } from "../../capabilities/mcp.ts";
@@ -150,31 +150,28 @@ async function* runAttempt(
       type: "step",
       step: { id: randomUUID(), tool: "skill", name: loaded.profile.name, status: "success" },
     };
-  const canSave = !provider.agent || provider.agent.tools.includes("save_file");
+  const policy = builtinPolicy(provider, !!input.history?.total, !!input.projectSource);
 
   const autonomous = provider.githubSessions?.includes(input.sessionId) ?? false;
   const changes = new Map<string, ShellChanges>();
-  const shell =
-    provider.sandbox || provider.agent?.tools.includes("bash")
-      ? bashTools(
-          cwd,
-          documents,
-          abortController.signal,
-          input.text,
-          autonomous,
-          downloads.received,
-          changes,
-          cloud,
-        )
-      : null;
+  const shell = policy.bash
+    ? bashTools(
+        cwd,
+        documents,
+        abortController.signal,
+        input.text,
+        autonomous,
+        downloads.received,
+        changes,
+        cloud,
+      )
+    : null;
   const project =
-    canSave && input.projectSource
+    policy.project && input.projectSource
       ? projectTools(input.projectSource, abortController.signal)
       : null;
-  const storage =
-    canSave && !project ? fileTool(abortController.signal, shell ? cwd : undefined) : null;
-  const review =
-    input.history?.total && (!provider.agent || shell) ? reviewTools(input.history) : null;
+  const storage = policy.file ? fileTool(abortController.signal, shell ? cwd : undefined) : null;
+  const review = policy.review && input.history ? reviewTools(input.history) : null;
   const { servers, names } = registerTools([
     ...Object.values(external.servers),
     ...(imported?.assets ? [assetTools(imported.assets)] : []),

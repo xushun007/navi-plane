@@ -42,6 +42,9 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       if (!bundle) throw new Error("Expected package");
       expect((await readRevision(actor, bundle.id))?.assets?.[0].content).toBe("private");
       const snapshot = await store.createSession(actor, target);
+      expect(snapshot.personalSkills?.[0].hasAssets).toBe(true);
+      expect(session.personalSkills?.[0].hasAssets).toBe(false);
+      expect(snapshot.personalSkills?.[0]).not.toHaveProperty("assets");
       expect(
         (await invocation(actor, session.personalSkills, "/sample", target, []))?.assets,
       ).toBeUndefined();

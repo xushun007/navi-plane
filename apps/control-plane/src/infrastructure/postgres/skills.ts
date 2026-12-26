@@ -11,7 +11,7 @@ import type { z } from "zod";
 import { db } from "./database.ts";
 
 const owner = (actor: Principal) => sql`tenant_id=${actor.tenantId} AND owner_id=${actor.ownerId}`;
-const record = sql`revision||jsonb_build_object('id',id,'active',active)`;
+const record = sql`revision||jsonb_build_object('id',id,'active',active,'hasAssets',assets IS NOT NULL)`;
 
 // Pin public metadata in the same statement that creates the session. The
 // immutable body stays in one owner-scoped row across upgrades and rollbacks.

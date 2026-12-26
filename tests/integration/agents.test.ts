@@ -325,6 +325,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         ).toBe(422);
         const installed = await sendSkill("install", install);
         expect(installed.statusCode).toBe(200);
+        expect(installed.json()).toMatchObject({ hasAssets: true });
         expect(installed.body).not.toContain("Verify locally");
         const invoke = run.parse(
           (
@@ -342,6 +343,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         expect(requests.at(-1)).toContain("Verify locally");
         const packageRequests = requests.filter((r) => r.includes("package-regression"));
         expect(packageRequests[0]).toContain("references/check.md");
+        expect(packageRequests[0]).toContain("mcp__skills__read_asset");
         expect(packageRequests[0]).not.toContain("bundle secret reference");
         expect(packageRequests.at(-1)).toContain("bundle secret reference");
         expect((await app.inject("/v1/skills")).body).not.toContain("bundle secret reference");
@@ -372,6 +374,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
           await execute(lease, app.log);
           const disabledRequest = requests.find((r) => r.includes("disabled-check"));
           expect(disabledRequest).toContain("mcp__sample__lookup");
+          expect(disabledRequest).not.toContain("mcp__skills__read_asset");
           expect(disabledRequest).not.toMatch(/优先检查数据丢失|评审变更或技术方案|"name":"Skill"/);
         } finally {
           expect((await toggle(true)).statusCode).toBe(200);
