@@ -11,7 +11,15 @@ import {
   reserveSandbox,
   resource,
 } from "../../infrastructure/postgres/sandbox.ts";
-import { candidatesFor, headers } from "../scheduling/registry.ts";
+import { candidatesFor, headers, probe } from "../scheduling/registry.ts";
+
+async function manager(request: SandboxRequest) {
+  const { sandboxScope, target, action } = request;
+  if (!sandboxScope) return (await candidatesFor(target))[0];
+  if (action === "resume")
+    return (await candidatesFor(target)).find((node) => node.sandboxScope === sandboxScope);
+  return (await probe()).find((node) => node?.sandboxScope === sandboxScope);
+}
 
 async function invoke(request: SandboxRequest, endpoint: string) {
   const response = await fetch(`${endpoint}/sandbox`, {
@@ -26,7 +34,11 @@ async function invoke(request: SandboxRequest, endpoint: string) {
     throw Error("Sandbox request failed");
   }
   const info = sandboxInfo.parse(await response.json());
-  if (info.id !== request.id) throw new Error("Unexpected sandbox identity");
+  if (
+    info.id !== request.id ||
+    (request.sandboxScope && info.sandboxScope !== request.sandboxScope)
+  )
+    throw new Error("Unexpected sandbox identity");
   return info;
 }
 
@@ -36,12 +48,15 @@ export async function inspectSandbox(actor: Principal, sessionId: string) {
   const { saved, target, busy, now, writer } = row;
   if (!saved || saved.state === "released" || busy)
     return resource(saved, now, busy, false, !busy && !!writer);
-  const [node] = await candidatesFor(target);
-  const info =
-    node &&
-    (await invoke({ sessionId, target, id: saved.id, action: "inspect" }, node.endpoint).catch(
-      () => undefined,
-    ));
+  const request: SandboxRequest = {
+    sessionId,
+    target,
+    id: saved.id,
+    action: "inspect",
+    sandboxScope: saved.sandboxScope,
+  };
+  const node = await manager(request);
+  const info = node && (await invoke(request, node.endpoint).catch(() => undefined));
   if (!info || !matchesPending(saved, info)) return resource(saved, now, busy, true, !!writer);
   const updated = await confirmSandbox(sessionId, saved, info, false, undefined, writer);
   if (updated) return updated;
@@ -58,7 +73,7 @@ export async function manageSandbox(
   const claim = await reserveSandbox(sessionId, manual);
   if (typeof claim === "number") return claim;
   const { saved, token, request } = claim;
-  const [node] = await candidatesFor(request.target);
+  const node = await manager(request);
   if (!node) {
     await abandonSandbox(sessionId, token);
     return 503;

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { parseEnv } from "node:util";
+import type { SandboxRequest } from "@navi/protocol/internal";
 import {
   type AgentTarget,
   agentProfile,
@@ -14,7 +15,12 @@ import { z } from "zod";
 import { type McpBinding, mcpDefinitions } from "../capabilities/mcp.ts";
 import { type SkillBinding, skillLoader } from "../capabilities/skills.ts";
 import { rates } from "../harness/claude/usage.ts";
-import { type E2BConfig, parseSandbox, sandboxEnvironment } from "../sandbox/config.ts";
+import {
+  type E2BConfig,
+  parseSandbox,
+  sandboxEnvironment,
+  sandboxScope,
+} from "../sandbox/config.ts";
 
 const reasoningEffort = z.enum(["low", "medium", "high", "xhigh", "max"]);
 
@@ -224,16 +230,25 @@ export function loadRegistry(env: NodeJS.ProcessEnv = environment()) {
     });
     providers.set(policy.ref, { ...selected, agent, githubSessions, ...bindings });
   }
+  function resolve(requested: NonNullable<Target>) {
+    const active = providers.get(requested.ref);
+    const declared = requested.agent
+      ? agents.find((a) => a.ref === requested.ref)
+      : legacy?.ref === requested.ref
+        ? legacy
+        : target;
+    return active && declared && matchesTarget(requested, declared) ? active : null;
+  }
+  const scope = cloud && sandboxScope(cloud);
   return {
     capabilities: { target, agents, ...(legacy && { continuations: [legacy] }) },
-    resolve(requested: NonNullable<Target>) {
-      const active = providers.get(requested.ref);
-      const declared = requested.agent
-        ? agents.find((a) => a.ref === requested.ref)
-        : legacy?.ref === requested.ref
-          ? legacy
-          : target;
-      return active && declared && matchesTarget(requested, declared) ? active : null;
+    resolve,
+    sandboxScope: scope,
+    resolveSandbox(request: SandboxRequest) {
+      if (!request.target.cloud) return;
+      if (request.sandboxScope && request.sandboxScope !== scope) return;
+      if (request.sandboxScope && request.action !== "resume") return cloud;
+      return resolve(request.target)?.cloud;
     },
   };
 }

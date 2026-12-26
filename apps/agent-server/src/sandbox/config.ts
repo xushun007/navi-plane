@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { defaultSandboxRetentionSeconds } from "@navi/protocol/internal";
 import { z } from "zod";
 import { type AgenticFS, parseStorage } from "./agenticfs.ts";
@@ -36,6 +37,13 @@ const config = z.object({
 });
 
 export type E2BConfig = z.infer<typeof config> & { agenticFS?: AgenticFS };
+
+// Internal routing only. An unrelated account can report "not found" for a live guest.
+export function sandboxScope(config: E2BConfig) {
+  return createHmac("sha256", config.apiKey)
+    .update(JSON.stringify(["e2b-v1", config.apiUrl, config.domain]))
+    .digest("hex");
+}
 
 // An override must never redirect credentials loaded from a different source.
 export function sandboxEnvironment(file: NodeJS.ProcessEnv, processEnv: NodeJS.ProcessEnv) {

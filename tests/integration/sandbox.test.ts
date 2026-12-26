@@ -18,7 +18,11 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       { tenantId, ownerId: "other" },
       { tenantId: randomUUID(), ownerId: "owner" },
     ].map((actor, i) => ({ ...actor, username: `sandbox${i}`, password: randomUUID() }));
+    const sandboxScope = "c".repeat(64);
+    let advertisedScope = sandboxScope;
+    let retired = false;
     const info = {
+      sandboxScope,
       id: `sbx-${randomUUID()}`,
       state: "running" as const,
       cpu: 2,
@@ -51,7 +55,14 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       if (noNode) return res.writeHead(503).end();
       if (req.url === "/capabilities")
         return res.end(
-          JSON.stringify({ target, executionProtocol, runtimeId, capacity: 4, active: 0 }),
+          JSON.stringify({
+            target: retired ? null : target,
+            sandboxScope: advertisedScope,
+            executionProtocol,
+            runtimeId,
+            capacity: 4,
+            active: 0,
+          }),
         );
       let raw = "";
       for await (const chunk of req) raw += chunk;
@@ -86,7 +97,9 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         );
       }
       if (req.url !== "/sandbox") return res.writeHead(404).end();
-      const { action } = sandboxRequest.parse(body);
+      const request = sandboxRequest.parse(body);
+      const { action } = request;
+      if (retired && request.sandboxScope !== sandboxScope) return res.writeHead(403).end();
       actions.push(action);
       if (wrongState) return res.end(JSON.stringify({ ...info, state }));
       if (disconnect) return req.socket.destroy();
@@ -97,7 +110,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       }
       if (action === "resume") state = "running";
       if (action === "destroy") state = "released";
-      return res.end(JSON.stringify({ ...info, state }));
+      return res.end(JSON.stringify({ ...info, state, retentionSeconds: retired ? 86400 : 7200 }));
     });
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
@@ -158,7 +171,14 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       }
       expect((await call("destroy", 0, "stale")).statusCode).toBe(409);
       expect(actions).toEqual([]);
+      // An unscoped legacy row needs an exact match before it can be upgraded.
+      await sql`UPDATE sessions SET sandbox=sandbox-'sandboxScope' WHERE id=${session.id}`;
+      retired = true;
+      expect((await call()).json().state).toBe("unknown");
+      expect(actions).toEqual([]);
+      retired = false;
       const initial = (await call()).json();
+      expect((await readSandbox(users[0], session.id))?.saved?.sandboxScope).toBe(sandboxScope);
       expect(initial).toMatchObject({ id: info.id, state: "running", busy: false });
       expect(initial.estimatedCny).toBeCloseTo(0.312, 2);
       const snapshot = await readSandbox(users[0], session.id);
@@ -241,15 +261,36 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       state = "running";
       await execute(await start(), app.log);
       const priorActions = actions.length;
+      const { candidatesFor, agentCapabilities } = await import(
+        "../../apps/control-plane/src/modules/scheduling/registry.ts"
+      );
+      expect(await agentCapabilities()).not.toHaveProperty("sandboxScope");
+      expect((await readSandbox(users[0], session.id))?.saved?.sandboxScope).toBe(sandboxScope);
+      // Even an identical target cannot authorize another provider account.
+      advertisedScope = "d".repeat(64);
+      expect((await call()).json().state).toBe("unknown");
+      expect((await call("destroy")).statusCode).toBe(503);
+      advertisedScope = sandboxScope;
+      retired = true;
+      expect(await candidatesFor(target)).toEqual([]);
+      for (const i of [1, 2]) expect((await call("destroy", i)).statusCode).toBe(404);
+      expect(actions).toHaveLength(priorActions);
+      const inspected = (await call()).json();
+      expect(inspected).toMatchObject({ state: "running", retentionSeconds: 7200 });
+      expect(inspected).not.toHaveProperty("sandboxScope");
+      expect(actions.at(-1)).toBe("inspect");
       await age(1900);
       await Promise.all([sweepSandboxes(), sweepSandboxes()]);
       expect(actions.at(-1)).toBe("pause");
       expect((await call()).json().state).toBe("paused");
+      expect((await call("resume")).statusCode).toBe(503);
+      expect(actions.slice(priorActions)).not.toContain("resume");
       await age(7201);
       await Promise.all([sweepSandboxes(), sweepSandboxes()]);
       expect(actions.slice(priorActions).filter((a) => a === "destroy")).toHaveLength(1);
       expect((await call()).json().state).toBe("released");
       expect(await reserveSandbox(session.id)).toBe(404);
+      retired = false;
       const last = await start();
       expect((await store.loadInput(last))?.sandboxId).toBeUndefined();
       await store.finish(last, "INTERRUPTED");
