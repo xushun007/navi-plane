@@ -100,6 +100,9 @@ export function cloudSession(
         if (active >= config.maxConcurrent) throw new SandboxFailure("capacity");
         active++;
         // Let creation settle even on cancellation so any allocated guest can be released.
+        // Until a first mount is bound, even a lost create response can leave
+        // an instance with access to the session's persistent directory.
+        unconfirmed = !!config.agenticFS && !!binding && !boundId;
         try {
           guest = await create(config, binding && { ...binding, id: boundId });
         } catch (error) {
@@ -117,13 +120,13 @@ export function cloudSession(
           ...common,
           user: "root",
         });
-        unconfirmed = false;
         if (init.exitCode !== 0) throw new SandboxFailure(phase);
         signal.throwIfAborted();
         if (binding && guest.info) {
           binding.report(guest.info);
           boundId = guest.info.id;
         }
+        unconfirmed = false;
       }
       phase = "execute";
       signal.throwIfAborted();

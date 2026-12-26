@@ -226,3 +226,28 @@ it("prevents a second command and successful publication after losing a bound co
     await session.close();
   }
 });
+
+it("blocks publication and retries after losing the first shared mount response", async () => {
+  const create = vi.fn(async () => {
+    throw Error("connection lost");
+  });
+  const agenticFS = {
+    accessPoint: "test:/",
+    role: "test",
+    vpcId: "test",
+    securityGroupId: "test",
+    vSwitchId: "test",
+  };
+  const session = cloudSession({ ...config, agenticFS }, new AbortController().signal, create, {
+    sessionId: crypto.randomUUID(),
+    report: vi.fn(),
+  });
+  try {
+    await expect(session.run("write", state, [])).rejects.toMatchObject({ reason: "create" });
+    expect(() => session.assertSettled()).toThrow();
+    await expect(session.run("next", state, [])).rejects.toMatchObject({ reason: "execute" });
+    expect(create).toHaveBeenCalledTimes(1);
+  } finally {
+    await session.close();
+  }
+});

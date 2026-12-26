@@ -107,6 +107,9 @@ export async function createE2B(config: E2BConfig, binding?: Binding): Promise<G
       remember(config, binding.sessionId, sandbox);
       return adapter(sandbox, { ...current, state: "running" }, true, config);
     }
+    // A late release observation for this ID must never unlock a replacement
+    // that already mounts the same files but has not reported its ID yet.
+    if (config.agenticFS) throw new SandboxFailure("create");
     binding.report(current);
   }
   if (config.agenticFS && !binding) throw new SandboxFailure("create");
