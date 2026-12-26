@@ -32,12 +32,23 @@ export function registerPreview(app: FastifyInstance) {
     const { target, saved } = row;
     if (!saved || saved.state === "released") return { state: "idle" };
     if (saved.state === "paused") return { state: "paused" };
+    if (!saved.sandboxScope) return { state: "unavailable" };
     const valid = async () => {
       const binding = (await readSandbox(actor, sessionId))?.saved;
-      return binding?.id === saved.id && binding.state === "running";
+      return (
+        binding?.id === saved.id &&
+        binding.sandboxScope === saved.sandboxScope &&
+        binding.state === "running"
+      );
     };
-    const lookup = { sessionId, id: saved.id, target, ...request };
-    for (const node of await candidatesFor(target)) {
+    const lookup = {
+      sessionId,
+      id: saved.id,
+      sandboxScope: saved.sandboxScope,
+      target,
+      ...request,
+    };
+    for (const node of await candidatesFor(target, saved.sandboxScope)) {
       try {
         const res = await fetch(`${node.endpoint}/preview`, {
           method: "POST",

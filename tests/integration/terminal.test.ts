@@ -36,7 +36,10 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       ref: "a".repeat(64),
       cloud: { allowInternet: false },
     };
+    const sandboxScope = "c".repeat(64);
+    let advertisedScope = sandboxScope;
     const sandbox = {
+      sandboxScope,
       id: `sbx-${randomUUID()}`,
       state: "running",
       idleSeconds: 1800,
@@ -54,6 +57,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
     let serviceCalls = 0;
     let failStop = false;
     let remote = "running";
+    const previews: string[] = [];
     const actions: string[] = [];
     const server = createServer(async (req, res) => {
       if (req.url === "/sandbox" && req.headers.authorization === `Bearer ${token}`) {
@@ -65,11 +69,18 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         return res.end(
           JSON.stringify({
             id: sandbox.id,
+            sandboxScope,
             state: remote,
             idleSeconds: 1800,
             retentionSeconds: 604800,
           }),
         );
+      }
+      if (req.url === "/preview" && req.headers.authorization === `Bearer ${token}`) {
+        let raw = "";
+        for await (const chunk of req) raw += chunk;
+        previews.push(JSON.parse(raw).sandboxScope);
+        return res.end(JSON.stringify({ state: "unavailable" }));
       }
       if (req.url === "/services" && req.headers.authorization === `Bearer ${token}`) {
         serviceCalls++;
@@ -82,6 +93,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         JSON.stringify({
           target: unavailable ? { ...target, ref: "b".repeat(64) } : target,
           executionProtocol,
+          sandboxScope: advertisedScope,
           runtimeId,
           capacity: 4,
           active: 0,
@@ -130,6 +142,10 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
     vi.stubEnv("AGENT_URLS", `http://127.0.0.1:${addr.port}`);
     vi.stubEnv("LOG_LEVEL", "silent");
     vi.stubEnv("NAVI_USERS", JSON.stringify(users));
+    vi.stubEnv("NAVI_PREVIEW", "1");
+    vi.doMock("../../apps/control-plane/src/http/preview-gateway.ts", () => ({
+      previewGateway: () => ({ gateway: { listen: async () => {}, close: async () => {} } }),
+    }));
     const { app } = await import("../../apps/control-plane/src/http/app.ts");
     const store = await import("../../apps/control-plane/src/storage.ts");
     const {
@@ -185,13 +201,24 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       unavailable = true;
       await connect().wait("error");
       unavailable = false;
+      advertisedScope = "d".repeat(64);
+      await connect().wait("error");
+      advertisedScope = sandboxScope;
       expect(opens).toHaveLength(0);
       const before = await workspace();
       if (!before) throw Error("Missing workspace");
       const client = connect();
       await client.wait("ready");
       expect(opens).toEqual([
-        { type: "open", sessionId: id, id: sandbox.id, target, workspaceVersion, workCheckpoint },
+        {
+          type: "open",
+          sandboxScope,
+          sessionId: id,
+          id: sandbox.id,
+          target,
+          workspaceVersion,
+          workCheckpoint,
+        },
       ]);
       await connect().wait("error");
       expect(await submit()).toBe("SESSION_BUSY");
@@ -309,6 +336,23 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       expect((await service(1, stop)).statusCode).toBe(404);
       expect((await service(0, { ...stop, id: "replacement" })).statusCode).toBe(409);
       expect((await service(0, { ...stop, command: "echo invalid" })).statusCode).toBe(400);
+      advertisedScope = "d".repeat(64);
+      const preview = () =>
+        app.inject({
+          method: "POST",
+          url: `/v1/sessions/${id}/preview`,
+          headers: { authorization: authorization(0), origin, host: new URL(origin).host },
+          payload: { port: 5173 },
+        });
+      expect((await preview()).json()).toEqual({ state: "unavailable" });
+      expect(previews).toEqual([]);
+      expect((await service(0, stop)).statusCode).toBe(503);
+      expect((await service(0, { action: "list", id: sandbox.id })).json()).toEqual({
+        state: "unavailable",
+      });
+      advertisedScope = sandboxScope;
+      await preview();
+      expect(previews).toEqual([sandboxScope]);
       expect(serviceCalls).toBe(0);
       expect((await service(0, stop)).json()).toEqual({ state: "stopped" });
       expect((await readSandbox(owner, id))?.busy).toBe(false);
@@ -336,6 +380,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       await app.close();
       await store.closeStore();
       await sql.end();
+      vi.doUnmock("../../apps/control-plane/src/http/preview-gateway.ts");
       vi.unstubAllEnvs();
     }
   },

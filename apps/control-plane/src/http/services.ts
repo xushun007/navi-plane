@@ -3,7 +3,13 @@ import { serviceAction, serviceReply } from "@navi/protocol/public";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { candidatesFor, headers } from "../modules/scheduling/registry.ts";
-import { deferInspection, readSandbox, reserveTerminal, updateTerminal } from "../storage.ts";
+import {
+  abandonSandbox,
+  deferInspection,
+  readSandbox,
+  reserveTerminal,
+  updateTerminal,
+} from "../storage.ts";
 
 async function invoke(endpoint: string, request: ServiceRequest) {
   const res = await fetch(`${endpoint}/services`, {
@@ -29,10 +35,13 @@ export function registerServices(app: FastifyInstance) {
     if (!row) return reply.code(404).send();
     if (row.saved?.state !== "running" || row.saved.id !== command.id)
       return reply.code(409).send();
-    const nodes = await candidatesFor(row.target);
+    const sandboxScope = row.saved.sandboxScope;
+    if (!sandboxScope) return reply.code(503).send();
+    const nodes = await candidatesFor(row.target, sandboxScope);
     if (command.action === "list" || command.action === "logs") {
       const request = {
         sessionId,
+        sandboxScope,
         id: command.id,
         command,
         target: row.target,
@@ -50,10 +59,15 @@ export function registerServices(app: FastifyInstance) {
     // A lost service reply preserves the writer until guest release.
     const claim = await reserveTerminal(req.principal, sessionId, command.id);
     if (typeof claim === "number") return reply.code(claim).send();
+    if (claim.request.sandboxScope !== sandboxScope) {
+      await abandonSandbox(sessionId, claim.token);
+      return reply.code(409).send();
+    }
     if (!(await updateTerminal(claim, { type: "service" }))) return reply.code(409).send();
     const { id, target, workCheckpoint, workspaceVersion } = claim.request;
     const result = await invoke(node.endpoint, {
       command,
+      sandboxScope: claim.request.sandboxScope,
       id,
       sessionId,
       target,

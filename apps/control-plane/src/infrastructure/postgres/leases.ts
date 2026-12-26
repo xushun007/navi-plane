@@ -21,7 +21,8 @@ export async function dispatch(lease: Lease, nodes: NodeInfo[]) {
   return db.transaction(async (tx) => {
     // Reserve before exposing a reusable guest or a persistent mount to the agent.
     // Acquire Session before Run and before the global capacity lock.
-    const [guest] = await tx.execute(sql`SELECT s.id FROM sessions s
+    const [guest] =
+      await tx.execute(sql`SELECT s.id,s.sandbox->>'state' AS state,s.sandbox->>'sandboxScope' AS scope FROM sessions s
       JOIN runs r ON r."sessionId"=s.id WHERE r.id=${lease.id}
       AND (s.sandbox->>'state' IN ('running','paused') OR s.target->'cloud'->>'storage'='agenticfs')
       FOR UPDATE OF s`);
@@ -31,7 +32,15 @@ export async function dispatch(lease: Lease, nodes: NodeInfo[]) {
       active: number;
     }>(sql`SELECT "runtimeId", count(*)::int AS active
       FROM runs WHERE status='RUNNING' AND dispatched GROUP BY "runtimeId"`);
-    const selected = selectRuntime(nodes, new Map(load.map((row) => [row.runtimeId, row.active])));
+    // Check the authoritative binding under the Session lock before granting a writer.
+    const eligible =
+      guest?.state === "running" || guest?.state === "paused"
+        ? nodes.filter((node) => !!node.sandboxScope && node.sandboxScope === guest.scope)
+        : nodes;
+    const selected = selectRuntime(
+      eligible,
+      new Map(load.map((row) => [row.runtimeId, row.active])),
+    );
     // Check after reservation contention. A slot appearing after the deadline
     // must not revive an expired queue entry or interrupt an authorized run.
     const expired =

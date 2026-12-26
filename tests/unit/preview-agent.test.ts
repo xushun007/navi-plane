@@ -17,6 +17,7 @@ const config: E2BConfig = {
   allowInternet: false,
 };
 const request = previewLookup.parse({
+  sandboxScope: "a".repeat(64),
   sessionId: "8d085457-aea4-4a94-92ba-01e51a384f26",
   id: "sb-unit",
   target: { model: "model", ref: "a".repeat(64), sandbox: true, cloud: { allowInternet: false } },

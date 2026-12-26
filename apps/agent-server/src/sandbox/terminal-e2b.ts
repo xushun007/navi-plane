@@ -58,7 +58,7 @@ export function verifyWork(
 }
 
 export const openTerminal: TerminalProvider = async (request: TerminalOpen, output, signal) => {
-  const config = loadRegistry().resolve(request.target)?.cloud;
+  const config = loadRegistry().resolveBound(request);
   if (!config) throw new Error("Target unavailable");
   const work = await openWorkState({ ...request, action: "list" }, { allowEmpty: true });
   if (!work) throw new WorkConflict();

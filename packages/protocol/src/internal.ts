@@ -99,6 +99,7 @@ export const execution = prompt
     history: recoveryHistory.optional(),
     runId: z.uuid().optional(),
     runtimeId: z.uuid().optional(),
+    sandboxScope,
     sandboxId: sandboxAction.shape.id.optional(),
     sessionId: z.uuid(),
     target,
@@ -138,7 +139,7 @@ export const agentEvent = z.discriminatedUnion("type", [
 ]);
 export type AgentEvent = z.infer<typeof agentEvent>;
 
-export const executionProtocol = "workspace-v1-sandbox-scope";
+export const executionProtocol = "workspace-v1-bound-sandbox";
 export const runtimeHealth = capabilities.extend({
   skillPackages: z.literal(true).optional(),
   sandboxScope,
@@ -175,8 +176,9 @@ export const workspaceReply = z.discriminatedUnion("action", [
 export type WorkspaceReply = z.infer<typeof workspaceReply>;
 
 export const terminalOpen = sandboxRequest
-  .omit({ action: true, sandboxScope: true })
+  .omit({ action: true })
   .extend({
+    sandboxScope: sandboxScope.unwrap(),
     type: z.literal("open"),
     workspaceVersion: z.uuid().nullable(),
     workCheckpoint: z.uuid().nullable(),
@@ -190,7 +192,8 @@ export const terminalEvent = z.discriminatedUnion("type", [
 export type TerminalEvent = z.infer<typeof terminalEvent>;
 
 export const previewLookup = sandboxRequest
-  .omit({ action: true, sandboxScope: true })
+  .omit({ action: true })
+  .extend({ sandboxScope: sandboxScope.unwrap() })
   .extend(previewRequest.shape)
   .strict();
 export type PreviewLookup = z.infer<typeof previewLookup>;

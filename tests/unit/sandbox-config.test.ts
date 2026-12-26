@@ -220,9 +220,12 @@ it("keeps cleanup independent of the model but fences credentials, endpoints and
     expect(replacement.resolveSandbox({ ...request, action })).toEqual(parseSandbox(cloud));
   expect(replacement.resolveSandbox({ ...request, action: "resume" })).toBeUndefined();
   expect(replacement.resolveSandbox({ ...request, sandboxScope: undefined })).toBeUndefined();
-  expect(original.resolveSandbox({ ...request, sandboxScope: undefined })).toEqual(
-    parseSandbox(cloud),
-  );
+  expect(original.resolveBound(request)).toEqual(parseSandbox(cloud));
+  expect(original.resolveBound({ ...request, sandboxScope: undefined })).toBeUndefined();
+  expect(original.resolveSandbox({ ...request, sandboxScope: undefined })).toBeUndefined();
+  expect(
+    original.resolveSandbox({ ...request, action: "inspect", sandboxScope: undefined }),
+  ).toEqual(parseSandbox(cloud));
   expect(original.resolveSandbox({ ...request, action: "resume" })).toEqual(parseSandbox(cloud));
   for (const change of [
     { SANDBOX_API_KEY: "other" },
@@ -231,5 +234,6 @@ it("keeps cleanup independent of the model but fences credentials, endpoints and
   ]) {
     const other = loadRegistry({ ...local, ...cloud, ...change });
     expect(other.resolveSandbox(request)).toBeUndefined();
+    expect(other.resolveBound(request)).toBeUndefined();
   }
 });
