@@ -48,19 +48,29 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       return child;
     }
     function launchAgent(timeout: string) {
-      return start("agent-server", { AGENT_PORT: agent.port, AGENT_DRAIN_MS: timeout });
+      return start("agent-server", {
+        AGENT_PORT: agent.port,
+        AGENT_CAPACITY: "1",
+        AGENT_DRAIN_MS: timeout,
+      });
     }
     async function health() {
       const res = await fetch(`${endpoint}/capabilities`, { headers });
       if (!res.ok) throw new Error("Agent unavailable");
       return runtimeHealth.parse(await res.json());
     }
-    async function execute(runtimeId: string) {
+    async function execute(runtimeId: string, reason: string, runId: string = crypto.randomUUID()) {
+      const dispatchId = crypto.randomUUID();
+
       const response = await fetch(`${endpoint}/execute`, {
         method: "POST",
-        headers: { ...headers, "Content-Type": "application/json" },
+        headers: {
+          ...headers,
+          "x-navi-dispatch-id": dispatchId,
+          "Content-Type": "application/json",
+        },
         body: JSON.stringify({
-          runId: crypto.randomUUID(),
+          runId,
           sessionId: crypto.randomUUID(),
           runtimeId,
           target: null,
@@ -69,7 +79,17 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
           text: "hello",
         }),
       });
-      await response.body?.cancel();
+      if (reason === "duplicate") {
+        expect(await response.text()).toBe("");
+        return response.status;
+      }
+      expect(await response.json()).toEqual({
+        type: "not_started",
+        reason,
+        runtimeId,
+        runId,
+        dispatchId,
+      });
       return response.status;
     }
     async function submit() {
@@ -106,10 +126,12 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       const original = await health();
       const accepted = await submit();
       await streaming(accepted, original.runtimeId);
+      expect(await execute(original.runtimeId, "duplicate", (await accepted()).id)).toBe(409);
+      expect(await execute(original.runtimeId, "capacity")).toBe(429);
       first.kill("SIGTERM");
       await expect.poll(runtimes, { interval: 40 }).toMatchObject([{ healthy: false }]);
       expect((await fetch(`${endpoint}/capabilities`, { headers })).status).toBe(503);
-      expect(await execute(original.runtimeId)).toBe(503);
+      expect(await execute(original.runtimeId, "draining")).toBe(503);
       const queued = await submit();
       await wait(300);
       expect(await queued()).toMatchObject({ status: "RUNNING", runtimeId: null });
@@ -122,7 +144,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       await expect.poll(runtimes, { timeout: 10000 }).toMatchObject([{ healthy: true }]);
       const restarted = await health();
       expect(restarted.runtimeId).not.toBe(original.runtimeId);
-      expect(await execute(original.runtimeId)).toBe(409);
+      expect(await execute(original.runtimeId, "replaced")).toBe(409);
       await streaming(queued, restarted.runtimeId);
       second.kill("SIGTERM");
       await expect

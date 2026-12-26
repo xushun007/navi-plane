@@ -26,7 +26,7 @@ function turn(status: string, text: string, answer = "") {
   };
 }
 
-async function setup(page: Page, last: ReturnType<typeof turn>) {
+async function setup(page: Page, last: ReturnType<typeof turn> & { failure?: string }) {
   const sessionId = crypto.randomUUID();
   const history = [turn("INTERRUPTED", "第一轮", "之前的回复"), last];
   const posts: unknown[] = [];
@@ -159,4 +159,12 @@ test("retries an unconfirmed continuation with the same key and precondition", a
   expect(keys).toHaveLength(3);
   expect(keys[0]).toBeTruthy();
   expect(new Set(keys).size).toBe(1);
+});
+
+test("shows confirmed pre-execution rejection without replaying on reload", async ({ page }) => {
+  const { posts } = await setup(page, { ...turn("FAILED", "请处理"), failure: "not_started" });
+  await page.reload();
+  await expect(page.getByText(/本次没有开始执行/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "重新编辑" })).toBeVisible();
+  expect(posts).toEqual([]);
 });

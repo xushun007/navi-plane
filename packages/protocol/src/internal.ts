@@ -70,6 +70,16 @@ export const sandboxRequest = sandboxAction.extend({
   action: z.enum(["inspect", "pause", "resume", "destroy"]),
 });
 export type SandboxRequest = z.infer<typeof sandboxRequest>;
+export const dispatchHeader = "x-navi-dispatch-id";
+export const rejectionStatus = { draining: 503, capacity: 429, replaced: 409 } as const;
+export const dispatchRejection = z.strictObject({
+  type: z.literal("not_started"),
+  reason: z.enum(["draining", "capacity", "replaced"]),
+  runId: z.uuid(),
+  runtimeId: z.uuid(),
+  dispatchId: z.uuid(),
+});
+
 export const execution = prompt
   .extend({
     disabledSkills: capabilities.shape.disabledSkills,

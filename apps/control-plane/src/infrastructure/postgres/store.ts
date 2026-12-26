@@ -227,6 +227,23 @@ export async function dispatch(lease: Lease, nodes: NodeInfo[]) {
     return selected;
   });
 }
+// Only a matching pre-execution receipt can end a dispatched Run without
+// quarantining its guest. Lock Session before Run, like successful publication.
+export async function rejectDispatch(lease: Lease, runtimeId: string) {
+  return db.transaction(async (tx) => {
+    const [session] =
+      await tx.execute(sql`SELECT s.id FROM sessions s JOIN runs r ON s.id=r."sessionId"
+      WHERE r.id=${lease.id} FOR UPDATE OF s`);
+    if (!session) return false;
+    const [rejected] = await tx.execute(sql`UPDATE runs SET status='FAILED',failure='not_started',
+      finished=${now},sequence=sequence+1 WHERE ${writable(lease)} AND dispatched AND "runtimeId"=${runtimeId} RETURNING id`);
+    if (!rejected) return false;
+    await tx.execute(sql`UPDATE sessions SET sandbox_writer=NULL
+      WHERE id=${session.id} AND sandbox_writer=${lease.id}`);
+    return true;
+  });
+}
+
 export async function renew(lease: Lease) {
   const rows = await db.execute(
     sql`UPDATE runs SET lease_until=${deadline} WHERE ${writable(lease)} RETURNING id`,
