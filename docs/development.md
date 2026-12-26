@@ -54,6 +54,22 @@ docker compose logs -f control agent agent-b
 
 备份或迁移时先等待执行结束，停止应用写入，再一起保留数据库、文件目录和 SDK 数据。单独恢复数据库可以读取历史消息，但可能无法续接 SDK 会话。两种启动方式默认使用各自的存储。会话、文件和 SDK 历史以明文保存在本机，仅适用于受信任的单用户环境。
 
+### 数据库迁移版本
+
+控制面启动时先获取 PostgreSQL 事务级 advisory lock，再核对 `navi_schema_migrations`。空库和未记录版本的兼容 Workspace v1 库首次运行 [001.sql](../apps/control-plane/src/infrastructure/postgres/migrations/001.sql)，保留原有兼容检查、数据升级和隔离记录转换。仍使用内联产物的库需先完成下节的离线转换。升级前备份并停止旧控制面，旧版本不会检查迁移记录。
+
+在 [迁移目录](../apps/control-plane/src/infrastructure/postgres/migrations/) 按序追加 `002.sql`、`003.sql` 等文件。使用 UTF-8 和 LF 换行。已应用脚本保持原样，包括注释。迁移由启动事务统一提交，不在文件内写事务控制语句，也不使用需要在事务外执行的命令。多个控制面同时启动时，后到者取得锁后读取最新版本并跳过已完成脚本。
+
+核对数据库已应用的版本和时间可运行以下只读查询。
+
+```sql
+SELECT version, checksum, applied_at
+FROM navi_schema_migrations
+ORDER BY version
+```
+
+若历史缺号、校验值不匹配或数据库版本高于部署包，启动会失败。先核对部署包和备份，恢复原脚本，不要手工改写版本记录。待执行脚本失败会回滚整批变更。已在其他环境应用的脚本应通过后续版本修正。程序不自动降级，回退时应同时恢复相互匹配的程序、数据库和工作区备份。
+
 ### 转换仍含 run_files.data 的工作区 v1 数据库
 
 控制面拒绝直接打开仍含内联文件的数据库。已采用工作区 v1 的环境，先停止写入，确认没有 RUNNING 任务，备份并恢复到独立数据库副本。检查可用磁盘空间，保留原库和工作卷。更早的会话结构参见[升级与恢复](workspace.md#升级与恢复)。

@@ -86,11 +86,11 @@
 - 验证: 40443ff，12 项单测、9 项集成测试、9 项浏览器及 API 测试通过。6 个同键并发首发仅生成 1 个 Session、1 个 Run，模型模拟端仅收到 1 次请求。已覆盖响应丢失、手动重试、刷新及附件校验。
 
 ### LP-008 schema 迁移无版本追踪
-- 状态: OPEN
+- 状态: FIXED
 - 位置: `apps/control-plane/src/store.ts`（启动迁移）、`001–017.sql`
 - 问题: 启动时重放全部 SQL，虽有事务 advisory lock 防止同时执行，但无版本和校验记录；历史脚本重复执行，结构演进与部署排障依赖手工维护幂等性。
 - 验收: 引入 drizzle-kit（或等效）带版本表的迁移机制，现有 schema 可基线化；覆盖空库、已有数据升级、重复启动及多实例启动。
-- 验证: `f5fe3f9` 静态复核仍为循环执行 SQL，无迁移版本表；串行启动锁已存在，不能再表述为无并发保护。
+- 验证: 2026-12-26，提交 `fix(postgres): version and verify schema migrations on startup`，见 ADR-012。隔离 PostgreSQL 的 schema-migrations.test.ts 五项通过，覆盖空库、并发、重复启动、保留已有数据、校验历史及失败回滚。完整数据库集成测试 51 项通过。
 
 ### LP-009 日志无关联 ID 且丢弃错误详情
 - 状态: FIXED
