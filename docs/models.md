@@ -1,6 +1,6 @@
 # 模型接入与费用
 
-[项目首页](../README.md) · [文档导航](README.md)
+[项目首页](../README.md) · [文档导航](README.md) · [网关评估与验收](model-gateway.md)
 
 在项目根目录创建 `.env`，可参考 [.env.example](../.env.example)。以下参数由 Agent Server 读取。示例使用 [DeepSeek 的 Anthropic Messages 兼容接口](https://api-docs.deepseek.com/zh-cn/guides/anthropic_api/)。
 
