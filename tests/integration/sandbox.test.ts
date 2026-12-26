@@ -42,8 +42,12 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       unblock = done;
     });
     let offline = false;
+    let noNode = false;
+    let wrongState = false;
+    let lost = false;
     const server = createServer(async (req, res) => {
       if (req.headers.authorization !== `Bearer ${token}`) return res.writeHead(403).end();
+      if (req.url === "/capabilities" && noNode) return res.writeHead(503).end();
       if (req.url === "/capabilities")
         return res.end(
           JSON.stringify({ target, executionProtocol, runtimeId, capacity: 4, active: 0 }),
@@ -64,6 +68,8 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       const { action } = sandboxRequest.parse(body);
       actions.push(action);
       if (offline) return res.writeHead(503).end();
+      if (lost) return res.destroy();
+      if (wrongState) return res.end(JSON.stringify({ ...info, state }));
       if (action === "pause") {
         await held;
         state = "paused";
@@ -83,9 +89,8 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
     vi.stubEnv("LOG_LEVEL", "silent");
     const { app } = await import("../../apps/control-plane/src/http/app.ts");
     const store = await import("../../apps/control-plane/src/infrastructure/postgres/store.ts");
-    const { recordSandbox, reserveSandbox, confirmSandbox, readSandbox } = await import(
-      "../../apps/control-plane/src/infrastructure/postgres/sandbox.ts"
-    );
+    const { recordSandbox, reserveSandbox, confirmSandbox, readSandbox, reserveTerminal } =
+      await import("../../apps/control-plane/src/infrastructure/postgres/sandbox.ts");
     const { sweepSandboxes } = await import(
       "../../apps/control-plane/src/modules/sandboxes/lifecycle.ts"
     );
@@ -167,16 +172,52 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       expect((await call("destroy")).statusCode).toBe(409);
       await execute(resumed, app.log);
       expect(ids).toEqual([undefined, info.id]);
+      const protectedSession = async () => {
+        expect(await submit()).toBe("SESSION_BUSY");
+        expect(await reserveTerminal(users[0], session.id)).toBe(409);
+        expect((await call()).json()).toMatchObject({ state: "unknown", busy: true });
+      };
+      const review = async () => {
+        await sql`UPDATE sessions SET sandbox_due=now()-interval '1 second' WHERE id=${session.id}`;
+        await Promise.all([sweepSandboxes(), sweepSandboxes()]);
+      };
+      noNode = true;
+      expect((await call("pause")).statusCode).toBe(503);
+      expect((await readSandbox(users[0], session.id))?.busy).toBe(false);
+      noNode = false;
       offline = true;
       expect((await call()).json().state).toBe("unknown");
       expect((await call("pause")).statusCode).toBe(503);
       offline = false;
+      await protectedSession();
+      const mutations = actions.filter((a) => a !== "inspect");
+      await review();
+      await protectedSession();
+      expect(actions.at(-1)).toBe("inspect");
+      state = "paused"; // the provider completed its earlier request after the 503
+      await review();
+      expect(actions.filter((a) => a !== "inspect")).toEqual(mutations);
+      expect((await call()).json()).toMatchObject({ state: "paused", busy: false });
+      wrongState = true;
+      expect((await call("resume")).statusCode).toBe(503);
+      wrongState = false;
+      await protectedSession();
+      state = "running";
+      await review();
+      expect((await call()).json()).toMatchObject({ state: "running", busy: false });
       await age(1900);
       await Promise.all([sweepSandboxes(), sweepSandboxes()]);
       expect(actions.at(-1)).toBe("pause");
       expect((await call()).json().state).toBe("paused");
       await age(7201);
+      lost = true;
       await Promise.all([sweepSandboxes(), sweepSandboxes()]);
+      lost = false;
+      await protectedSession();
+      await review();
+      await protectedSession();
+      state = "released";
+      await review();
       expect(actions.filter((a) => a === "destroy")).toHaveLength(1);
       expect((await call()).json().state).toBe("released");
       expect(await reserveSandbox(session.id)).toBe(404);

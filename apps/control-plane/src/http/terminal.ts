@@ -6,6 +6,8 @@ import WebSocket from "ws";
 import { z } from "zod";
 import {
   abandonSandbox,
+  dispatchSandbox,
+  quarantineSandbox,
   reserveTerminal,
   type TerminalClaim,
   updateTerminal,
@@ -62,7 +64,9 @@ async function relay(client: WebSocket, claim: TerminalClaim, endpoint: string) 
   agent.once("open", async () => {
     if (closing || client.readyState !== WebSocket.OPEN) return agent.terminate();
     const now = performance.now();
-    const ok = await updateTerminal(claim, { type: "renew" }).catch(() => false);
+    const ok = await dispatchSandbox(claim.request.sessionId, claim.token, "terminal").catch(
+      () => false,
+    );
     if (agent.readyState !== WebSocket.OPEN) return;
     if (!ok || performance.now() - now > 10000) return stop("LEASE_LOST");
     if (closing || client.readyState !== WebSocket.OPEN) return agent.terminate();
@@ -112,6 +116,7 @@ async function relay(client: WebSocket, claim: TerminalClaim, endpoint: string) 
     })) {
       if (binary || !Buffer.isBuffer(raw)) return stop("TERMINAL_PROTOCOL");
       const frame = terminalEvent.parse(JSON.parse(raw.toString()));
+      if (frame.type === "error" && frame.code === "TERMINAL_STOP_UNKNOWN") return stop(frame.code);
       if (frame.type === "saved") return stop("TERMINAL_PROTOCOL");
       if (frame.type === "checkpoint" || frame.type === "closed") {
         if (!(await updateTerminal(claim, frame))) return stop("LEASE_LOST");
@@ -137,8 +142,9 @@ async function relay(client: WebSocket, claim: TerminalClaim, endpoint: string) 
     clearInterval(heartbeat);
     client.off("close", detach);
     agent.close();
-    // If a PTY might still exist, let the lease expire on unknown outcomes.
-    if (!started) await abandonSandbox(claim.request.sessionId, claim.token);
+    // Never clear the exclusion fence without a confirmed remote exit.
+    if (started) await quarantineSandbox(claim.request.sessionId, claim.token);
+    else await updateTerminal(claim, { type: "closed" });
   }
 }
 

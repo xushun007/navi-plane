@@ -82,3 +82,16 @@ test("polls only while open and never creates an instance from the resource pane
   expect(reads()).toBe(before);
   expect(posts).toHaveLength(0);
 });
+
+test("keeps uncertain guests isolated and requires confirmation to destroy", async ({ page }) => {
+  const { panel, posts } = await visit(page, { ...guest, busy: true, state: "unknown" });
+  await expect(panel.getByText(/会话已暂停写入/)).toBeVisible();
+  await expect(panel.getByRole("button", { name: /打开终端|休眠|唤醒/ })).toHaveCount(0);
+  await panel.getByRole("button", { name: "销毁" }).click();
+  await panel.getByRole("button", { name: "取消" }).click();
+  expect(posts).toHaveLength(0);
+  await panel.getByRole("button", { name: "销毁" }).click();
+  await panel.getByRole("button", { name: "确认销毁" }).click();
+  await expect(panel.getByText("已释放")).toBeVisible();
+  expect(posts).toEqual([{ action: "destroy", id: guest.id }]);
+});

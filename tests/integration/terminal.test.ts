@@ -51,8 +51,26 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
     const checkpoints: string[] = [];
     let unavailable = false;
     let failSave = false;
+    let failStop = false;
+    let remote = "running";
+    const actions: string[] = [];
     let serviceCalls = 0;
-    const server = createServer((req, res) => {
+    const server = createServer(async (req, res) => {
+      if (req.url === "/sandbox" && req.headers.authorization === `Bearer ${token}`) {
+        let raw = "";
+        for await (const chunk of req) raw += chunk;
+        const { action } = JSON.parse(raw);
+        actions.push(action);
+        if (action === "destroy") remote = "released";
+        return res.end(
+          JSON.stringify({
+            id: sandbox.id,
+            state: remote,
+            idleSeconds: 1800,
+            retentionSeconds: 604800,
+          }),
+        );
+      }
       if (req.url === "/services" && req.headers.authorization === `Bearer ${token}`) {
         serviceCalls++;
         if (serviceCalls === 1) return res.end(JSON.stringify({ state: "stopped" }));
@@ -85,6 +103,11 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
             );
           }
           if (frame.type === "resize") return;
+          if (failStop && frame.type === "close") {
+            socket.send(JSON.stringify({ type: "error", code: "TERMINAL_STOP_UNKNOWN" }));
+            socket.send(JSON.stringify({ type: "closed" })); // contradictory late frame
+            return socket.close();
+          }
           if (failSave)
             return socket.send(JSON.stringify({ type: "error", code: "CHECKPOINT_FAILED" }));
           const checkpoint = randomUUID();
@@ -110,6 +133,9 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
     const store = await import("../../apps/control-plane/src/infrastructure/postgres/store.ts");
     const { reserveSandbox, readSandbox, reserveTerminal, updateTerminal, dueSandboxes } =
       await import("../../apps/control-plane/src/infrastructure/postgres/sandbox.ts");
+    const { sweepSandboxes, manageSandbox } = await import(
+      "../../apps/control-plane/src/modules/sandboxes/lifecycle.ts"
+    );
     const origin = await app.listen({ host: "127.0.0.1", port: 0 });
     const { id } = await store.createSession(owner, target);
     const workspaceVersion = randomUUID();
@@ -198,27 +224,75 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       await illegal.wait("error");
       expect(illegal.events.at(-1)).toEqual({ type: "error", code: "TERMINAL_PROTOCOL" });
       await vi.waitFor(async () => expect((await readSandbox(owner, id))?.busy).toBe(false));
+      const due = () =>
+        sql`UPDATE sessions SET sandbox_due=now()-interval '1 second' WHERE id=${id}`;
+      const restore = async () => {
+        expect((await readSandbox(owner, id))?.saved?.state).toBe("released");
+        remote = "running";
+        await sql`UPDATE sessions SET sandbox=${sql.json(sandbox)} WHERE id=${id}`;
+      };
+      const blocked = async () => {
+        expect(await submit()).toBe("SESSION_BUSY");
+        expect(await reserveTerminal(owner, id)).toBe(409);
+        expect((await workspace())?.running).toBe(true);
+        expect(
+          await reserveSandbox(id, { actor: owner, command: { id: sandbox.id, action: "pause" } }),
+        ).toBe(409);
+      };
       const stale = connect();
       await stale.wait("ready");
-      await expire();
-      const claim = await reserveTerminal(owner, id);
-      if (typeof claim === "number") throw Error("Could not claim");
+      await due();
+      await blocked();
       const previous = await workspace();
       stale.socket.send(JSON.stringify({ type: "save" }));
       await stale.wait("error");
       expect(stale.events.at(-1)).toEqual({ type: "error", code: "LEASE_LOST" });
       expect(await workspace()).toEqual(previous);
+      await vi.waitFor(async () => expect((await readSandbox(owner, id))?.uncertain).toBe(true));
+      remote = "released";
+      await due();
+      await sweepSandboxes();
+      await restore();
+      const claim = await reserveTerminal(owner, id);
+      if (typeof claim === "number") throw Error("Could not claim");
       expect(await updateTerminal(claim, { type: "renew" })).toBe(true);
       expect(await updateTerminal(claim, { type: "closed" })).toBe(true);
       expect(await updateTerminal(claim, { type: "renew" })).toBe(false);
-      // A lost upstream must not immediately admit another writer. The lease
-      // outlives the internal PTY watchdog and then expires automatically.
+      failStop = true;
+      const failed = connect();
+      await failed.wait("ready");
+      failed.socket.send(JSON.stringify({ type: "close" }));
+      await failed.wait("error");
+      expect(failed.events.at(-1)).toEqual({ type: "error", code: "TERMINAL_STOP_UNKNOWN" });
+      await blocked();
+      await due();
+      await sweepSandboxes();
+      await blocked();
+      expect(actions.at(-1)).toBe("inspect");
+      const destroy = { action: "destroy" as const, id: sandbox.id };
+      expect(await manageSandbox(id, { actor: users[1], command: destroy })).toBe(404);
+      expect(await manageSandbox(id, { actor: owner, command: { ...destroy, id: "other" } })).toBe(
+        409,
+      );
+      expect(await manageSandbox(id, { actor: owner, command: destroy })).toMatchObject({
+        state: "released",
+      });
+      await restore();
+      failStop = false;
       const interrupted = connect();
       await interrupted.wait("ready");
       for (const agent of ws.clients) agent.terminate();
       await interrupted.wait("error");
-      expect(await submit()).toBe("SESSION_BUSY");
-      await expire();
+      await blocked();
+      remote = "paused";
+      await due();
+      await sweepSandboxes();
+      await blocked();
+      remote = "released";
+      await due();
+      await sweepSandboxes();
+      expect(actions.filter((action) => action === "destroy")).toHaveLength(1);
+      await restore();
       const submitted = await submit();
       if (!submitted || typeof submitted === "string") throw Error("Run admission failed");
       await connect().wait("error");

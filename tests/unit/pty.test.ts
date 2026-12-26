@@ -9,7 +9,12 @@ import {
   type TerminalProvider,
   terminalSession,
 } from "../../apps/agent-server/src/sandbox/terminal.ts";
-import { verifyWork, WorkConflict } from "../../apps/agent-server/src/sandbox/terminal-e2b.ts";
+import {
+  TerminalStartUnknown,
+  verifyWork,
+  WorkConflict,
+  waitForExit,
+} from "../../apps/agent-server/src/sandbox/terminal-e2b.ts";
 import {
   openWorkState,
   prepareWorkspace,
@@ -179,4 +184,63 @@ it("expires idle terminals despite renewals and saves before notifying the contr
     { type: "closed" },
   ]);
   expect(pty.stop).toHaveBeenCalledOnce();
+});
+
+it.each(["kill refused", "kill deadline exceeded"])(
+  "does not authorize release or checkpoint when %s",
+  async (reason) => {
+    const pty = fixture();
+    pty.stop.mockRejectedValueOnce(Error(reason));
+    expect(await exchange(async () => pty, [request, { type: "close" }])).toEqual([
+      { type: "ready" },
+      { type: "error", code: "TERMINAL_STOP_UNKNOWN" },
+    ]);
+    expect(pty.checkpoint).not.toHaveBeenCalled();
+  },
+);
+
+it("treats a disconnected wait as unconfirmed unless the process exit is observed", async () => {
+  const gone = async () => {
+    throw Error("lost wait");
+  };
+  await expect(waitForExit({ wait: gone })).rejects.toThrow("lost wait");
+  await expect(waitForExit({ wait: gone, exitCode: 137 })).resolves.toBeUndefined();
+  const pty = fixture();
+  pty.wait = gone;
+  pty.stop.mockRejectedValueOnce(Error("lost upstream"));
+  const result = await exchange(async () => pty, [request]);
+  expect(result.map((event) => event.type)).not.toContain("closed");
+  expect(result.at(-1)).toEqual({ type: "error", code: "TERMINAL_STOP_UNKNOWN" });
+  expect(pty.checkpoint).not.toHaveBeenCalled();
+});
+
+it("never releases on an indeterminate PTY start", async () => {
+  expect(
+    await exchange(async () => {
+      throw new TerminalStartUnknown();
+    }, [request]),
+  ).toEqual([{ type: "error", code: "TERMINAL_STOP_UNKNOWN" }]);
+});
+
+it("checkpoints on a confirmed natural exit before authorizing release", async () => {
+  const pty = fixture();
+  pty.wait = async () => {};
+  expect(await exchange(async () => pty, [request])).toEqual([
+    { type: "ready" },
+    { type: "checkpoint", checkpoint: expect.any(String) },
+    { type: "closed" },
+  ]);
+  expect(pty.stop).not.toHaveBeenCalled();
+});
+
+it("does not treat an acknowledged kill or an expired wait as proof of exit", async () => {
+  vi.useFakeTimers();
+  try {
+    const hung = waitForExit({ wait: () => new Promise<void>(() => {}) }, true);
+    const check = expect(hung).rejects.toThrow("PTY exit unconfirmed");
+    await vi.advanceTimersByTimeAsync(10000);
+    await check;
+  } finally {
+    vi.useRealTimers();
+  }
 });

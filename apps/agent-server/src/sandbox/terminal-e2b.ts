@@ -7,6 +7,33 @@ import type { TerminalProvider } from "./terminal.ts";
 import { captureCommand, decodeSnapshot } from "./transfer.ts";
 
 export class WorkConflict extends Error {}
+export class TerminalStartUnknown extends Error {}
+
+// A successful sendSignal only acknowledges delivery. The SDK fills exitCode
+// from an end event, including a non-zero exit after SIGKILL.
+export async function waitForExit(
+  handle: {
+    wait(): Promise<unknown>;
+    readonly exitCode?: number;
+  },
+  stopping = false,
+) {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    if (!stopping) await handle.wait();
+    else
+      await Promise.race([
+        handle.wait(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(Error("PTY exit unconfirmed")), 10000).unref();
+        }),
+      ]);
+  } catch (error) {
+    if (handle.exitCode === undefined) throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 // A terminal attaches to the live guest. Never restore an old snapshot over it
 // or silently replace editor changes that have yet to reach the guest.
@@ -43,16 +70,20 @@ export const openTerminal: TerminalProvider = async (request: TerminalOpen, outp
   };
   verifyWork(work.state, await capture());
   signal.throwIfAborted();
-  const handle = await sandbox.pty.create({
-    user: "user",
-    cwd: "/work",
-    cols: 80,
-    rows: 24,
-    onData: output,
-    timeoutMs: 0,
-    requestTimeoutMs: 15000,
-    envs: { ...packageEnvironment(config), HISTFILE: "/dev/null" },
-  });
+  const handle = await sandbox.pty
+    .create({
+      user: "user",
+      cwd: "/work",
+      cols: 80,
+      rows: 24,
+      onData: output,
+      timeoutMs: 0,
+      requestTimeoutMs: 15000,
+      envs: { ...packageEnvironment(config), HISTFILE: "/dev/null" },
+    })
+    .catch(() => {
+      throw new TerminalStartUnknown();
+    });
   const options = { requestTimeoutMs: 10000, signal };
   return {
     idleSeconds: config.idleSeconds,
@@ -63,10 +94,11 @@ export const openTerminal: TerminalProvider = async (request: TerminalOpen, outp
       Object.assign(work.state, await capture());
       return work.save();
     },
-    wait: () => handle.wait(),
+    wait: () => waitForExit(handle),
     async stop() {
       try {
         await sandbox.pty.kill(handle.pid, { requestTimeoutMs: 10000 });
+        await waitForExit(handle, true);
       } finally {
         await handle.disconnect();
       }
