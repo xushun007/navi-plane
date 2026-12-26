@@ -26,7 +26,13 @@ function turn(status: string, text: string, answer = "") {
   };
 }
 
-async function setup(page: Page, last: ReturnType<typeof turn> & { failure?: string }) {
+async function setup(
+  page: Page,
+  last: ReturnType<typeof turn> & {
+    failure?: string;
+    origin?: { source: string; eventId: string };
+  },
+) {
   const sessionId = crypto.randomUUID();
   const history = [turn("INTERRUPTED", "第一轮", "之前的回复"), last];
   const posts: unknown[] = [];
@@ -166,5 +172,22 @@ test("shows confirmed pre-execution rejection without replaying on reload", asyn
   await page.reload();
   await expect(page.getByText(/本次没有开始执行/)).toBeVisible();
   await expect(page.getByRole("button", { name: "重新编辑" })).toBeVisible();
+  expect(posts).toEqual([]);
+});
+
+test("identifies external input separately from the message after reload", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 780 });
+  const origin = { source: "code-review", eventId: "a".repeat(128) };
+  const { posts } = await setup(page, {
+    ...turn("SUCCEEDED", "Review this change", "Done"),
+    origin,
+  });
+  await page.reload();
+  const last = page.locator(".user").last();
+  await expect(last.locator(".event-origin")).toHaveText(
+    `HTTP 事件 · ${origin.source} · ${origin.eventId}`,
+  );
+  await expect(last.locator(".content")).toHaveText("Review this change");
+  expect(await last.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
   expect(posts).toEqual([]);
 });

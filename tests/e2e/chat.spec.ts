@@ -45,3 +45,13 @@ test("deduplicates a request and rejects overlapping writes", async ({ request }
   expect(await conflict.json()).toEqual({ code: "KEY_CONFLICT" });
   expect(await (await request.get(url)).json()).toHaveLength(1);
 });
+
+test("rejects inbound automation in anonymous local mode", async ({ request }) => {
+  const me = await (await request.get("/v1/me")).json();
+  test.skip(me.tenantId !== "local", "Only applies to anonymous mode");
+  const response = await request.post("/v1/events", {
+    data: { source: "local", eventId: crypto.randomUUID(), ref: null, text: "hello" },
+  });
+  expect(response.status()).toBe(403);
+  expect(await response.json()).toEqual({ code: "AUTH_REQUIRED" });
+});

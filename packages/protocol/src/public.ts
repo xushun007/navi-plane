@@ -160,7 +160,23 @@ export const steeringItem = steerInput.extend({
   created: z.number().nonnegative(),
 });
 export type SteeringItem = z.infer<typeof steeringItem>;
+export const eventOrigin = z.strictObject({
+  source: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/),
+  eventId: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/),
+});
+const eventMessage = eventOrigin.extend({ text: steerInput.shape.text });
+export const httpEvent = z.union([
+  eventMessage.extend({
+    ref: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .nullable(),
+  }),
+  eventMessage.extend({ sessionId: z.uuid().toLowerCase() }),
+]);
+export type HttpEvent = z.infer<typeof httpEvent>;
 export const run = z.object({
+  origin: eventOrigin.nullish(),
   workChanges: z.boolean().optional(),
   steering: z.array(steeringItem).default([]),
   plan: plan.default([]),

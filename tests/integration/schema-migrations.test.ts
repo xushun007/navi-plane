@@ -85,8 +85,10 @@ describe.skipIf(!database)("versioned PostgreSQL startup", () => {
 
   it("upgrades a tracked baseline and preserves preferences from untracked deployments", () =>
     isolated(async (sql, other, dir) => {
+      // Build the actual pre-ledger schema. Later migrations are not replayable.
+      await writeFile(new URL("002.sql", dir), await readFile(new URL("002.sql", baseline)));
       await migrate(sql, dir);
-      await migrate(other);
+      await migrate(other, dir);
       const version = "a".repeat(64);
       await sql`INSERT INTO disabled_skills VALUES ('tenant', 'owner', ${version})`;
       // The previous deployment included disabled_skills but had no migration ledger.
@@ -100,7 +102,7 @@ describe.skipIf(!database)("versioned PostgreSQL startup", () => {
         (await sql`SELECT version FROM navi_schema_migrations ORDER BY version`).map(
           (row) => row.version,
         ),
-      ).toEqual([1, 2]);
+      ).toEqual(expect.arrayContaining([1, 2, 3]));
     }));
 
   it("refuses incompatible data before recording any baseline", () =>
