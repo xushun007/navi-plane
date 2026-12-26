@@ -12,6 +12,7 @@
     "typecheck": "pnpm -r run typecheck && tsc --noEmit",
     "test": "vitest run tests/unit",
     "test:provider": "vitest run tests/provider/live.test.ts",
+    "test:gateway": "vitest run tests/gateway",
     "lint": "biome check .",
     "format": "biome format --write .",
     "e2e": "playwright test tests/e2e",

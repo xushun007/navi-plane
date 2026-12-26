@@ -2,7 +2,7 @@
 
 [模型配置](models.md) · [M08 发布验收](m08-acceptance.md) · [追踪](langfuse.md)
 
-2026-12-26 初筛。V1 保留 Claude Agent SDK 直连。建议先在独立环境验证 agentgateway 的显式透传，再根据协议兼容性与费用治理需求决定是否引入。未切换主服务路由，未将任何候选网关接入真实凭据。
+2026-12-26 在独立 worktree 验证了 agentgateway v1.8.1 显式透传，真实模型完成流式输出、SDK 续接和文件保存。V1 继续直连。网关仅用于显式启动的测试，费用治理和生产接入尚未验收。
 
 ## 选择依据
 
@@ -19,6 +19,31 @@ Navi Plane 的现有上游是 DeepSeek 的 Anthropic 兼容接口。SDK 向基�
 ## 已完成的基线
 
 在独立 worktree 使用已配置的真实 DeepSeek 端点运行 `NAVI_LIVE_PROVIDER=1 pnpm test:provider`。单次测试通过，用时 11.84 秒。[测试](../tests/provider/live.test.ts)要求首轮多个流式增量，次轮从 SDK 恢复上下文并将随机标记精确写入 code.txt。用时仅用于复现本轮验证，不作为延迟目标。另见[多实例与工具审批集成测试](../tests/integration/agents.test.ts)。
+
+## 复现实验
+
+使用[官方 v1.8.1 发布包](https://github.com/agentgateway/agentgateway/releases/tag/v1.8.1)，按平台核对发布摘要。本次 macOS arm64 二进制的 SHA-256 为 `90351959e1d9ebf8f78eec915ea15100ef1d90eac2cbae5bb764e55aba5ce945`。将已验证的 `agentgateway` 加入 PATH 或将 `AGENTGATEWAY_BIN` 指向其绝对路径。
+
+```sh
+# 仅使用本地模拟模型和 MCP，无需任何真实凭据
+pnpm test:gateway
+
+# 可选，先在可信的单用户环境注入 MODEL_NAME、MODEL_BASE_URL、MODEL_API_KEY 和原推理强度
+# 两条命令都会产生真实调用费用
+NAVI_LIVE_PROVIDER=1 NAVI_LIVE_GATEWAY=0 pnpm test:provider
+NAVI_LIVE_PROVIDER=1 NAVI_LIVE_GATEWAY=1 pnpm test:provider
+```
+
+[测试进程](../tests/gateway/agentgateway.ts)绑定 IPv4 回环地址和临时端口，只匹配携带随机测试密钥的 POST Messages 路径。真实上游仅接受 `https://opencode.ai/inference/anthropic` 和 `https://api.deepseek.com/anthropic`。保持路径前缀，改写 Host，移除 Authorization，替换 x-api-key。密钥通过子进程环境注入，禁用子进程日志输出。本机管理端口与环境变量仍须信任宿主机。该配置只用于临时测试。
+
+| 验证 | 结果 |
+| --- | --- |
+| [HTTP 与 SSE](../tests/gateway/transport.test.ts) | 请求正文、查询串、版本与 beta 头保留。首个事件在上游结束前到达，停止序列、缓存读写字段和错误事件原样返回。429、503、首字节前断开、流中断开和客户端取消均只观察到一次上游请求，取消后上游连接关闭。 |
+| [SDK 与 MCP](../tests/gateway/sdk.test.ts) | ToolSearch 后批准执行一次，拒绝和中断均零次。中断时直连和网关都可能向模型发送含 AbortError 的工具结果。 |
+| 工具成功后断流 | 第三次请求收到 message_start 后断开，两组 SDK 都发起第四次请求，复用相同的工具结果。模拟输入用量从 30 增至 40，输出均为 18。MCP 只调用一次，尚未验证真实账单。 |
+| 真实模型 | 通过 OpenCode 的 Anthropic 兼容端点访问 deepseek-v4.1-flash，网关组用时 12.30 秒。验证包含跨轮随机标记与 code.txt 内容校验。单次结果不能用于估算网关开销。 |
+
+下一步在隔离的 Agent Server 验证 Langfuse 按 Run 对账、并发预算与超额拒绝。显式透传保留的 usage 字段只能证明客户端可读，网关自身的计量和限额仍需独立验证。还需验证正文部分输出后 SDK 的恢复策略和工作区检查点。
 
 ## 网关准入
 

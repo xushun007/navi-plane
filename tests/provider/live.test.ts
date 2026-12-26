@@ -9,19 +9,25 @@ import {
 } from "../../apps/agent-server/src/bootstrap/config.ts";
 import { claude } from "../../apps/agent-server/src/harness/claude/claude.ts";
 import type { Publication } from "../../packages/protocol/src/internal.ts";
+import { gateway } from "../gateway/agentgateway.ts";
 
 it.skipIf(process.env.NAVI_LIVE_PROVIDER !== "1")(
   "streams, resumes and saves a synthetic file",
   async () => {
-    const provider = parseProvider(process.env);
-    if (!provider?.baseURL.startsWith("https://"))
+    const direct = parseProvider(process.env);
+    if (!direct?.baseURL.startsWith("https://"))
       throw new Error("Set MODEL_API_KEY, MODEL_NAME and an HTTPS MODEL_BASE_URL");
     const root = await mkdtemp(join(tmpdir(), "navi-provider-"));
     vi.stubEnv("NAVI_DATA_DIR", root);
     const marker = randomUUID();
     const sessionId = randomUUID();
     const controller = new AbortController();
+    let proxy: Awaited<ReturnType<typeof gateway>> | undefined;
     try {
+      if (process.env.NAVI_LIVE_GATEWAY === "1") {
+        proxy = await gateway(new URL(direct.baseURL), direct.key);
+      }
+      const provider = proxy ? { ...direct, baseURL: proxy.baseURL, key: proxy.key } : direct;
       const target = targetFor(provider);
       let prior: Publication | undefined;
       for (const text of [
@@ -70,6 +76,7 @@ it.skipIf(process.env.NAVI_LIVE_PROVIDER !== "1")(
       }
     } finally {
       controller.abort();
+      await proxy?.close();
       vi.unstubAllEnvs();
       await rm(root, { recursive: true, force: true });
     }
