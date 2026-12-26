@@ -2,7 +2,7 @@
 
 [模型配置](models.md) · [M08 发布验收](m08-acceptance.md) · [追踪](langfuse.md)
 
-2026-12-26 在独立 worktree 验证了 agentgateway v1.8.1 显式透传，真实模型完成流式输出、SDK 续接和文件保存。V1 继续直连。网关仅用于显式启动的测试，费用治理和生产接入尚未验收。
+2026-12-26 在独立 worktree 验证了 agentgateway v1.8.1 的 passthrough 和 detect 模式，真实模型完成流式输出、SDK 续接和文件保存。V1 继续直连。网关仅用于显式启动的测试，费用治理和生产接入尚未验收。
 
 ## 选择依据
 
@@ -29,9 +29,10 @@ Navi Plane 的现有上游是 DeepSeek 的 Anthropic 兼容接口。SDK 向基�
 pnpm test:gateway
 
 # 可选，先在可信的单用户环境注入 MODEL_NAME、MODEL_BASE_URL、MODEL_API_KEY 和原推理强度
-# 两条命令都会产生真实调用费用
+# 以下每条命令都会产生真实调用费用，按需选择
 NAVI_LIVE_PROVIDER=1 NAVI_LIVE_GATEWAY=0 pnpm test:provider
 NAVI_LIVE_PROVIDER=1 NAVI_LIVE_GATEWAY=1 pnpm test:provider
+NAVI_LIVE_PROVIDER=1 NAVI_LIVE_GATEWAY=detect pnpm test:provider
 ```
 
 [测试进程](../tests/gateway/agentgateway.ts)绑定 IPv4 回环地址和临时端口，只匹配携带随机测试密钥的 POST Messages 路径。真实上游仅接受 `https://opencode.ai/inference/anthropic` 和 `https://api.deepseek.com/anthropic`。保持路径前缀，改写 Host，移除 Authorization，替换 x-api-key。密钥通过子进程环境注入，禁用子进程日志输出。本机管理端口与环境变量仍须信任宿主机。该配置只用于临时测试。
@@ -41,9 +42,25 @@ NAVI_LIVE_PROVIDER=1 NAVI_LIVE_GATEWAY=1 pnpm test:provider
 | [HTTP 与 SSE](../tests/gateway/transport.test.ts) | 请求正文、查询串、版本与 beta 头保留。首个事件在上游结束前到达，停止序列、缓存读写字段和错误事件原样返回。429、503、首字节前断开、流中断开和客户端取消均只观察到一次上游请求，取消后上游连接关闭。 |
 | [SDK 与 MCP](../tests/gateway/sdk.test.ts) | ToolSearch 后批准执行一次，拒绝和中断均零次。中断时直连和网关都可能向模型发送含 AbortError 的工具结果。 |
 | 工具成功后断流 | 第三次请求收到 message_start 后断开，两组 SDK 都发起第四次请求，复用相同的工具结果。模拟输入用量从 30 增至 40，输出均为 18。MCP 只调用一次，尚未验证真实账单。 |
-| 真实模型 | 通过 OpenCode 的 Anthropic 兼容端点访问 deepseek-v4.1-flash，网关组用时 12.30 秒。验证包含跨轮随机标记与 code.txt 内容校验。单次结果不能用于估算网关开销。 |
+| 真实模型 | 通过 OpenCode 的 Anthropic 兼容端点访问 deepseek-v4.1-flash，passthrough 用时 12.30 秒，detect 用时 9.71 秒。验证包含跨轮随机标记与 code.txt 内容校验。单次结果不能用于估算网关开销。 |
 
-下一步在隔离的 Agent Server 验证 Langfuse 按 Run 对账、并发预算与超额拒绝。显式透传保留的 usage 字段只能证明客户端可读，网关自身的计量和限额仍需独立验证。还需验证正文部分输出后 SDK 的恢复策略和工作区检查点。
+## 治理验证与上线判断
+
+**暂不切换主服务。** 后续评估采用 detect。两种模式均保留了测试中的 Messages 正文和 SSE。passthrough 没有在网关预算表中记录用量，超额请求仍能通过。detect 可识别 Anthropic 用量并拦截后续请求，但允许并发超额。
+
+`pnpm test:gateway` 包含[治理回归](../tests/gateway/governance.test.ts)。测试使用真实网关、Claude Agent SDK 和 Langfuse SDK，模拟 Messages 上游与本地 OTLP 接收端。每个用例独占一个临时 SQLite 预算库，退出后清理。真实模型测试不启用预算库。未连接线上 Langfuse、业务数据库或供应商账单。
+
+- **凭据和限流**。复用网关原生 apiKey 认证和 localRateLimit。显式设置 `apiKey.mode: strict`，缺少或使用无效凭据均返回 401，无法访问上游。[1.8.1 默认模式](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/http/apikey.rs#L36-L46)允许缺少密钥的请求。按已认证的 `apiKey.name` 分桶，名称由配置提供。测试中所有请求均携带相同的自报用户头。Alice 并发发出四个请求，两个成功、两个返回 429，Bob 仍可访问。上游只收到替换后的服务凭据。此处验证单进程请求速率，未限制同时在途的请求数。
+- **预算持久化**。复用原生 Tokens 预算和 Block 策略。用户预算为 10 时，首次响应使用 12，随后返回 429。正常重启后仍拒绝，另一用户独立结算。两条请求同时进入、随后结算时，两条均成功，合计 24。预算表以凭据区分用户，实验未覆盖换钥、崩溃或跨节点共享。
+- **对账范围**。每个实验运行一个 Run，用 session.id 和 runId 筛选 Langfuse 导出的模型观察记录，再与 SDK 终态和独占预算库增量比较。网关按密钥累计，不能直接推导共享密钥下多个并发 Run 的用量。
+
+| 模拟场景 | SDK 总 Token | 网关记账 | Langfuse 导出 |
+| --- | ---: | ---: | ---: |
+| 工具调用与最终回答 | 30 | 30 | 30 |
+| 两次响应各带缓存读 5、写 2 | 44 | 44 | 44 |
+| 工具后收到 message_start 即断线，SDK 重试 | 40 | 30 | 30 |
+
+断流时，SDK 汇总包含未完成请求的 10 个输入 Token。Langfuse 对该次请求标记 incomplete，只有两个完整响应带用量。网关也只计入完整响应。不能据此确定上游实际收费。后续需用供应商账单对照，验证正文部分输出后的恢复、工作区检查点与跨实例并发。若必须保证费用上限，先验证支持调用前预留和结算的方案。
 
 ## 网关准入
 

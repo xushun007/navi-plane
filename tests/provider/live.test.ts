@@ -24,8 +24,15 @@ it.skipIf(process.env.NAVI_LIVE_PROVIDER !== "1")(
     const controller = new AbortController();
     let proxy: Awaited<ReturnType<typeof gateway>> | undefined;
     try {
-      if (process.env.NAVI_LIVE_GATEWAY === "1") {
-        proxy = await gateway(new URL(direct.baseURL), direct.key);
+      const mode = process.env.NAVI_LIVE_GATEWAY;
+      if (mode && !["0", "1", "detect"].includes(mode))
+        throw new Error("Unknown NAVI_LIVE_GATEWAY mode");
+      if (mode === "1" || mode === "detect") {
+        proxy = await gateway(
+          new URL(direct.baseURL),
+          direct.key,
+          mode === "1" ? "passthrough" : "detect",
+        );
       }
       const provider = proxy ? { ...direct, baseURL: proxy.baseURL, key: proxy.key } : direct;
       const target = targetFor(provider);

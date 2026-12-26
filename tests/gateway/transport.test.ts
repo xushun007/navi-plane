@@ -1,6 +1,6 @@
 import { createServer, type RequestListener } from "node:http";
 import { expect, it } from "vitest";
-import { gateway, listen } from "./agentgateway.ts";
+import { gateway, listen, type Mode } from "./agentgateway.ts";
 
 function deferred() {
   let resolve!: () => void;
@@ -22,11 +22,12 @@ const prefix =
 async function probe(
   handle: RequestListener,
   verify: (send: (signal?: AbortSignal) => Promise<Response>, host: string) => Promise<void>,
+  mode: Mode = "passthrough",
 ) {
   const server = createServer(handle);
   const upstream = new URL(`http://127.0.0.1:${await listen(server)}/anthropic`);
   try {
-    const proxy = await gateway(upstream, "fixture-only");
+    const proxy = await gateway(upstream, "fixture-only", mode);
     try {
       const endpoint = `${proxy.baseURL}/v1/messages?beta=true`;
       const headers = {
@@ -57,67 +58,71 @@ async function probe(
   }
 }
 
-it("preserves Messages bytes, streaming boundaries and usage while replacing credentials", async () => {
-  const release = deferred();
-  const suffix =
-    'event: message_delta\ndata: {"delta":{"stop_reason":"stop_sequence","stop_sequence":"END"},"usage":{"output_tokens":4}}\n\nevent: message_stop\ndata: {}\n\n';
-  const received: unknown[] = [];
-  await probe(
-    async (req, res) => {
-      let raw = "";
-      for await (const data of req) raw += data;
-      received.push([
-        req.method,
-        req.url,
-        req.headers.host,
-        req.headers.authorization,
-        req.headers["x-api-key"],
-        req.headers["anthropic-version"],
-        req.headers["anthropic-beta"],
-        raw,
-      ]);
-      res.writeHead(200, { "content-type": "text/event-stream" });
-      res.write(prefix);
-      await release.promise;
-      res.end(suffix);
-    },
-    async (send, host) => {
-      try {
-        const response = await send();
-        const reader = response.body?.pipeThrough(new TextDecoderStream()).getReader();
-        if (!reader) throw new Error("Missing stream");
-        let text = "";
-        while (!text.includes("\n\n")) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          text += value;
-        }
-        expect(text).toBe(prefix);
-        release.resolve();
-        for (;;) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          text += value;
-        }
-        expect(text).toBe(prefix + suffix);
-        expect(received).toEqual([
-          [
-            "POST",
-            "/anthropic/v1/messages?beta=true",
-            host,
-            undefined,
-            "fixture-only",
-            "2023-06-01",
-            "tools-test,thinking-test",
-            body,
-          ],
+it.each(["passthrough", "detect"] as const)(
+  "preserves Messages bytes, streaming boundaries and usage while replacing credentials (%s)",
+  async (mode) => {
+    const release = deferred();
+    const suffix =
+      'event: message_delta\ndata: {"delta":{"stop_reason":"stop_sequence","stop_sequence":"END"},"usage":{"output_tokens":4}}\n\nevent: message_stop\ndata: {}\n\n';
+    const received: unknown[] = [];
+    await probe(
+      async (req, res) => {
+        let raw = "";
+        for await (const data of req) raw += data;
+        received.push([
+          req.method,
+          req.url,
+          req.headers.host,
+          req.headers.authorization,
+          req.headers["x-api-key"],
+          req.headers["anthropic-version"],
+          req.headers["anthropic-beta"],
+          raw,
         ]);
-      } finally {
-        release.resolve();
-      }
-    },
-  );
-});
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.write(prefix);
+        await release.promise;
+        res.end(suffix);
+      },
+      async (send, host) => {
+        try {
+          const response = await send();
+          const reader = response.body?.pipeThrough(new TextDecoderStream()).getReader();
+          if (!reader) throw new Error("Missing stream");
+          let text = "";
+          while (!text.includes("\n\n")) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            text += value;
+          }
+          expect(text).toBe(prefix);
+          release.resolve();
+          for (;;) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            text += value;
+          }
+          expect(text).toBe(prefix + suffix);
+          expect(received).toEqual([
+            [
+              "POST",
+              "/anthropic/v1/messages?beta=true",
+              host,
+              undefined,
+              "fixture-only",
+              "2023-06-01",
+              "tools-test,thinking-test",
+              body,
+            ],
+          ]);
+        } finally {
+          release.resolve();
+        }
+      },
+      mode,
+    );
+  },
+);
 
 it.each([429, 503, "early", "partial", "cancel", "error"] as const)(
   "does not replay a single HTTP request on %s",

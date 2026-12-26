@@ -1,5 +1,8 @@
 import { createServer } from "node:http";
-export function messagesFixture(beforeReply?: (index: number) => Promise<void>) {
+export function messagesFixture(
+  beforeReply?: (index: number) => Promise<void>,
+  cache?: { cache_read_input_tokens: number; cache_creation_input_tokens: number },
+) {
   const requests: string[] = [];
   const server = createServer(async (req, res) => {
     let raw = "";
@@ -22,7 +25,7 @@ export function messagesFixture(beforeReply?: (index: number) => Promise<void>) 
         model: "deepseek-flash",
         stop_reason: null,
         stop_sequence: null,
-        usage: { input_tokens: 10, output_tokens: 0 },
+        usage: { input_tokens: 10, output_tokens: 0, ...cache },
       },
     });
     if (beforeReply) await beforeReply(requests.length - 1);
