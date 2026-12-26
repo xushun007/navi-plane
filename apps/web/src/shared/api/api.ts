@@ -1,11 +1,14 @@
 import {
   type ArtifactRef,
+  activity,
   capabilities,
   identity,
+  mcpResult,
   type Run,
   run,
   type SteerInput,
   session,
+  skillPreference,
   steeringItem,
   submissionConflict,
   submissionReceipt,
@@ -33,6 +36,24 @@ async function request(path: string, init?: RequestInit): Promise<unknown> {
   return response.json();
 }
 export const api = {
+  activity: async () => activity.parse(await request("capabilities/activity")),
+  checkMcp: async (ref: string, version: string) =>
+    mcpResult.parse(
+      await request("capabilities/check", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ref, version }),
+        signal: AbortSignal.timeout(24000),
+      }),
+    ),
+  setSkill: async (version: string, enabled: boolean) =>
+    skillPreference.parse(
+      await request("capabilities/skill", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ version, enabled }),
+      }),
+    ),
   me: async () => identity.parse(await request("me")),
   list: async () => session.array().parse(await request("sessions")),
   capabilities: async () => capabilities.parse(await request("capabilities")),

@@ -8,11 +8,12 @@ import {
   Search,
   UserRound,
 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../shared/api/api";
 import { Button } from "../../shared/ui/Button";
 import { Plane } from "../../shared/ui/Plane";
 import { ArtifactWorkspace, useArtifactPanel } from "../artifacts/ArtifactWorkspace";
+import { CapabilityCenter } from "../capabilities/CapabilityCenter";
 import { Chat } from "../chat/Chat";
 import { LivePreview } from "../sandbox/LivePreview";
 import { SandboxButton } from "../sandbox/SandboxButton";
@@ -71,11 +72,14 @@ function Workspace({ actor }: { actor: Identity }) {
   const [details, toggle] = useState(false);
   const [online, setOnline] = useState<boolean>();
   const [configured, setConfigured] = useState<Capabilities>({ target: null });
+  const revision = useRef(0);
+  const refreshCapabilities = useCallback(async () => {
+    const request = ++revision.current;
+    const next = await api.capabilities().catch(() => ({ target: null }));
+    if (request === revision.current) setConfigured(next);
+  }, []);
   const refresh = useCallback(() => {
-    api
-      .capabilities()
-      .then(setConfigured)
-      .catch(() => setConfigured({ target: null }));
+    void refreshCapabilities();
     api
       .list()
       .then((data) => {
@@ -83,7 +87,7 @@ function Workspace({ actor }: { actor: Identity }) {
         setOnline(true);
       })
       .catch(() => setOnline(false));
-  }, []);
+  }, [refreshCapabilities]);
   useEffect(() => {
     refresh();
     const timer = setInterval(refresh, 15000);
@@ -183,6 +187,7 @@ function Workspace({ actor }: { actor: Identity }) {
                 </Button>
               ))}
             </nav>
+            <CapabilityCenter config={configured} refresh={refreshCapabilities} />
             <div className="profile">
               <UserRound size={17} />
               <span className="owner" title={actor.ownerId}>

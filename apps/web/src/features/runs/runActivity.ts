@@ -1,6 +1,6 @@
 import type { Run, Step } from "@navi/protocol/public";
 
-const toolLabels = {
+export const toolLabels = {
   extract: "解析附件",
   save: "生成文件",
   read: "读取项目",

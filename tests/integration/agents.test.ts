@@ -223,6 +223,53 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
             ]);
           }
         }
+        const version = target?.extensions?.skills?.[0].version;
+        const service = target?.extensions?.mcp?.[0].version;
+        if (!version || !service || !target) throw new Error("Missing capability versions");
+        const check = { ref: target.ref, version: service };
+        const probeMcp = (payload: object) =>
+          app.inject({ method: "POST", url: "/v1/capabilities/check", payload });
+        expect((await probeMcp(check)).json()).toMatchObject({ connected: true });
+        expect((await probeMcp({ ...check, url: "https://example.org" })).statusCode).toBe(400);
+        expect((await probeMcp({ ...check, version: "0".repeat(64) })).statusCode).toBe(404);
+        const activity = await app.inject("/v1/capabilities/activity");
+        expect(activity.statusCode).toBe(200);
+        expect(activity.body).toContain("sample.lookup");
+        expect(activity.body).not.toMatch(
+          /private-role|coordinates agents|stdout|stderr|command|amount.js/,
+        );
+        const toggle = (enabled: boolean) =>
+          app.inject({
+            method: "PUT",
+            url: "/v1/capabilities/skill",
+            payload: { version, enabled },
+          });
+        try {
+          expect((await toggle(false)).statusCode).toBe(200);
+          expect(await store.disabledSkills({ tenantId: "other", ownerId: "local" })).toEqual([]);
+          expect(await store.disabledSkills({ tenantId: "local", ownerId: "other" })).toEqual([]);
+          expect((await app.inject("/v1/capabilities")).json().disabledSkills).toContain(version);
+          const result = run.parse(
+            (
+              await app.inject({
+                method: "POST",
+                url: "/v1/runs",
+                headers: { "idempotency-key": randomUUID() },
+                payload: { ref: target.ref, text: "/review-guide disabled-check" },
+              })
+            ).json(),
+          );
+          const lease = await store.claim(result.id);
+          if (!lease) throw new Error("Missing lease");
+          expect((await store.loadInput(lease))?.disabledSkills).toEqual([version]);
+          await execute(lease, app.log);
+          const disabledRequest = requests.find((r) => r.includes("disabled-check"));
+          expect(disabledRequest).toContain("mcp__sample__lookup");
+          expect(disabledRequest).not.toMatch(/优先检查数据丢失|评审变更或技术方案|"name":"Skill"/);
+        } finally {
+          expect((await toggle(true)).statusCode).toBe(200);
+        }
+        expect((await app.inject("/v1/capabilities")).json().disabledSkills).toBeUndefined();
         // Stop after the control plane has acknowledged the write, before publishing.
         const start = async (text: string, id?: string) => {
           const response = await app.inject({

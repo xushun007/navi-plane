@@ -10,10 +10,11 @@ import {
   serviceRequest,
 } from "@navi/protocol/internal";
 import { serviceLogger } from "@navi/protocol/logging";
-import { bodyLimit, steerInput, traceRef } from "@navi/protocol/public";
+import { bodyLimit, mcpCheck, steerInput, traceRef } from "@navi/protocol/public";
 import Fastify from "fastify";
 import { z } from "zod";
 import { loadRegistry } from "./bootstrap/config.ts";
+import { openMcp } from "./capabilities/mcp.ts";
 import { installDrain } from "./execution/drain.ts";
 import { execute } from "./execution/runner.ts";
 import { SteeringInbox } from "./execution/steering.ts";
@@ -99,8 +100,35 @@ app.post("/sandbox", async (req, reply) => {
     return reply.code(503).send();
   }
 });
+// Probe only a registered binding. Discovery validates the full allowlist without tools/call.
+const checking = new Map<string, Promise<boolean>>();
+app.post("/mcp/check", async (req, reply) => {
+  const check = mcpCheck.safeParse(req.body);
+  if (!check.success) return reply.code(400).send();
+  const { ref, version } = check.data;
+  const registry = loadRegistry();
+  const target = [registry.capabilities.target, ...registry.capabilities.agents].find(
+    (t) => t?.ref === ref,
+  );
+  const binding =
+    target && registry.resolve(target)?.mcp?.find((b) => b.profile.version === version);
+  if (!binding) return reply.code(404).send();
+  let pending = checking.get(version);
+  if (!pending) {
+    pending = openMcp([binding], AbortSignal.timeout(16000))
+      .then(async (mcp) => {
+        await mcp.close();
+        return true;
+      })
+      .catch(() => false)
+      .finally(() => checking.delete(version));
+    checking.set(version, pending);
+  }
+  return { connected: await pending };
+});
 app.get("/capabilities", async () => ({
   ...loadRegistry().capabilities,
+  skillPolicy: true,
   executionProtocol,
   runtimeId,
   capacity,

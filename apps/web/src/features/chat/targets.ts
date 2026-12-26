@@ -107,3 +107,13 @@ export function capabilitySummary(target: Option, project: boolean) {
   if (!labels.length && agent && !agent.tools.length && !target.sandbox) labels.push("仅文本回复");
   return labels.map((label) => ` · ${label}`).join("");
 }
+
+// Presentation only. Session matching always uses the full signed-off profile.
+export function effectiveTarget(target: Option, disabled?: string[]): Option {
+  const profile = target.agent ?? target.extensions;
+  if (!disabled?.length || !profile?.skills) return target;
+  const skills = profile.skills.filter((s) => !disabled.includes(s.version));
+  return target.agent
+    ? { ...target, agent: { ...target.agent, skills } }
+    : { ...target, extensions: { ...profile, skills } };
+}

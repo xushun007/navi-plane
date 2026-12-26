@@ -99,6 +99,12 @@ async function contextFor(sessionId: string) {
   return { total: rows[0]?.total ?? 0, gaps: rows[0]?.gaps ?? 0, turns: rows };
 }
 
+export async function disabledSkills(actor: Principal) {
+  const rows = await db.execute<{ version: string }>(
+    sql`SELECT version FROM disabled_skills WHERE tenant_id=${actor.tenantId} AND owner_id=${actor.ownerId}`,
+  );
+  return rows.map((r) => r.version);
+}
 export async function loadInput(lease: Lease) {
   const [row] =
     await db.execute(sql`SELECT r.*,s.target,s.workspace_version,s.harness_state,s.work_checkpoint,
@@ -153,7 +159,13 @@ export async function loadInput(lease: Lease) {
       throw new Error("Invalid saved HTML version");
     artifactSource = { name: file.name, content: file.data.toString("utf8") };
   }
+  const selected = session.shape.target.parse(row.target);
+  const skills = (selected?.agent ?? selected?.extensions)?.skills;
+  const disabled = skills?.length
+    ? (await disabledSkills(actor)).filter((v) => skills.some((s) => s.version === v))
+    : [];
   return execution.parse({
+    ...(disabled.length && { disabledSkills: disabled }),
     artifactSource,
     projectSource,
     runId: lease.id,

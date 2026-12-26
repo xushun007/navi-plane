@@ -17,6 +17,7 @@ import { SteerButton, useSteering } from "./Steering";
 import {
   agentName,
   capabilitySummary,
+  effectiveTarget,
   harness,
   preferred,
   role,
@@ -59,15 +60,16 @@ export function Chat({ id, pendingId, details, onSent, target, configured }: Pro
   useEffect(() => {
     if (!id && !choice && initial) choose(initial.ref);
   }, [choice, initial, id]);
-  const selected = id ? target : choice ? options.find((t) => t.ref === choice) : initial;
+  const bound = id ? target : choice ? options.find((t) => t.ref === choice) : initial;
+  const selected = bound ? effectiveTarget(bound, configured.disabledSkills) : bound;
   const legacy = Boolean(id && target === null);
   const name = selected ? (selected.agent?.name ?? selected.model) : legacy ? "离线会话" : "加载中";
   const available =
     legacy ||
     Boolean(
-      selected &&
-        (options.some((t) => matchesTarget(t, selected)) ||
-          (id && configured.continuations?.some((t) => matchesTarget(t, selected)))),
+      bound &&
+        (options.some((t) => matchesTarget(t, bound)) ||
+          (id && configured.continuations?.some((t) => matchesTarget(t, bound)))),
     );
   const info = !available
     ? id
@@ -299,7 +301,7 @@ export function Chat({ id, pendingId, details, onSent, target, configured }: Pro
                   </span>
                 ) : (
                   <AgentPicker
-                    options={options}
+                    options={options.map((t) => effectiveTarget(t, configured.disabledSkills))}
                     selected={selected ?? undefined}
                     disabled={pending}
                     choose={choose}

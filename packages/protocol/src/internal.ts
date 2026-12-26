@@ -72,6 +72,7 @@ export const sandboxRequest = sandboxAction.extend({
 export type SandboxRequest = z.infer<typeof sandboxRequest>;
 export const execution = prompt
   .extend({
+    disabledSkills: capabilities.shape.disabledSkills,
     projectSource: z.array(artifact).min(1).max(5).optional(),
     artifactSource: artifact.extend({ name: fileName.regex(/\.html$/i) }).optional(),
     history: recoveryHistory.optional(),
@@ -118,6 +119,7 @@ export type AgentEvent = z.infer<typeof agentEvent>;
 
 export const executionProtocol = "workspace-v1-terminal-fenced";
 export const runtimeHealth = capabilities.extend({
+  skillPolicy: z.literal(true).optional(),
   executionProtocol: z.literal(executionProtocol),
   project: traceRef.shape.project.optional(),
   runtimeId: z.uuid(),

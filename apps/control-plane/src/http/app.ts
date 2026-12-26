@@ -29,6 +29,7 @@ import {
 } from "../infrastructure/postgres/store.ts";
 import { cancel } from "../modules/runs/execute.ts";
 import { agentCapabilities, headers, probe } from "../modules/scheduling/registry.ts";
+import { registerCapabilities } from "./capabilities.ts";
 import { sendDownload } from "./download.ts";
 import { registerEvents } from "./events.ts";
 import { installIdentity } from "./identity.ts";
@@ -59,10 +60,7 @@ app.setErrorHandler((error, _req, reply) => {
 
 app.get("/v1/me", (req) => identity.parse(req.principal));
 app.get("/v1/sessions", (req) => listSessions(req.principal));
-app.get(
-  "/v1/capabilities",
-  async (_req, reply) => (await agentCapabilities()) ?? reply.code(503).send(),
-);
+registerCapabilities(app);
 app.get("/v1/runtimes", async () =>
   (await probe()).map((node, index) => ({
     slot: index + 1,

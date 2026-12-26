@@ -18,6 +18,11 @@ export async function* execute(
     yield { type: "error", reason: "unavailable" };
     return;
   }
+  if (provider?.skills && input.disabledSkills?.length) {
+    provider.skills = provider.skills.filter(
+      (skill) => !input.disabledSkills?.includes(skill.profile.version),
+    );
+  }
   const documents: DocumentPart[] = [];
   let size = 0;
   for (const file of input.files ?? []) {

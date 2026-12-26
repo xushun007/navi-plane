@@ -208,7 +208,31 @@ export const submissionConflict = z.object({
 export type Session = z.infer<typeof session>;
 export type Run = z.infer<typeof run>;
 
+export const skillPreference = z.strictObject({
+  version: skillProfile.shape.version,
+  enabled: z.boolean(),
+});
+export const mcpCheck = z.strictObject({
+  ref: z.string().regex(/^[a-f0-9]{64}$/),
+  version: mcpProfile.shape.version,
+});
+export const mcpResult = z.strictObject({
+  connected: z.boolean(),
+  durationMs: z.number().nonnegative(),
+});
+export const activity = z.array(
+  z.strictObject({
+    id: step.shape.id,
+    tool: step.shape.tool,
+    name: z.string().max(128).nullable(),
+    status: z.enum(["success", "failed", "running", "interrupted"]),
+    durationMs: z.number().nonnegative().nullable(),
+    exitCode: z.number().int().nullable(),
+    time: z.number(),
+  }),
+);
 export const capabilities = z.object({
+  disabledSkills: z.array(skillProfile.shape.version).optional(),
   target,
   defaults: z.array(modelTarget).optional(),
   continuations: z.array(modelTarget).optional(),
