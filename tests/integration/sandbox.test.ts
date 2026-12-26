@@ -42,8 +42,11 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       unblock = done;
     });
     let offline = false;
+    let noNode = false;
+    let disconnect = false;
     const server = createServer(async (req, res) => {
       if (req.headers.authorization !== `Bearer ${token}`) return res.writeHead(403).end();
+      if (noNode) return res.writeHead(503).end();
       if (req.url === "/capabilities")
         return res.end(
           JSON.stringify({ target, executionProtocol, runtimeId, capacity: 4, active: 0 }),
@@ -68,6 +71,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       if (req.url !== "/sandbox") return res.writeHead(404).end();
       const { action } = sandboxRequest.parse(body);
       actions.push(action);
+      if (disconnect) return req.socket.destroy();
       if (offline) return res.writeHead(503).end();
       if (action === "pause") {
         await held;
@@ -88,9 +92,8 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
     vi.stubEnv("LOG_LEVEL", "silent");
     const { app } = await import("../../apps/control-plane/src/http/app.ts");
     const store = await import("../../apps/control-plane/src/infrastructure/postgres/store.ts");
-    const { recordSandbox, reserveSandbox, confirmSandbox, readSandbox } = await import(
-      "../../apps/control-plane/src/infrastructure/postgres/sandbox.ts"
-    );
+    const { recordSandbox, reserveSandbox, reserveTerminal, confirmSandbox, readSandbox } =
+      await import("../../apps/control-plane/src/infrastructure/postgres/sandbox.ts");
     const { sweepSandboxes } = await import(
       "../../apps/control-plane/src/modules/sandboxes/lifecycle.ts"
     );
@@ -172,17 +175,47 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       expect((await call("destroy")).statusCode).toBe(409);
       await execute(resumed, app.log);
       expect(ids).toEqual([undefined, info.id]);
-      offline = true;
-      expect((await call()).json().state).toBe("unknown");
+      const before = actions.length;
+      noNode = true;
       expect((await call("pause")).statusCode).toBe(503);
-      offline = false;
+      expect(actions).toHaveLength(before);
+      expect(await readSandbox(users[0], session.id)).toMatchObject({ busy: false });
+      expect((await readSandbox(users[0], session.id))?.saved?.pending).toBeUndefined();
+      noNode = false;
+      for (const action of ["pause", "resume", "destroy"]) {
+        const count = actions.length;
+        disconnect = action === "resume";
+        offline = !disconnect;
+        expect((await call(action)).statusCode).toBe(503);
+        expect(actions.slice(count)).toEqual([action]);
+        expect((await call()).json()).toMatchObject({ state: "unknown", unconfirmed: true });
+        offline = false;
+        disconnect = false;
+        await sql`UPDATE sessions SET sandbox_until=now()-interval '1 second' WHERE id=${session.id}`;
+        expect(await submit()).toBe("SANDBOX_UNCONFIRMED");
+        expect(await reserveTerminal(users[0], session.id)).toBe(409);
+        expect((await call(action === "resume" ? "resume" : "pause")).statusCode).toBe(409);
+        await age(7201);
+        await sweepSandboxes();
+        expect((await call()).json()).toMatchObject({ state: "unknown", unconfirmed: true });
+        expect(await submit()).toBe("SANDBOX_UNCONFIRMED");
+        state = action === "pause" ? "paused" : action === "resume" ? "running" : "released";
+        await age(7201);
+        await sweepSandboxes();
+        expect((await readSandbox(users[0], session.id))?.saved?.pending).toBeUndefined();
+        expect((await call()).json()).toMatchObject({ state, unconfirmed: false });
+        expect(actions.slice(count + 1).every((value) => value === "inspect")).toBe(true);
+      }
+      state = "running";
+      await execute(await start(), app.log);
+      const priorActions = actions.length;
       await age(1900);
       await Promise.all([sweepSandboxes(), sweepSandboxes()]);
       expect(actions.at(-1)).toBe("pause");
       expect((await call()).json().state).toBe("paused");
       await age(7201);
       await Promise.all([sweepSandboxes(), sweepSandboxes()]);
-      expect(actions.filter((a) => a === "destroy")).toHaveLength(1);
+      expect(actions.slice(priorActions).filter((a) => a === "destroy")).toHaveLength(1);
       expect((await call()).json().state).toBe("released");
       expect(await reserveSandbox(session.id)).toBe(404);
       const last = await start();

@@ -6,13 +6,14 @@ import {
   sandboxInfo,
   terminalOpen,
 } from "@navi/protocol/internal";
-import { sandboxResource, target } from "@navi/protocol/public";
+import { sandboxAction, sandboxResource, target } from "@navi/protocol/public";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Principal } from "../../http/identity.ts";
 import { db, type Lease, owned, visible, writable } from "./store.ts";
 
 const binding = sandboxInfo.extend({
+  pending: z.object({ action: sandboxAction.shape.action, token: z.uuid() }).optional(),
   lastUsedAt: z.number(),
   observedAt: z.number(),
   activeMs: z.number(),
@@ -30,6 +31,7 @@ function observe(previous: Binding | null, info: SandboxInfo, now: number, used:
   return binding.parse({
     ...prior,
     ...info,
+    pending: undefined,
     observedAt: now,
     activeMs: prior ? elapsed(prior, now) : Math.max(0, now - (info.startedAt ?? now)),
     lastUsedAt: used || !prior ? now : prior.lastUsedAt,
@@ -77,7 +79,7 @@ export function resource(
       retentionSeconds: defaultSandboxRetentionSeconds,
       activeMs: 0,
     });
-  const { observedAt, ...data } = saved;
+  const { observedAt, pending, ...data } = saved;
   const activeMs = elapsed(saved, unknown ? observedAt : now);
   // Mainland default compute reference rate. Excludes storage, traffic and discounts.
   const estimatedCny =
@@ -89,7 +91,7 @@ export function resource(
     state: unknown ? "unknown" : data.state,
     activeMs,
     busy,
-    unconfirmed,
+    unconfirmed: unconfirmed || (!!pending && !busy),
     estimatedCny,
   });
 }
@@ -132,6 +134,7 @@ async function claimSandbox(
       (manual?.command.id !== undefined && manual.command.id !== saved.id)
     )
       return 409;
+    if (saved.pending && manual && manual.command.action !== "destroy") return 409;
     if (
       (manual?.command.action === "terminal" || manual?.command.action === "pause") &&
       saved.state !== "running"
@@ -160,7 +163,8 @@ export async function reserveSandbox(
   if (typeof claim === "number") return claim;
   const { token, saved, selected, now } = claim;
   const expired = now >= saved.lastUsedAt + saved.retentionSeconds * 1000;
-  const action = manual?.command.action ?? (expired ? "destroy" : "pause");
+  const action =
+    manual?.command.action ?? (saved.pending ? "inspect" : expired ? "destroy" : "pause");
   const request: SandboxRequest = { sessionId, target: selected, id: saved.id, action };
   return { token, saved, request };
 }
@@ -215,6 +219,32 @@ export async function updateTerminal(
   });
 }
 
+// Save intent before sending. Expiring the reservation only permits reconciliation.
+export async function dispatchSandbox(
+  sessionId: string,
+  saved: Binding,
+  pending: NonNullable<Binding["pending"]>,
+) {
+  return db.transaction(async (tx) => {
+    const [locked] = await tx.execute(
+      sql`SELECT id FROM sessions WHERE id=${sessionId} FOR UPDATE`,
+    );
+    if (!locked) return;
+    const next = { ...saved, pending };
+    const [row] = await tx.execute(sql`UPDATE sessions s SET sandbox=${JSON.stringify(next)}::jsonb,
+      sandbox_due=sandbox_until WHERE id=${sessionId} AND sandbox_op=${pending.token}
+      AND sandbox_until>clock_timestamp() AND sandbox=${JSON.stringify(saved)}::jsonb AND ${idle} RETURNING id`);
+    if (row) return next;
+  });
+}
+
+export function matchesPending(saved: Binding, info: SandboxInfo) {
+  const expected = { pause: "paused", resume: "running", destroy: "released" };
+  return (
+    !saved.pending || info.state === "released" || info.state === expected[saved.pending.action]
+  );
+}
+
 // Lock before checking the deadline. Delayed polls must match both binding and writer.
 export async function confirmSandbox(
   sessionId: string,
@@ -224,7 +254,7 @@ export async function confirmSandbox(
   token?: string,
   expectedWriter: string | null = null,
 ) {
-  if (saved.id !== info.id) return;
+  if (saved.id !== info.id || !matchesPending(saved, info)) return;
   return db.transaction(async (tx) => {
     const [locked] = await tx.execute(
       sql`SELECT sandbox_writer FROM sessions WHERE id=${sessionId} FOR UPDATE`,
@@ -232,7 +262,7 @@ export async function confirmSandbox(
     if (!locked || (!token && locked.sandbox_writer !== expectedWriter)) return;
     const [time] = await tx.execute(sql`SELECT ${clock} AS ms`);
     const now = Number(time.ms);
-    const current = observe(saved, info, now, used);
+    const current = observe(saved, info, now, used || saved.pending?.action === "resume");
     const released = info.state === "released";
     const [row] = await tx.execute(sql`UPDATE sessions s SET ${persist(current)}
       ${released ? sql`,sandbox_writer=NULL` : sql``}
@@ -247,4 +277,11 @@ export async function abandonSandbox(sessionId: string, token: string) {
     sandbox_writer=CASE WHEN sandbox_writer=${token} THEN NULL ELSE sandbox_writer END,
     sandbox_due=greatest(sandbox_due,clock_timestamp()+interval '30 seconds')
     WHERE id=${sessionId} AND sandbox_op=${token}`);
+}
+
+// Drop only the short management reservation. Preserve both intent and any prior writer.
+export async function deferInspection(sessionId: string, token: string) {
+  await db.execute(sql`UPDATE sessions SET sandbox_until=NULL,sandbox_op=NULL,
+    sandbox_due=clock_timestamp()+interval '30 seconds'
+    WHERE id=${sessionId} AND sandbox_op=${token} AND sandbox->'pending' IS NOT NULL`);
 }

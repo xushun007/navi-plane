@@ -189,7 +189,7 @@ function SandboxPanel({
             </div>
             {resource.unconfirmed && (
               <p role="alert">
-                上次操作尚未确认停止，已暂停续聊和终端。已保存的工作文件仍保留。
+                上次操作结果尚未确认，已暂停续聊和终端。已保存的工作文件仍保留。
                 {id && resource.state !== "released"
                   ? "请刷新状态，确认可丢弃临时内容后销毁该实例。"
                   : "请联系管理员核实云端实例和共享存储。"}
@@ -215,7 +215,9 @@ function SandboxPanel({
             )}
             {busy && <p>会话或沙箱正忙，完成后可管理资源。</p>}
             {id &&
-              (paused || resource.state === "running") &&
+              (paused ||
+                resource.state === "running" ||
+                (resource.state === "unknown" && resource.unconfirmed)) &&
               (confirming === id && !busy && !error ? (
                 <section className="sandbox-confirm" aria-label="销毁确认">
                   <strong>确定销毁此沙箱？</strong>

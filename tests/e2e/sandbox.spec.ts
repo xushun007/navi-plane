@@ -86,13 +86,26 @@ test("polls only while open and never creates an instance from the resource pane
 test("quarantines unconfirmed sandbox writers and requires explicit release", async ({ page }) => {
   const initial = { ...guest, unconfirmed: true };
   const { panel, posts } = await visit(page, initial);
-  await expect(panel.getByRole("alert")).toContainText("尚未确认停止");
+  await expect(panel.getByRole("alert")).toContainText("结果尚未确认");
   await expect(panel.getByRole("button", { name: "打开终端" })).toHaveCount(0);
   await expect(panel.getByRole("button", { name: "休眠" })).toBeDisabled();
   await panel.getByRole("button", { name: "销毁" }).click();
   expect(posts).toHaveLength(0);
   await panel.getByRole("button", { name: "确认销毁" }).click();
   await expect(panel.getByText("已释放", { exact: true })).toBeVisible();
-  await expect(panel.getByText(/尚未确认停止/)).toHaveCount(0);
+  await expect(panel.getByText(/结果尚未确认/)).toHaveCount(0);
+  expect(posts).toEqual([{ action: "destroy", id: guest.id }]);
+});
+
+test("allows only confirmed destruction when a pending operation cannot be verified", async ({
+  page,
+}) => {
+  const { panel, posts } = await visit(page, { ...guest, state: "unknown", unconfirmed: true });
+  await expect(panel.getByText("状态未知", { exact: true })).toBeVisible();
+  await expect(panel.getByRole("button", { name: "打开终端" })).toHaveCount(0);
+  await panel.getByRole("button", { name: "销毁" }).click();
+  expect(posts).toHaveLength(0);
+  await panel.getByRole("button", { name: "确认销毁" }).click();
+  await expect(panel.getByText("已释放", { exact: true })).toBeVisible();
   expect(posts).toEqual([{ action: "destroy", id: guest.id }]);
 });

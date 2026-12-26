@@ -430,11 +430,11 @@ export const submit = (
     if (typeof destination === "string") {
       id = destination;
       const [parent] = await tx.execute(
-        sql`SELECT id,sandbox_writer,sandbox_until>clock_timestamp() AS reserved FROM sessions s WHERE id=${id} AND ${visible(actor)} FOR UPDATE`,
+        sql`SELECT id,sandbox_writer,sandbox->'pending' AS pending,sandbox_until>clock_timestamp() AS reserved FROM sessions s WHERE id=${id} AND ${visible(actor)} FOR UPDATE`,
       );
       if (!parent) return null;
       managingSandbox = !!parent.reserved;
-      hasWriter = !!parent.sandbox_writer;
+      hasWriter = !!parent.sandbox_writer || !!parent.pending;
     } else {
       // The unique key serializes concurrent first messages across control planes.
       const [row] =
@@ -790,7 +790,7 @@ export function workspaceVersion(ref: WorkspaceRef) {
 export async function getWorkspace(actor: Principal, id: string) {
   const [row] = await db.execute<WorkspaceRef & { running: boolean; target: unknown }>(sql`
     SELECT s.id AS "sessionId",s.workspace_version AS "workspaceVersion",s.work_checkpoint AS "workCheckpoint",s.target,
-      (s.sandbox_writer IS NOT NULL OR coalesce(s.sandbox_until > clock_timestamp(),false) OR EXISTS (SELECT FROM runs WHERE "sessionId"=s.id AND status='RUNNING')) AS running
+      (s.sandbox_writer IS NOT NULL OR s.sandbox->'pending' IS NOT NULL OR coalesce(s.sandbox_until > clock_timestamp(),false) OR EXISTS (SELECT FROM runs WHERE "sessionId"=s.id AND status='RUNNING')) AS running
     FROM sessions s WHERE s.id=${id} AND ${visible(actor)}`);
   if (!row) return;
   const { target, running, ...ref } = row;
@@ -809,7 +809,7 @@ export async function commitWorkspace(actor: Principal, ref: WorkspaceRef, check
     if (!current) return "STALE_VERSION";
     const [saved] = await tx.execute(sql`
       UPDATE sessions SET work_checkpoint=${checkpoint},updated=now()
-      WHERE id=${ref.sessionId} AND sandbox_writer IS NULL AND (sandbox_until IS NULL OR sandbox_until<=clock_timestamp()) AND NOT EXISTS (
+      WHERE id=${ref.sessionId} AND sandbox_writer IS NULL AND sandbox->'pending' IS NULL AND (sandbox_until IS NULL OR sandbox_until<=clock_timestamp()) AND NOT EXISTS (
         SELECT FROM runs WHERE "sessionId"=${ref.sessionId} AND status='RUNNING'
       ) RETURNING id`);
     if (!saved) return "SESSION_BUSY";
