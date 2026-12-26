@@ -7,6 +7,7 @@ import Fastify from "fastify";
 import WebSocket, { createWebSocketStream } from "ws";
 
 type Grant = {
+  appPort: number;
   origin: string;
   valid: () => Promise<boolean>;
   connect: () => Duplex;
@@ -43,8 +44,30 @@ export function agentStream(url: URL, headers: Record<string, string>) {
   });
 }
 
-export function previewGateway(port = 4321) {
+function previewLocation(location: string, origin: string, path: string, appPort: number) {
+  if (!location.trim() || !path.startsWith("/")) return;
+  const target = URL.parse(location, origin + path);
+  if (target?.protocol !== "http:" || target.username || target.password) return;
+  // The upstream sees Host: localhost. Explicit loopback ports must match the selected app.
+  if (
+    target.origin !== origin &&
+    target.origin !== "http://localhost" &&
+    target.origin !== `http://localhost:${appPort}` &&
+    target.origin !== `http://127.0.0.1:${appPort}`
+  )
+    return;
+  // Keep an absolute origin even when the normalized path begins with two slashes.
+  target.host = new URL(origin).host;
+  return target.href;
+}
+
+export function previewGateway() {
   const gateway = Fastify({ logger: false, forceCloseConnections: true });
+  function listeningPort() {
+    const address = gateway.server.address();
+    if (!address || typeof address === "string") throw Error("Preview gateway is offline");
+    return address.port;
+  }
   const grants = new Map<string, Lease>();
   function revoke(host: string) {
     const lease = grants.get(host);
@@ -83,7 +106,7 @@ export function previewGateway(port = 4321) {
     const dest = req.headers["sec-fetch-dest"];
     if (
       !lease ||
-      req.host !== `${host}:${port}` ||
+      req.host !== `${host}:${listeningPort()}` ||
       (origin && origin !== `http://${req.host}`) ||
       (req.headers.upgrade && !origin) ||
       dest === "serviceworker" ||
@@ -109,6 +132,7 @@ export function previewGateway(port = 4321) {
   };
   gateway.register(proxy, {
     upstream: "",
+    internalRewriteLocationHeader: false,
     websocket: true,
     httpMethods: ["GET", "HEAD"],
     http: { agents: { "http:": agent, "https:": new SecureAgent() } },
@@ -132,6 +156,30 @@ export function previewGateway(port = 4321) {
             ].includes(name),
           ),
         ),
+      onResponse(request, reply, response) {
+        if ([301, 302, 303, 307, 308].includes(response.statusCode)) {
+          const lease = grants.get(request.hostname);
+          const raw = response.headers.location;
+          const location =
+            lease &&
+            typeof raw === "string" &&
+            previewLocation(raw, `http://${request.host}`, request.url, lease.appPort);
+          if (!location) {
+            // Drain the rejected body so the tunnel remains usable for the next upgrade.
+            response.stream.on("error", () => response.stream.destroy()).resume();
+            reply
+              .removeHeader("content-length")
+              .removeHeader("content-encoding")
+              .removeHeader("content-range");
+            return reply
+              .code(502)
+              .type("text/plain; charset=utf-8")
+              .send("预览已阻止无效或跨应用的跳转。");
+          }
+          reply.header("location", location);
+        }
+        reply.send(response.stream);
+      },
       timeout: 30000,
       retriesCount: 0,
       maxRetriesOn503: 0,
@@ -144,7 +192,7 @@ export function previewGateway(port = 4321) {
     const oldest = grants.keys().next().value;
     if (grants.size >= 128 && oldest) revoke(oldest);
     grants.set(host, { ...grant, expiresAt, streams: new Set() });
-    return { url: `http://${host}:${port}/`, expiresAt };
+    return { url: `http://${host}:${listeningPort()}/`, expiresAt };
   }
   return { gateway, issue };
 }

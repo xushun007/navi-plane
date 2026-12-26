@@ -100,6 +100,7 @@ SANDBOX_VSWITCH_ID=vsw-xxx
 - 控制面 dev 脚本默认启用，设置 `NAVI_PREVIEW=0` 可关闭。直接启动控制面时设置 `NAVI_PREVIEW=1` 开启。需本机使用 localhost 或 127.0.0.1 的 HTTP 页面，预留本机 4321 端口，并允许浏览器解析 *.localhost。远程部署和 HTTPS 入口暂不支持。已有文件预览独立可用。
 - 休眠时请先从资源面板唤醒。Agent Server 重启或连接缓存淘汰后，需要先执行一次 Bash 或连接终端。实例释放后需重新启动服务并按需重装依赖。预览探测不会主动唤醒实例。
 - 仅代理 HTTP GET、HEAD 和 WebSocket。应用可以执行脚本并通过 WebSocket 与后端交互，勿输入敏感信息。页面外部资源、嵌套框架和服务工作线程受限。只读源码查看与应用自身的交互权限分开管理。
+- 预览支持 HTTP 301、302、303、307、308 跳转。相对路径、根路径、当前预览地址，以及应用返回的 `http://localhost` 或所选端口上的 `http://localhost`、`http://127.0.0.1` 地址，都会留在当前隔离域名内。需要跳转到外部登录服务、其他端口或其他会话的应用会看到拦截提示。无效目标返回 502。
 - 网关复用 [@fastify/http-proxy](https://github.com/fastify/fastify-http-proxy)，通过私有 Agent WebSocket 和 E2B 命令流连接沙箱内的应用。镜像需要 /usr/bin/python3、/proc/net/tcp。无需打开[公网访问](https://help.aliyun.com/zh/agent-sandbox/network/)或修改 [Vite allowedHosts](https://vite.dev/config/server-options.html#server-allowedhosts)。SDK 缓存命令输出，单连接累计二进制响应约 48 MiB 后断开，可刷新重连。
 - 每个临时地址是独立的访问凭据，勿转发。网关只监听本机，地址有效期 30 分钟，最多保留 128 个。每个请求检查会话归属和实例绑定，存量连接每 15 秒检查一次。过期后请刷新预览。关闭面板会卸载页面，已签发的地址在过期或失效前仍然有效。
 

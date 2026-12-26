@@ -6,9 +6,11 @@ import WebSocket, { createWebSocketStream, WebSocketServer } from "ws";
 import { agentStream, previewGateway } from "../../apps/control-plane/src/http/preview-gateway.ts";
 
 it("isolates live HTTP and Vite upgrades over a private command stream", async () => {
+  let redirect: string | undefined;
   const app = createServer((req, res) => {
     res.setHeader("set-cookie", "unsafe=test");
     res.setHeader("content-type", "application/json");
+    if (redirect) return res.writeHead(303, { location: redirect, "content-length": 2 }).end("{}");
     res.end(JSON.stringify({ headers: req.headers, path: req.url }));
   });
   const hmr = new WebSocketServer({ server: app });
@@ -31,6 +33,7 @@ it("isolates live HTTP and Vite upgrades over a private command stream", async (
   const port = (gateway.server.address() as AddressInfo).port;
   let valid = true;
   const grant = issue({
+    appPort: 5173,
     origin: "http://127.0.0.1:4173",
     valid: async () => valid,
     connect: () =>
@@ -65,6 +68,44 @@ it("isolates live HTTP and Vite upgrades over a private command stream", async (
     );
     expect(JSON.parse(res.body).path).toBe("/app.js?x=42");
     expect(res.body).not.toMatch(/secret|private|authorization|cookie/);
+    for (const [location, path] of [
+      ["?tab=a#items", "/app.js?tab=a#items"],
+      ["http://localhost/app/", "/app/"],
+      ["http://127.0.0.1:5173/page", "/page"],
+      [`http://${host}/same`, "/same"],
+      ["/safe/..//other.invalid/x", "//other.invalid/x"],
+    ] as const) {
+      redirect = location;
+      const redirected = await get();
+      expect(redirected.status).toBe(303);
+      expect(redirected.headers.location).toBe(`http://${host}${path}`);
+      expect(redirected.headers["set-cookie"]).toBeUndefined();
+    }
+    const other = issue({
+      origin: "http://127.0.0.1:4173",
+      appPort: 5173,
+      valid: async () => true,
+      connect: () => {
+        throw Error("Must not contact another app");
+      },
+    });
+    for (redirect of [
+      other.url,
+      "//other.invalid",
+      "https://example.invalid/",
+      "http://localhost:4311/",
+      "http://localhost:49983/",
+      "http://127.0.0.1:4321/",
+      "http://user@localhost:5173/",
+      "javascript:void(0)",
+      "http://[",
+    ]) {
+      const blocked = await get();
+      expect(blocked.status).toBe(502);
+      expect(blocked.headers.location).toBeUndefined();
+      expect(blocked.body).toBe("预览已阻止无效或跨应用的跳转。");
+    }
+    redirect = undefined;
     const ws = new WebSocket(`ws://127.0.0.1:${port}/?token=hmr`, "vite-hmr", {
       headers,
       origin: `http://${host}`,
