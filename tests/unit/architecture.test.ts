@@ -63,3 +63,8 @@ it("keeps scheduling independent, HTTP out of persistence and SQL out of routes"
   }
   expect(violations).toEqual([]);
 });
+
+it("keeps concrete harnesses behind the server registry", () => {
+  const runner = readFileSync("apps/agent-server/src/execution/runner.ts", "utf8");
+  expect(runner).not.toMatch(/@anthropic-ai|harness\/(claude|fake)\/|bootstrap\/config/);
+});
