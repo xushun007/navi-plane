@@ -1,10 +1,5 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import {
-  createSdkMcpServer,
-  type McpSdkServerConfigWithInstance,
-  tool,
-} from "@anthropic-ai/claude-agent-sdk";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import {
@@ -14,6 +9,7 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import { type McpFailure, type McpProbe, mcpProfile } from "@navi/protocol/public";
 import { z } from "zod";
+import { defineTool, type ToolGroup } from "../tools/definition.ts";
 
 const reserved = new Set(["navi", "project", "history", "shell", "skills"]);
 const name = mcpProfile.shape.name.refine(
@@ -95,7 +91,7 @@ type Connection = {
   inputs: NonNullable<McpProbe["inputs"]>;
   fields: Map<string, Set<string>>;
   definitionBytes: number;
-  server: McpSdkServerConfigWithInstance;
+  server: ToolGroup;
   close: () => Promise<void>;
 };
 export type McpBinding = {
@@ -247,25 +243,15 @@ function bridge(
   )
     throw new Error();
   const clean = (text: string) => (token ? text.replaceAll(token, "[redacted]") : text);
-  return tool(
+  return defineTool(
     remote.name,
     clean(remote.description ?? remote.name).slice(0, 2048),
     shapeFor(remote.inputSchema),
-    async (args, extra) => {
-      const cancelled =
-        extra &&
-        typeof extra === "object" &&
-        "signal" in extra &&
-        extra.signal instanceof AbortSignal
-          ? extra.signal
-          : undefined;
+    async (args, { callId: id, signal: cancelled }) => {
       const callSignal = cancelled ? AbortSignal.any([signal, cancelled]) : signal;
       try {
         callSignal.throwIfAborted();
         if (guard) {
-          const id = z
-            .object({ _meta: z.object({ "claudecode/toolUseId": z.string() }) })
-            .safeParse(extra).data?._meta["claudecode/toolUseId"];
           const permit = id ? guard.permits.get(id) : undefined;
           if (id) guard.permits.delete(id);
           if (permit?.name !== guard.name || !isDeepStrictEqual(permit.input, args))
@@ -399,19 +385,16 @@ async function connect(
         token,
         signal,
         profile.requireApproval?.includes(name)
-          ? { name: `mcp__${profile.name}__${name}`, permits }
+          ? { name: `${profile.name}.${name}`, permits }
           : undefined,
       );
     });
     discovery.throwIfAborted();
-    const server = createSdkMcpServer({ name: profile.name, tools });
+    const server = { name: profile.name, tools };
     ready = true;
     const fields = new Map<string, Set<string>>();
     const definitions = Array.from(found.values(), ({ name, description, inputSchema }) => {
-      fields.set(
-        `mcp__${profile.name}__${name}`,
-        new Set(Object.keys(inputSchema.properties ?? {})),
-      );
+      fields.set(`${profile.name}.${name}`, new Set(Object.keys(inputSchema.properties ?? {})));
       return { name, description, inputSchema };
     });
     return {
@@ -437,12 +420,10 @@ async function connect(
 }
 
 export async function openMcp(bindings: McpBinding[], signal: AbortSignal) {
-  const servers: Record<string, McpSdkServerConfigWithInstance> = {};
+  const servers: Record<string, ToolGroup> = {};
   const permits = new Map<string, Permit>();
   const guarded = new Set(
-    bindings.flatMap(
-      ({ profile: p }) => p.requireApproval?.map((t) => `mcp__${p.name}__${t}`) ?? [],
-    ),
+    bindings.flatMap(({ profile: p }) => p.requireApproval?.map((t) => `${p.name}.${t}`) ?? []),
   );
   const search = bindings.some((b) => b.profile.toolSearch);
   const names: string[] = [];
@@ -462,7 +443,7 @@ export async function openMcp(bindings: McpBinding[], signal: AbortSignal) {
       connections.push(connection);
       active.throwIfAborted();
       servers[profile.name] = connection.server;
-      names.push(...profile.tools.map((name) => `mcp__${profile.name}__${name}`));
+      names.push(...profile.tools.map((name) => `${profile.name}.${name}`));
     }
     return {
       servers,

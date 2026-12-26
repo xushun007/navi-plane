@@ -5,6 +5,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import { expect, it } from "vitest";
 import { mcpDefinitions, openMcp, probeMcp } from "../../apps/agent-server/src/capabilities/mcp.ts";
+import { registerTools } from "../../apps/agent-server/src/harness/claude/tools.ts";
 
 const token = "private-test-credential";
 const base = {
@@ -153,7 +154,7 @@ type Opened = Awaited<ReturnType<typeof openMcp>>;
 async function attach(bridge: Opened) {
   const [left, right] = InMemoryTransport.createLinkedPair();
   const user = new Client({ name: "test", version: "1" });
-  await bridge.servers.docs.instance.connect(right);
+  await registerTools([bridge.servers.docs]).servers.docs.instance.connect(right);
   await user.connect(left);
   return {
     listTools: () => user.listTools(),
@@ -170,7 +171,7 @@ it("bridges only approved tools across paged discovery, validates arguments, str
   await fixture(
     async ({ url, requests, auth, deleted }) => {
       const bridge = await openMcp(config([{ ...base, url }]), new AbortController().signal);
-      expect(bridge.names).toEqual(["mcp__docs__lookup"]);
+      expect(bridge.names).toEqual(["docs.lookup"]);
       const client = await attach(bridge);
       try {
         const { tools } = await client.listTools();
@@ -348,7 +349,7 @@ it("requires an exact, one-shot SDK permit before sending guarded calls", async 
       );
       const client = await attach(bridge);
       try {
-        const permit = { name: "mcp__docs__lookup", input: { query: "Navi" } };
+        const permit = { name: "docs.lookup", input: { query: "Navi" } };
         const call = (id: string, query = "Navi") =>
           client.callTool({
             name: "lookup",
@@ -356,6 +357,12 @@ it("requires an exact, one-shot SDK permit before sending guarded calls", async 
             _meta: { "claudecode/toolUseId": id },
           });
         expect(bridge.knownFields(permit.name, ["unlisted"])).toBe(false);
+        const direct = bridge.servers.docs.tools[0];
+        expect((await direct.invoke(permit.input)).isError).toBe(true);
+        bridge.grant("direct", permit);
+        expect((await direct.invoke(permit.input, { callId: "direct" })).isError).toBeFalsy();
+        expect((await direct.invoke(permit.input, { callId: "direct" })).isError).toBe(true);
+        expect(requests.filter((r) => r.method === "tools/call")).toHaveLength(1);
         expect((await call("unknown")).isError).toBe(true);
         bridge.grant("a", permit);
         expect((await call("a", "different")).isError).toBe(true);
@@ -363,7 +370,7 @@ it("requires an exact, one-shot SDK permit before sending guarded calls", async 
         bridge.grant("b", permit);
         expect((await call("b")).isError).toBeFalsy();
         expect((await call("b")).isError).toBe(true);
-        expect(requests.filter((r) => r.method === "tools/call")).toHaveLength(1);
+        expect(requests.filter((r) => r.method === "tools/call")).toHaveLength(2);
       } finally {
         await client.close();
         await bridge.close();

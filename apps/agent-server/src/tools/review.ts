@@ -1,8 +1,8 @@
-import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import type { RecoveryHistory } from "@navi/protocol/internal";
 import { z } from "zod";
+import { defineTool } from "./definition.ts";
 
-export const reviewName = "mcp__history__review_run";
+export const reviewName = "history.review_run";
 
 export function reviewTurn(history: RecoveryHistory, turn?: number) {
   const selected = turn ?? history.total;
@@ -28,11 +28,11 @@ export function reviewTurn(history: RecoveryHistory, turn?: number) {
   };
 }
 
-export function reviewServer(history: RecoveryHistory) {
-  return createSdkMcpServer({
+export function reviewTools(history: RecoveryHistory) {
+  return {
     name: "history",
     tools: [
-      tool(
+      defineTool(
         "review_run",
         "Read a prior turn's recorded status, failure code, last reported plan, tool outcomes and published file count in this session. Defaults to the previous turn. A successful save step only stages a file. Never infer unrecorded causes.",
         { turn: z.number().int().positive().optional() },
@@ -41,5 +41,5 @@ export function reviewServer(history: RecoveryHistory) {
         }),
       ),
     ],
-  });
+  };
 }

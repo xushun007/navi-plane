@@ -81,3 +81,14 @@ it("keeps Postgres queries independent of the write store and HTTP on focused re
     expect(source, file).not.toContain("postgres/store.ts");
   }
 });
+
+it("keeps tool definitions and MCP discovery independent of Claude registration", () => {
+  const root = "apps/agent-server/src";
+  const files = globSync(`${root}/{tools,capabilities}/**/*.ts`);
+  expect(files.length).toBeGreaterThan(0);
+  for (const file of files) {
+    expect(readFileSync(file, "utf8"), file).not.toMatch(
+      /@anthropic-ai\/claude-agent-sdk|claudecode\/toolUseId|mcp__|from ["'][^"']*harness\//,
+    );
+  }
+});

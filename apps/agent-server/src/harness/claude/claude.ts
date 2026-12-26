@@ -12,7 +12,7 @@ import { waitForDecision } from "../../execution/approvals.ts";
 import type { ModelObserver } from "../../observability/tracing.ts";
 import { type CloudSession, cloudSession } from "../../sandbox/session.ts";
 import { fileTool, saveName } from "../../tools/artifacts.ts";
-import { bashName, bashServer } from "../../tools/bash/bash.ts";
+import { bashName, bashTools } from "../../tools/bash/bash.ts";
 import {
   bashOutput,
   commandPreview,
@@ -20,14 +20,15 @@ import {
   safeName,
   toolFailure,
 } from "../../tools/bash/bash-display.ts";
-import { projectNames, projectTools } from "../../tools/project-tools.ts";
-import { reviewName, reviewServer } from "../../tools/review.ts";
-import { assetName, assetServer } from "../../tools/skill-assets.ts";
+import { projectTools } from "../../tools/project-tools.ts";
+import { reviewName, reviewTools } from "../../tools/review.ts";
+import { assetName, assetTools } from "../../tools/skill-assets.ts";
 import { transfers } from "../../tools/tool-progress.ts";
 import { capabilityOptions, skillInstructions } from "./capabilities.ts";
 import { resolveContext } from "./context.ts";
 import { taskPlan, todoName, todoPrompt } from "./plan.ts";
 import { liveInput } from "./steering.ts";
+import { registerTools } from "./tools.ts";
 import { modelUsage, summarize } from "./usage.ts";
 import { prepareClaudeWorkspace } from "./workspace.ts";
 
@@ -155,7 +156,7 @@ async function* runAttempt(
   const changes = new Map<string, ShellChanges>();
   const shell =
     provider.sandbox || provider.agent?.tools.includes("bash")
-      ? bashServer(
+      ? bashTools(
           cwd,
           documents,
           abortController.signal,
@@ -173,7 +174,15 @@ async function* runAttempt(
   const storage =
     canSave && !project ? fileTool(abortController.signal, shell ? cwd : undefined) : null;
   const review =
-    input.history?.total && (!provider.agent || shell) ? reviewServer(input.history) : null;
+    input.history?.total && (!provider.agent || shell) ? reviewTools(input.history) : null;
+  const { servers, names } = registerTools([
+    ...Object.values(external.servers),
+    ...(imported?.assets ? [assetTools(imported.assets)] : []),
+    ...(project ? [project.group] : []),
+    ...(review ? [review] : []),
+    ...(storage ? [storage.group] : []),
+    ...(shell ? [shell] : []),
+  ]);
   const { options, extension } = capabilityOptions(provider.skills ?? [], external);
   const updates = taskPlan();
   const calls = new Map<string, Step>();
@@ -182,17 +191,18 @@ async function* runAttempt(
     const phase = input === undefined ? "preparing" : "executing";
     if (existing && (existing.phase === "executing" || phase === "preparing")) return;
     const filename = input && typeof input === "object" && "name" in input ? input.name : undefined;
+    const key = names.get(name) ?? name;
     const action =
-      (imported?.assets && name === assetName
+      (imported?.assets && key === assetName
         ? { tool: "resource" as const, name: imported.profile.name }
         : undefined) ??
-      extension(name, input) ??
-      project?.describe(name, input) ??
-      (storage && name === saveName
+      extension(key, input) ??
+      project?.describe(key, input) ??
+      (storage && key === saveName
         ? { tool: "save" as const, name: artifact.shape.name.safeParse(filename).data }
-        : shell && name === bashName
+        : shell && key === bashName
           ? { tool: "bash" as const, command: commandPreview(input) }
-          : review && name === reviewName
+          : review && key === reviewName
             ? { tool: "review" as const }
             : undefined);
     if (!action) return;
@@ -203,18 +213,13 @@ async function* runAttempt(
   }
   const canUseTool: CanUseTool = async (name, args, opts) => {
     const denied = { behavior: "deny" as const, message: "Tool not authorized. Do not retry." };
-    if (!input.runId || !external.guarded.has(name)) return denied;
+    const key = names.get(name);
+    if (!input.runId || !key || !external.guarded.has(key)) return denied;
     const id = opts.toolUseID;
     const step = start(id, name, args) ?? calls.get(id);
-    if (
-      !step?.name ||
-      step.tool !== "mcp" ||
-      step.approval ||
-      step.name !== name.slice(5).replace("__", ".")
-    )
-      return denied;
+    if (!step?.name || step.tool !== "mcp" || step.approval || step.name !== key) return denied;
     const fields = Object.keys(args);
-    if (!external.knownFields(name, fields)) return denied;
+    if (!external.knownFields(key, fields)) return denied;
     function publish(status: NonNullable<Step["approval"]>["status"]) {
       if (!step) return;
       step.approval = { status, fields };
@@ -228,17 +233,11 @@ async function* runAttempt(
     if (signal.aborted) return denied;
     publish(status);
     if (status !== "approved") return denied;
-    external.grant(id, { name, input: structuredClone(args) });
+    external.grant(id, { name: key, input: structuredClone(args) });
     return { behavior: "allow", updatedInput: args };
   };
-  const available = [
-    ...external.names,
-    ...(imported?.assets ? [assetName] : []),
-    ...(project ? Object.values(projectNames) : []),
-    ...(review ? [reviewName] : []),
-    ...(storage ? [saveName] : []),
-    ...(shell ? [bashName] : []),
-  ];
+  const available = [...names.keys()];
+  const allowed = available.filter((id) => !external.guarded.has(names.get(id) ?? ""));
   const live = steering ? liveInput(steering) : undefined;
   const stream = query({
     prompt: live
@@ -306,19 +305,8 @@ async function* runAttempt(
         .join("\n"),
       ...options,
       verbatimPrompts: true,
-      mcpServers: {
-        ...external.servers,
-        ...(imported?.assets && { skills: assetServer(imported.assets) }),
-        ...(project && { project: project.server }),
-        ...(review && { history: review }),
-        ...(storage && { navi: storage.server }),
-        ...(shell && { shell }),
-      },
-      allowedTools: [
-        ...available.filter((name) => !external.guarded.has(name)),
-        todoName,
-        ...(external.search ? ["ToolSearch"] : []),
-      ],
+      mcpServers: servers,
+      allowedTools: [...allowed, todoName, ...(external.search ? ["ToolSearch"] : [])],
       permissionMode: external.guarded.size ? "default" : "dontAsk",
       ...(external.guarded.size && { canUseTool }),
       strictMcpConfig: true,
