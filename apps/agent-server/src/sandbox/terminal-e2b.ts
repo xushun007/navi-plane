@@ -7,6 +7,40 @@ import type { TerminalProvider } from "./terminal.ts";
 import { captureCommand, decodeSnapshot } from "./transfer.ts";
 
 export class WorkConflict extends Error {}
+export class UnconfirmedPty extends Error {}
+
+// E2B rejects wait() for nonzero exits as well as transport failures.
+// Only an actual exit event populates exitCode.
+export async function waitForExit(handle: {
+  wait(): Promise<unknown>;
+  readonly exitCode?: number;
+}) {
+  try {
+    await handle.wait();
+  } catch (error) {
+    if (handle.exitCode === undefined) throw error;
+  }
+}
+
+export async function stopPty(
+  handle: { wait(): Promise<unknown>; readonly exitCode?: number; disconnect(): Promise<void> },
+  kill: () => Promise<unknown>,
+) {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    await kill();
+    // Signal delivery alone is not an exit confirmation.
+    await Promise.race([
+      waitForExit(handle),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new UnconfirmedPty()), 10000).unref();
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+    await handle.disconnect();
+  }
+}
 
 // A terminal attaches to the live guest. Never restore an old snapshot over it
 // or silently replace editor changes that have yet to reach the guest.
@@ -43,16 +77,20 @@ export const openTerminal: TerminalProvider = async (request: TerminalOpen, outp
   };
   verifyWork(work.state, await capture());
   signal.throwIfAborted();
-  const handle = await sandbox.pty.create({
-    user: "user",
-    cwd: "/work",
-    cols: 80,
-    rows: 24,
-    onData: output,
-    timeoutMs: 0,
-    requestTimeoutMs: 15000,
-    envs: { ...packageEnvironment(config), HISTFILE: "/dev/null" },
-  });
+  const handle = await sandbox.pty
+    .create({
+      user: "user",
+      cwd: "/work",
+      cols: 80,
+      rows: 24,
+      onData: output,
+      timeoutMs: 0,
+      requestTimeoutMs: 15000,
+      envs: { ...packageEnvironment(config), HISTFILE: "/dev/null" },
+    })
+    .catch(() => {
+      throw new UnconfirmedPty();
+    });
   const options = { requestTimeoutMs: 10000, signal };
   return {
     idleSeconds: config.idleSeconds,
@@ -63,13 +101,7 @@ export const openTerminal: TerminalProvider = async (request: TerminalOpen, outp
       Object.assign(work.state, await capture());
       return work.save();
     },
-    wait: () => handle.wait(),
-    async stop() {
-      try {
-        await sandbox.pty.kill(handle.pid, { requestTimeoutMs: 10000 });
-      } finally {
-        await handle.disconnect();
-      }
-    },
+    wait: () => waitForExit(handle),
+    stop: () => stopPty(handle, () => sandbox.pty.kill(handle.pid, { requestTimeoutMs: 10000 })),
   };
 };

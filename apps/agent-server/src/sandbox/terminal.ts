@@ -1,7 +1,7 @@
 import { type TerminalEvent, type TerminalOpen, terminalOpen } from "@navi/protocol/internal";
 import { terminalClient } from "@navi/protocol/public";
 import type { WebSocket } from "ws";
-import { openTerminal, WorkConflict } from "./terminal-e2b.ts";
+import { openTerminal, UnconfirmedPty, WorkConflict } from "./terminal-e2b.ts";
 
 interface Pty {
   idleSeconds: number;
@@ -23,6 +23,7 @@ export function terminalSession(socket: WebSocket, open: TerminalProvider = open
   let opening = false;
   let closing = false;
   let exited = false;
+  let unconfirmed = false;
   const lifetime = new AbortController();
   const { signal } = lifetime;
   let queue = Promise.resolve();
@@ -64,13 +65,14 @@ export function terminalSession(socket: WebSocket, open: TerminalProvider = open
         try {
           await pty.stop();
         } catch {
-          send({ type: "error", code: "TERMINAL_DISCONNECTED" });
+          unconfirmed = !exited;
         }
       }
-      if (pty && !signal.aborted) await checkpoint(pty);
+      if (!unconfirmed && pty && !signal.aborted) await checkpoint(pty);
       clearTimeout(lease);
       lifetime.abort();
-      send({ type: "closed" });
+      if (unconfirmed) send({ type: "error", code: "TERMINAL_UNCONFIRMED" });
+      else send({ type: "closed" });
       socket.close();
     });
   }
@@ -135,6 +137,10 @@ export function terminalSession(socket: WebSocket, open: TerminalProvider = open
         await processMessage(value);
       })
       .catch((error) => {
+        if (error instanceof UnconfirmedPty) {
+          unconfirmed = true;
+          return close();
+        }
         close(
           error instanceof WorkConflict
             ? "WORKSPACE_CONFLICT"

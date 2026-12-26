@@ -55,6 +55,7 @@ export function registerServices(app: FastifyInstance) {
     // or release the reservation early when transport or execution is uncertain.
     const claim = await reserveTerminal(req.principal, sessionId, command.id);
     if (typeof claim === "number") return reply.code(claim).send();
+    if (!(await updateTerminal(claim, { type: "start" }))) return reply.code(409).send();
     const { id, target, workCheckpoint, workspaceVersion } = claim.request;
     try {
       const result = await invoke(node.endpoint, {
@@ -65,7 +66,11 @@ export function registerServices(app: FastifyInstance) {
         workCheckpoint,
         workspaceVersion,
       });
-      if (result.state === "unknown" || !(await updateTerminal(claim, { type: "closed" })))
+      const expected = command.action === "start" ? "started" : "stopped";
+      if (
+        ![expected, "conflict", "unavailable"].includes(result.state) ||
+        !(await updateTerminal(claim, { type: "closed" }))
+      )
         return { state: "unknown" };
       return result;
     } catch {

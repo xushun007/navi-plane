@@ -14,7 +14,7 @@ it("filters by model ref, rotates equal candidates, and drops failed probes", as
   );
   const target = { model: "fixture", ref: "a".repeat(64) };
   const first = {
-    executionProtocol: "workspace-v1-terminal",
+    executionProtocol: "workspace-v1-terminal-fenced",
     runtimeId: randomUUID(),
     active: 0,
     capacity: 1,
@@ -36,7 +36,7 @@ it("filters by model ref, rotates equal candidates, and drops failed probes", as
   offline = true;
   expect(await candidatesFor(target)).toEqual([]);
   expect(await agentCapabilities()).toEqual({ target: second.target, agents: [] });
-  second.executionProtocol = "workspace-v1";
+  second.executionProtocol = "workspace-v1-terminal";
   expect(await candidatesFor(null)).toEqual([]);
   expect(() => addresses("http://one,http://one/")).toThrow();
   expect(() => addresses("http://user@one")).toThrow();
@@ -50,7 +50,7 @@ it("deduplicates agent versions for selection while retaining all matching repli
   const agent = { id: "writer", name: "Writer", description: "", tools: [] };
   const version = { model: "fixture", ref: "f".repeat(64), agent };
   const nodes = ["one", "two"].map(() => ({
-    executionProtocol: "workspace-v1-terminal",
+    executionProtocol: "workspace-v1-terminal-fenced",
     runtimeId: randomUUID(),
     active: 0,
     capacity: 1,
@@ -82,7 +82,7 @@ it.each([false, true])(
       target,
       active: 0,
       capacity: 1,
-      executionProtocol: "workspace-v1-terminal",
+      executionProtocol: "workspace-v1-terminal-fenced",
       runtimeId: randomUUID(),
     }));
     const urls = ["http://plain", "http://sandbox"];

@@ -62,7 +62,7 @@ async function relay(client: WebSocket, claim: TerminalClaim, endpoint: string) 
   agent.once("open", async () => {
     if (closing || client.readyState !== WebSocket.OPEN) return agent.terminate();
     const now = performance.now();
-    const ok = await updateTerminal(claim, { type: "renew" }).catch(() => false);
+    const ok = await updateTerminal(claim, { type: "start" }).catch(() => false);
     if (agent.readyState !== WebSocket.OPEN) return;
     if (!ok || performance.now() - now > 10000) return stop("LEASE_LOST");
     if (closing || client.readyState !== WebSocket.OPEN) return agent.terminate();
@@ -89,6 +89,7 @@ async function relay(client: WebSocket, claim: TerminalClaim, endpoint: string) 
   // agent stops its PTY before another writer can acquire the session.
   const heartbeat = setInterval(async () => {
     if (!clientAlive) client.terminate();
+    if (!started) return;
     if (!agentAlive) return stop("TERMINAL_DISCONNECTED");
     if (client.readyState === WebSocket.OPEN) {
       clientAlive = false;
@@ -112,6 +113,7 @@ async function relay(client: WebSocket, claim: TerminalClaim, endpoint: string) 
     })) {
       if (binary || !Buffer.isBuffer(raw)) return stop("TERMINAL_PROTOCOL");
       const frame = terminalEvent.parse(JSON.parse(raw.toString()));
+      if (frame.type === "error" && frame.code === "TERMINAL_UNCONFIRMED") return stop(frame.code);
       if (frame.type === "saved") return stop("TERMINAL_PROTOCOL");
       if (frame.type === "checkpoint" || frame.type === "closed") {
         if (!(await updateTerminal(claim, frame))) return stop("LEASE_LOST");
@@ -137,7 +139,7 @@ async function relay(client: WebSocket, claim: TerminalClaim, endpoint: string) 
     clearInterval(heartbeat);
     client.off("close", detach);
     agent.close();
-    // If a PTY might still exist, let the lease expire on unknown outcomes.
+    // After start only confirmed closure or guest release can clear the writer.
     if (!started) await abandonSandbox(claim.request.sessionId, claim.token);
   }
 }

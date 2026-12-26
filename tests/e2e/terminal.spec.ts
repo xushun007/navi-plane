@@ -118,3 +118,13 @@ test("failed preflight keeps the shell available to repair /work", async ({ page
   await expect.poll(() => frames.slice(sent)).toContainEqual({ type: "input", data: "x" });
   expect(frames.filter((f) => f.type === "close")).toHaveLength(0);
 });
+
+test("shows an unconfirmed stop without claiming the final files were saved", async ({ page }) => {
+  const { terminal, send, connections } = await openTerminal(page);
+  send({ type: "error", code: "TERMINAL_UNCONFIRMED" });
+  await expect(terminal.getByRole("alert")).toContainText("无法确认远程终端已停止");
+  await expect(terminal.getByRole("status")).toHaveText("已断开");
+  expect(connections).toHaveLength(1);
+  await terminal.getByRole("button", { name: "返回资源面板" }).click();
+  await expect(terminal).toHaveCount(0);
+});
