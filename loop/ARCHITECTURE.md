@@ -55,6 +55,12 @@
 
 [ADR-011](ADR.md#adr-011) 将 HTTP、NDJSON 和拒绝回执校验移入 [Agent 客户端](../apps/control-plane/src/modules/runs/agent-client.ts)。执行编排仍负责租约、超时和事件持久化。替换传输层须保留明确未启动、事件流、结果未知三种处理路径。进程排空和隔离 PostgreSQL 测试覆盖正常执行、拒绝、错误回执和失租。
 
+### 2026-12-26 数据库启动边界
+
+[ADR-012](ADR.md#adr-012) 将迁移执行与版本核对从 Store 提取出来。控制面只有在全部迁移成功后才能接收请求和领取任务。回归见 [schema-migrations.test.ts](../tests/integration/schema-migrations.test.ts)。
+
+本轮在 `eed57ff` 基线上验证 ADR-011 和 ADR-012。Lint、类型检查、构建、212 项单测、51 项隔离 PostgreSQL 集成测试和 80 项浏览器测试通过。使用本地服务和测试数据，未执行真实云端、付费模型或 Docker Compose 部署验收。
+
 ## 候选演进顺序
 
 以下均为建议，按当前里程碑和可靠性问题调整。缺陷的优先级及修复状态由 loop 目录下的问题清单维护。
@@ -62,7 +68,7 @@
 | 顺序 | 当前耦合 | 最小改动 | 如何证明可替换 |
 | --- | --- | --- | --- |
 | 1 | [派发事务](../apps/control-plane/src/infrastructure/postgres/store.ts#L153) 同时计算负载和授予许可 | 将候选排序提取为纯函数，事务内使用当次负载并复核截止时间 | 换排序策略无需改 SQL。双控制面争抢最后一个槽位仍只有一次授权 |
-| 2 | [Store](../apps/control-plane/src/infrastructure/postgres/store.ts) 混合迁移、输入组装、产物版本和状态写入 | 先分离初始化和只读查询，再按提交、检查点、完成划分事务入口 | 隔离 PostgreSQL 并发测试覆盖锁序、旧执行者、回滚。事件回放结果与公开快照一致 |
+| 2 | [Store](../apps/control-plane/src/infrastructure/postgres/store.ts) 混合输入组装、产物版本和状态写入 | 先分离只读查询，再按提交、检查点、完成划分事务入口 | 隔离 PostgreSQL 并发测试覆盖锁序、旧执行者、回滚。事件回放结果与公开快照一致 |
 | 3 | [Runner](../apps/agent-server/src/execution/runner.ts) 按目标是否为空选择 Claude 或 Fake，工具直接依赖 SDK | 统一执行事件和取消语义，隔离工具执行与 SDK 注册 | 两种实现运行同一套基础契约测试。新增测试 Harness 不修改 Run 状态机 |
 | 4 | [Web](../apps/web/src/features/chat/Chat.tsx) 写死 SDK 名称 | 从公开能力描述读取名称和支持的工具 | 更换 Harness 无需修改聊天组件。公开事件不包含恢复正文、凭据或内部路径 |
 

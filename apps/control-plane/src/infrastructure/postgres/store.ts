@@ -1,5 +1,4 @@
 import { createHash, randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
 import { runEvent } from "@navi/protocol/events";
 import { answerPreview, contextWindow, execution, type Publication } from "@navi/protocol/internal";
 import type { Artifact, ArtifactRef, FileInfo, Step, Upload } from "@navi/protocol/public";
@@ -26,18 +25,19 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import type { Principal } from "../../http/identity.ts";
 import type { NodeInfo } from "../../modules/scheduling/registry.ts";
-
 import { artifacts } from "../files/artifacts.ts";
+import { migrate } from "./migrate.ts";
 
 const client = postgres(process.env.DATABASE_URL || "postgres://navi@127.0.0.1:55437/postgres", {
   onnotice: () => {},
 });
 export const db = drizzle(client);
-await client.begin(async (tx) => {
-  await tx`SELECT pg_advisory_xact_lock(4311006)`;
-  const schema = new URL("./migrations/001.sql", import.meta.url);
-  await tx.unsafe(await readFile(schema, "utf8"));
-});
+try {
+  await migrate(client);
+} catch (error) {
+  await client.end();
+  throw error;
+}
 export const closeStore = () => client.end();
 const now = sql`extract(epoch from clock_timestamp())*1000`;
 export type Lease = { id: string; fence: string };

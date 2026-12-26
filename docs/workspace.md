@@ -82,7 +82,7 @@ mkdir "$PWD/.local/sessions-v1" &&
 DATABASE_URL=postgres://navi@127.0.0.1:55437/navi_workspace_v1 NAVI_DATA_DIR="$PWD/.local/sessions-v1" pnpm dev:pool
 ```
 
-后续启动沿用相同的两个环境变量，只运行最后一行。控制面启动时按 [001.sql](../apps/control-plane/src/infrastructure/postgres/migrations/001.sql) 初始化新库。所有 Agent Server 和维护命令必须使用同一个绝对路径。不要混用新旧服务。
+后续启动沿用相同的两个环境变量，只运行最后一行。控制面启动时按[迁移版本](development.md#数据库迁移版本)初始化或升级数据库。所有 Agent Server 和维护命令必须使用同一个绝对路径。不要混用新旧服务。
 
 **Compose 部署**　先停止旧项目以释放端口。选择未使用过的项目名，例如运行 `docker compose -p navi-workspace-v1 up --build -d`，让 Compose 创建独立的数据库卷和工作卷。后续命令沿用该项目名。
 
