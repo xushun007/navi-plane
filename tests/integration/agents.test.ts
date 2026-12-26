@@ -6,6 +6,7 @@ import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
+import { exampleServer } from "../../apps/agent-server/src/examples/mcp.ts";
 import { capabilities, run, session, workList } from "../../packages/protocol/src/index.ts";
 import { messagesFixture } from "../fixtures/messages.ts";
 
@@ -31,8 +32,10 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
     const children: ChildProcess[] = [];
     const token = randomUUID();
     const secrets = /private-role-|fixture-only|instructions|baseURL/;
+    const mcp = exampleServer();
     const reservations = [createServer(), createServer()];
     try {
+      const url = `http://127.0.0.1:${await endpoint(mcp)}/mcp`;
       const baseURL = `http://127.0.0.1:${await endpoint(server)}`;
       const ports = await Promise.all(reservations.map(endpoint));
       for (const [i, port] of ports.entries()) {
@@ -42,6 +45,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
           name: "Writer",
           model: "deepseek-flash",
           instructions: `private-role-${i}`,
+          ...(i === 0 && { skills: ["review-guide"], mcp: ["sample"] }),
           tools: i === 0 ? [] : ["save_file", "bash"],
         };
         children.push(
@@ -52,6 +56,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
               NAVI_DATA_DIR: root,
               AGENT_PORT: String(port),
               AGENT_TOKEN: token,
+              NAVI_MCP_SERVERS: JSON.stringify([{ name: "sample", url, tools: ["lookup"] }]),
               NAVI_AGENTS: JSON.stringify([agent]),
               NAVI_DEFAULT_SANDBOX: String(i === 1),
               MODEL_NAME: "default-model",
@@ -93,7 +98,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
               headers: { "idempotency-key": key },
               payload: {
                 ref: profile.ref,
-                text: i === 0 ? "text-request" : "plan-regression bash-file-request",
+                text: i === 0 ? "capability-regression" : "plan-regression bash-file-request",
                 instructions: "browser-override",
                 tools: ["save_file"],
               },
@@ -124,6 +129,16 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
           if (i === 0) {
             expect(snapshot.statusCode).toBe(404);
             expect(raw).not.toContain("mcp__shell__bash");
+            expect(raw).toContain("评审变更或技术方案");
+            expect(raw).not.toContain("优先检查数据丢失");
+            expect(requests.some((r) => r.includes("优先检查数据丢失"))).toBe(true);
+            expect(requests.some((r) => r.includes("coordinates agents"))).toBe(true);
+            expect(result.steps).toMatchObject([
+              { tool: "skill", name: "review-guide", status: "success" },
+              { tool: "mcp", name: "sample.lookup", status: "success" },
+            ]);
+            expect(history.body).not.toMatch(/优先检查数据丢失|coordinates agents|127\.0\.0\.1/);
+            expect(raw).not.toMatch(/"name":"(Bash|Read|Write|mcp__navi__save_file)"/);
           } else {
             expect(workList.parse(snapshot.json())).toMatchObject({
               running: false,
@@ -135,6 +150,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
             ]);
             expect(history.body).not.toContain("private-form");
             expect(raw).toContain("mcp__shell__bash");
+            expect(raw).not.toMatch(/mcp__sample__lookup|review-guide/);
             expect(requests.some((r) => r.includes("toolu_bash") && r.includes("5050"))).toBe(true);
             expect(result.steps).toContainEqual(
               expect.objectContaining({
@@ -341,6 +357,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
           await exited;
         }),
       );
+      mcp.close();
       server.closeAllConnections();
       server.close();
       await rm(root, { force: true, recursive: true });

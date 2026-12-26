@@ -60,8 +60,16 @@ export function messagesFixture(beforeReply?: (index: number) => Promise<void>) 
         ].find((tool) => !raw.includes(tool.id))
       : undefined;
     const withBash = raw.includes("bash-file-request") && !raw.includes("toolu_001");
+    const capabilityCall = raw.includes("capability-regression")
+      ? [
+          { id: "toolu_skill", name: "Skill", input: { skill: "review-guide" } },
+          { id: "toolu_mcp", name: "mcp__sample__lookup", input: { term: "Navi" } },
+        ].find((tool) => !raw.includes(tool.id))
+      : undefined;
     const scripted =
-      withBash && planCall?.id === "toolu_plan_done" ? undefined : (planCall ?? projectCall);
+      withBash && planCall?.id === "toolu_plan_done"
+        ? undefined
+        : (planCall ?? projectCall ?? capabilityCall);
     const revising = raw.includes("html-revision-request");
     const shell =
       !raw.includes("restore-file-request") &&

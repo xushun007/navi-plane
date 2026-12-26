@@ -9,7 +9,8 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { CopyText } from "../../shared/ui/CopyText";
-import { Elapsed, toolLabels } from "./RunProgress";
+import { Elapsed } from "./RunProgress";
+import { toolTitle } from "./runActivity";
 import "./execution.css";
 
 const failures = {
@@ -66,13 +67,7 @@ function Entry({
   const title = (
     <>
       <Icon size={15} className={active ? "spin" : undefined} aria-hidden />
-      {bash && step.command ? (
-        <code>$ {step.command}</code>
-      ) : (
-        <span>
-          {toolLabels[step.tool]} {step.name}
-        </span>
-      )}
+      {bash && step.command ? <code>$ {step.command}</code> : <span>{toolTitle(step)}</span>}
       <span className="step-meta">
         {step.exitCode != null && <span>退出码 {step.exitCode}</span>}
         <span>{label(step, status, disconnected)}</span>
@@ -130,7 +125,10 @@ export function Execution({ run, disconnected }: { run: Run; disconnected: boole
   const [all, setAll] = useState(false);
   const busy = run.status === "RUNNING";
   const failed = run.steps.filter((step) => step.status === "failed").length;
-  const show = busy || failed > 0 || run.steps.some((step) => step.tool === "bash");
+  const show =
+    busy ||
+    failed > 0 ||
+    run.steps.some((step) => step.tool === "bash" || step.tool === "mcp" || step.tool === "skill");
   const visible = run.steps.filter(
     (step, index) => all || index >= run.steps.length - 4 || step.status !== "success",
   );

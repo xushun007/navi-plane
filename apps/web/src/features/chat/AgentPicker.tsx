@@ -2,6 +2,7 @@ import { SlidersHorizontal, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "../../shared/ui/Button";
+import { AgentCapabilities } from "./AgentCapabilities";
 import { agentName, fields, type Option, preferred, role } from "./targets";
 import "./picker.css";
 
@@ -98,6 +99,7 @@ export function AgentPicker({ options, selected, disabled, choose }: Props) {
                     </select>
                   </label>
                 ))}
+                <AgentCapabilities target={draft} />
                 {draft.cloud && (
                   <div className="cloud-notice">
                     执行命令时会向云端发送工作区和文本附件，可能产生沙箱费用。

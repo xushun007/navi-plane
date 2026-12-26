@@ -7,6 +7,7 @@
 }
 .run-progress [role="status"] {
   display: inline-flex;
+  overflow-wrap: anywhere;
   align-items: center;
   gap: 6px;
   font-weight: 500;

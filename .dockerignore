@@ -1,6 +1,9 @@
 **
 !apps/
 !apps/**
+!skills/
+!skills/*/
+!skills/*/SKILL.md
 !packages/
 !packages/**
 !package.json

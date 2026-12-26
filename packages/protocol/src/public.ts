@@ -13,10 +13,28 @@ export const prompt = z.object({
   files: uploads.optional(),
   text: z.string().trim().min(1).max(1000),
 });
+export const skillProfile = z.strictObject({
+  name: z
+    .string()
+    .max(64)
+    .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+  description: z.string().trim().min(1).max(1024),
+  version: z.string().regex(/^[a-f0-9]{64}$/),
+});
+export const mcpProfile = z.strictObject({
+  name: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/),
+  tools: z
+    .array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_-]{0,63}$/))
+    .min(1)
+    .max(16),
+  version: z.string().regex(/^[a-f0-9]{64}$/),
+});
 export const agentProfile = z.object({
   id: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/),
   name: z.string().trim().min(1).max(64),
   description: z.string().trim().max(240),
+  skills: z.array(skillProfile).min(1).max(16).optional(),
+  mcp: z.array(mcpProfile).min(1).max(8).optional(),
   tools: z
     .array(z.enum(["save_file", "bash"]))
     .max(2)
@@ -52,6 +70,24 @@ export function matchesTarget(a: Target, b: Target) {
     a.cloud?.allowInternet === b.cloud?.allowInternet &&
     a.cloud?.allowedDomains?.join(",") === b.cloud?.allowedDomains?.join(",") &&
     a.agent?.id === b.agent?.id &&
+    a.agent?.skills?.length === b.agent?.skills?.length &&
+    (a.agent?.skills ?? []).every((skill, i) => {
+      const other = b.agent?.skills?.[i];
+      return (
+        skill.name === other?.name &&
+        skill.version === other.version &&
+        skill.description === other.description
+      );
+    }) &&
+    a.agent?.mcp?.length === b.agent?.mcp?.length &&
+    (a.agent?.mcp ?? []).every((server, i) => {
+      const other = b.agent?.mcp?.[i];
+      return (
+        server.name === other?.name &&
+        server.version === other.version &&
+        server.tools.join(",") === other.tools.join(",")
+      );
+    }) &&
     a.agent?.tools.join(",") === b.agent?.tools.join(",")
   );
 }

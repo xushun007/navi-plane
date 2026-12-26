@@ -67,7 +67,7 @@ test("selects an agent by version, preserves the binding and blocks unavailable 
   await expect(dialog.getByText(/pypi.org/)).toBeVisible();
   await dialog.getByRole("button", { name: "应用" }).click();
   await expect(page.getByText(/default · 云端 Linux · 限定联网/)).toBeVisible();
-  await expect(page.getByText(/会向云端发送工作区/)).toBeVisible();
+  await expect(page.locator("footer")).toContainText("会向云端发送工作区");
   await picker.selectOption(agent.id);
   await settings.click();
   await dialog.getByLabel("配置版本").selectOption(next.ref);
@@ -136,4 +136,89 @@ test("selects a named-only cloud agent on mobile and sends its exact network bin
   await page.getByRole("button", { name: "发送", exact: true }).click();
   expect((await posted).postDataJSON().ref).toBe(online.ref);
   await expect(page.getByRole("textbox", { name: "输入消息" })).toHaveValue("test");
+});
+
+test("shows version-bound skills and MCP tools before sending and in saved sessions", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  const sessionId = crypto.randomUUID();
+  const agent = { id: "planner", name: "规划助手", description: "整理清单", tools: [] };
+  const basic = { model: "test", ref: "a".repeat(64), agent };
+  const skill = {
+    name: "release-notes",
+    description: "整理本次发布的变更",
+    version: "b".repeat(64),
+  };
+  const server = { name: "catalog", tools: ["lookup", "list"], version: "c".repeat(64) };
+  const bound = {
+    ...basic,
+    ref: "d".repeat(64),
+    agent: { ...agent, skills: [skill], mcp: [server] },
+  };
+  const current = {
+    id: crypto.randomUUID(),
+    sessionId,
+    text: "整理发布内容",
+    answer: "请重试查询",
+    status: "SUCCEEDED",
+    sequence: 4,
+    started: 1,
+    finished: 2,
+    steps: [
+      { id: crypto.randomUUID(), tool: "skill", name: skill.name, status: "success" },
+      { id: crypto.randomUUID(), tool: "mcp", name: "catalog.lookup", status: "failed" },
+    ],
+  };
+  let sent = false;
+  await page.route("**/v1/**", (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/v1/me") return route.fulfill({ json: { tenantId: "local", ownerId: "local" } });
+    if (path === "/v1/capabilities")
+      return route.fulfill({ json: { target: null, agents: sent ? [basic] : [basic, bound] } });
+    if (path === "/v1/sessions")
+      return route.fulfill({
+        json: sent ? [{ id: sessionId, title: "历史会话", target: bound }] : [],
+      });
+    if (path === "/v1/runs") {
+      sent = true;
+      return route.fulfill({ json: current });
+    }
+    if (path === `/v1/sessions/${sessionId}/runs`) return route.fulfill({ json: [current] });
+    return route.abort();
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "高级设置", exact: true }).click();
+  const settings = page.getByRole("dialog");
+  const capabilities = page.getByRole("region", { name: "绑定能力" });
+  await expect(capabilities).toHaveText(/仅文本回复/);
+  await settings.getByLabel("配置版本").selectOption(bound.ref);
+  await expect(capabilities).toContainText(skill.description);
+  await expect(capabilities).toContainText(server.name);
+  await expect(capabilities.locator("code")).toHaveText(server.tools);
+  expect(await settings.evaluate((el) => el.clientWidth >= el.scrollWidth)).toBe(true);
+  await settings.getByRole("button", { name: "应用" }).click();
+  await expect(page.locator(".agent-info")).toContainText("1 个技能 · 1 个 MCP 服务");
+  await expect(page.locator(".agent-info")).not.toContainText("仅文本回复");
+  await page.getByRole("textbox", { name: "输入消息" }).fill(current.text);
+  const submitted = page.waitForRequest("**/v1/runs");
+  await page.getByRole("button", { name: "发送", exact: true }).click();
+  expect((await submitted).postDataJSON()).toEqual({
+    ref: bound.ref,
+    text: current.text,
+    files: [],
+  });
+  await expect(page.getByText(current.answer, { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(page.getByText(/当前版本不可用/)).toBeVisible();
+  await expect(page.getByText("加载技能 release-notes")).toBeVisible();
+  const entry = page.locator(".steps li").filter({ hasText: "调用 MCP 工具 catalog.lookup" });
+  await expect(entry).toContainText("失败");
+  await page.getByRole("button", { name: "执行详情" }).click();
+  for (const version of [skill.version, server.version]) {
+    await capabilities.getByText(`版本 ${version.slice(0, 8)}`).click();
+    await expect(capabilities.getByText(version, { exact: true })).toBeVisible();
+  }
+  await expect(capabilities.locator("code")).toHaveText(server.tools);
+  expect(await capabilities.evaluate((el) => el.clientWidth >= el.scrollWidth)).toBe(true);
 });

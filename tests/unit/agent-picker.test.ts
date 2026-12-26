@@ -1,11 +1,14 @@
 import { expect, it } from "vitest";
 import {
+  boundTools,
+  capabilitySummary,
   fields,
   type Option,
   preferred,
   targets,
 } from "../../apps/web/src/features/chat/targets.ts";
-import { matchesTarget } from "../../packages/protocol/src/public.ts";
+import { runActivity } from "../../apps/web/src/features/runs/runActivity.ts";
+import { matchesTarget, run } from "../../packages/protocol/src/public.ts";
 
 const base = { ref: "a".repeat(64), model: "first" };
 const cloud = { ...base, ref: "b".repeat(64), sandbox: true, cloud: { allowInternet: false } };
@@ -32,4 +35,52 @@ it("chooses a registered configuration and applies dependent settings in order",
   expect(choose(second, "Harness", "test-engine")).toEqual(another);
   expect(matchesTarget(base, { ...base, harness: "Claude Agent SDK" })).toBe(true);
   expect(matchesTarget(base, { ...base, harness: "test-engine" })).toBe(false);
+});
+
+it("shows only eligible built-ins for legacy targets, prior runs and project drafts", () => {
+  expect(boundTools(base, false, false)).toEqual(["save_file"]);
+  expect(boundTools(base, true, true)).toEqual([
+    "list_files",
+    "read_file",
+    "edit_file",
+    "review_run",
+  ]);
+  expect(boundTools(cloud, true, false)).toEqual(["save_file", "bash", "review_run"]);
+  const agent: NonNullable<Option["agent"]> = {
+    id: "writer",
+    name: "Writer",
+    description: "",
+    tools: ["save_file"],
+  };
+  expect(boundTools({ ...base, agent }, true, false)).toEqual(["save_file"]);
+  expect(boundTools({ ...base, agent: { ...agent, tools: ["bash"] } }, true, true)).toEqual([
+    "bash",
+    "review_run",
+  ]);
+  expect(capabilitySummary({ ...base, agent }, true)).toContain("可提议项目修改");
+  expect(capabilitySummary({ ...base, agent: { ...agent, tools: [] } }, false)).toContain(
+    "仅文本回复",
+  );
+});
+
+it("distinguishes skill loading, MCP calls, preparing arguments and lost connections", () => {
+  const current = run.parse({
+    id: crypto.randomUUID(),
+    sessionId: crypto.randomUUID(),
+    started: 1,
+    finished: null,
+    status: "RUNNING",
+    sequence: 1,
+    text: "test",
+    answer: "",
+    steps: [{ id: crypto.randomUUID(), tool: "skill", status: "running" }],
+  });
+  expect(runActivity(current, false)).toBe("加载技能");
+  current.steps[0].name = "release-notes";
+  expect(runActivity(current, false)).toBe("加载技能 release-notes");
+  current.steps[0] = { ...current.steps[0], tool: "mcp", name: "catalog.lookup" };
+  expect(runActivity(current, false)).toBe("调用 MCP 工具 catalog.lookup");
+  current.steps[0].phase = "preparing";
+  expect(runActivity(current, false)).toBe("正在准备工具参数");
+  expect(runActivity(current, true)).toBe("等待重新连接");
 });
