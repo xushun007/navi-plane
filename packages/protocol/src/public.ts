@@ -29,12 +29,15 @@ export const mcpProfile = z.strictObject({
     .max(16),
   version: z.string().regex(/^[a-f0-9]{64}$/),
 });
+const extensions = z.strictObject({
+  skills: z.array(skillProfile).min(1).max(16).optional(),
+  mcp: z.array(mcpProfile).min(1).max(8).optional(),
+});
 export const agentProfile = z.object({
   id: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/),
   name: z.string().trim().min(1).max(64),
   description: z.string().trim().max(240),
-  skills: z.array(skillProfile).min(1).max(16).optional(),
-  mcp: z.array(mcpProfile).min(1).max(8).optional(),
+  ...extensions.shape,
   tools: z
     .array(z.enum(["save_file", "bash"]))
     .max(2)
@@ -43,6 +46,7 @@ export const agentProfile = z.object({
 // Targets created before harness metadata was introduced all used Claude.
 export const defaultHarness = "Claude Agent SDK";
 const modelTarget = z.object({
+  extensions: extensions.optional(),
   harness: z.string().trim().min(1).max(64).optional(),
   sandbox: z.boolean().optional(),
   cloud: z
@@ -59,6 +63,28 @@ export const target = modelTarget.extend({ agent: agentProfile.optional() }).nul
 const agentTarget = modelTarget.extend({ agent: agentProfile });
 export type AgentTarget = z.infer<typeof agentTarget>;
 export type Target = z.infer<typeof target>;
+function sameExtensions(a?: z.infer<typeof extensions>, b?: z.infer<typeof extensions>) {
+  return (
+    a?.skills?.length === b?.skills?.length &&
+    (a?.skills ?? []).every((skill, i) => {
+      const other = b?.skills?.[i];
+      return (
+        skill.name === other?.name &&
+        skill.version === other.version &&
+        skill.description === other.description
+      );
+    }) &&
+    a?.mcp?.length === b?.mcp?.length &&
+    (a?.mcp ?? []).every((server, i) => {
+      const other = b?.mcp?.[i];
+      return (
+        server.name === other?.name &&
+        server.version === other.version &&
+        server.tools.join(",") === other.tools.join(",")
+      );
+    })
+  );
+}
 export function matchesTarget(a: Target, b: Target) {
   if (!a || !b) return a === b;
   return (
@@ -70,24 +96,8 @@ export function matchesTarget(a: Target, b: Target) {
     a.cloud?.allowInternet === b.cloud?.allowInternet &&
     a.cloud?.allowedDomains?.join(",") === b.cloud?.allowedDomains?.join(",") &&
     a.agent?.id === b.agent?.id &&
-    a.agent?.skills?.length === b.agent?.skills?.length &&
-    (a.agent?.skills ?? []).every((skill, i) => {
-      const other = b.agent?.skills?.[i];
-      return (
-        skill.name === other?.name &&
-        skill.version === other.version &&
-        skill.description === other.description
-      );
-    }) &&
-    a.agent?.mcp?.length === b.agent?.mcp?.length &&
-    (a.agent?.mcp ?? []).every((server, i) => {
-      const other = b.agent?.mcp?.[i];
-      return (
-        server.name === other?.name &&
-        server.version === other.version &&
-        server.tools.join(",") === other.tools.join(",")
-      );
-    }) &&
+    sameExtensions(a.agent, b.agent) &&
+    sameExtensions(a.extensions, b.extensions) &&
     a.agent?.tools.join(",") === b.agent?.tools.join(",")
   );
 }
@@ -195,6 +205,7 @@ export type Run = z.infer<typeof run>;
 export const capabilities = z.object({
   target,
   defaults: z.array(modelTarget).optional(),
+  continuations: z.array(modelTarget).optional(),
   agents: z.array(agentTarget).optional(),
 });
 export type Capabilities = z.infer<typeof capabilities>;

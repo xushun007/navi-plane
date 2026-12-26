@@ -12,6 +12,7 @@ import { runActivity } from "../runs/runActivity";
 import { AgentCapabilities } from "./AgentCapabilities";
 import { AgentPicker } from "./AgentPicker";
 import { Message } from "./Message";
+import { SkillSuggestions } from "./SkillSuggestions";
 import { SteerButton, useSteering } from "./Steering";
 import {
   agentName,
@@ -61,7 +62,13 @@ export function Chat({ id, pendingId, details, onSent, target, configured }: Pro
   const selected = id ? target : choice ? options.find((t) => t.ref === choice) : initial;
   const legacy = Boolean(id && target === null);
   const name = selected ? (selected.agent?.name ?? selected.model) : legacy ? "离线会话" : "加载中";
-  const available = legacy || Boolean(selected && options.some((t) => matchesTarget(t, selected)));
+  const available =
+    legacy ||
+    Boolean(
+      selected &&
+        (options.some((t) => matchesTarget(t, selected)) ||
+          (id && configured.continuations?.some((t) => matchesTarget(t, selected)))),
+    );
   const info = !available
     ? id
       ? "当前版本不可用，请等待服务恢复或新建会话"
@@ -241,7 +248,7 @@ export function Chat({ id, pendingId, details, onSent, target, configured }: Pro
           </div>
         )}
         <div className="column dock">
-          {selected && (!id || selected.agent || selected.sandbox) && (
+          {selected && (!id || selected.agent || selected.extensions || selected.sandbox) && (
             <div className="agent-info">
               {selected.agent?.description && !id && !selected.cloud && (
                 <span>{selected.agent.description}</span>
@@ -258,6 +265,9 @@ export function Chat({ id, pendingId, details, onSent, target, configured }: Pro
           <ComposerPrimitive.AttachmentDropzone disabled={steering.active}>
             <ComposerPrimitive.Root className="composer">
               <PendingFiles />
+              {selected && available && !pending && !steering.active && !running && (
+                <SkillSuggestions target={selected} focus={() => input.current?.focus()} />
+              )}
               <ComposerPrimitive.Input
                 ref={input}
                 addAttachmentOnPaste={!steering.active}

@@ -2,22 +2,36 @@
 
 [Agent 注册与版本绑定](agents.md) · [本地评审技能](../skills/review-guide/SKILL.md) · [示例 MCP 服务](../apps/agent-server/src/examples/mcp.ts)
 
-每个自定义 Agent 可选用一组静态 Skill 和 MCP 工具。默认助手和没有声明这些能力的 Agent 保持原有权限。Web 端在「高级设置」和会话执行详情显示绑定名称、工具和版本，执行中可查看实际调用及结果状态。
+通用助手与自定义 Agent 共用服务端能力注册表，各自声明允许使用的 Skill 和 MCP 服务。默认不授权任何扩展。在「高级设置」或会话执行详情查看绑定名称、工具和版本。
 
-## 本地验证
+## 通用助手本地验证
 
-在仓库根目录运行 `pnpm mcp:example` 并保持进程运行。它只监听本机 4590 端口，提供一个只读词条查询工具。下面是本机运行 Agent Server 时的示例。把模型改为已配置的模型名，有其他 Agent 时将新定义追加到原数组。
+在仓库根目录运行 `pnpm mcp:example` 并保持进程运行。它只监听本机 4590 端口，提供只读词条查询。使用现有模型配置，在本机 Agent Server 环境中设置以下变量。
 
 ```dotenv
 NAVI_MCP_SERVERS='[{"name":"sample","url":"http://127.0.0.1:4590/mcp","tools":["lookup"]}]'
-NAVI_AGENTS='[{"id":"reviewer","name":"方案评审","model":"deepseek-v4.1-flash","instructions":"按评审指南给出有依据的意见，需要解释 Navi 时查询本地词条。","skills":["review-guide"],"mcp":["sample"]}]'
+NAVI_DEFAULT_CAPABILITIES='{"skills":["review-guide"],"mcp":["sample"]}'
 ```
 
-重启相关 Agent Server。新建会话，选择「方案评审」，发送以下任务。
+重启相关 Agent Server，打开新会话，保持「通用助手」。可以直接发送任务。
 
-> 请先调用 review-guide，再用 sample.lookup 查询 Navi。评审这个变更方案「所有会话共享一个可写目录」，给出一个可验证的风险。
+> 查一下本地词条 Navi，按评审指南评审「所有会话共享一个可写目录」，给出一个可验证的风险。
 
-应看到「加载技能 review-guide」和「调用 MCP 工具 sample.lookup」。模型按任务决定是否调用。上例不授予 Bash 和文件写入权限。若服务停机或工具不兼容，绑定该服务的运行会在模型调用前失败。恢复服务或移除对应绑定后再试。
+模型根据描述决定是否加载技能或调用工具。要明确指定技能，在新一轮消息开头输入 `/`，在建议中选择，或直接发送以下指令。
+
+> /review-guide 评审所有会话共享一个可写目录的风险。
+
+显式选择会把已授权的技能正文直接提供给本轮模型，并记录加载步骤。只识别开头的一个完整技能名，附件、历史和执行中追加的指令不会触发快捷命令。MCP 工具仍由模型按需调用。示例中的执行步骤名称为「加载技能 review-guide」和「调用 MCP 工具 sample.lookup」。服务停机或工具不兼容时，绑定该服务的运行会在模型调用前失败。
+
+首次启用通用助手扩展后，原先无扩展的会话仍以原权限续聊。新会话使用新配置。已有扩展的会话保留版本绑定，后续修改配置时需保留匹配的运行节点。通用助手的 Bash 和文件权限沿用原策略。
+
+## 自定义 Agent
+
+自定义 Agent 在 `NAVI_AGENTS` 内独立声明权限。以下定义只允许评审技能和词条工具，替换模型名后可追加到原数组。
+
+```json
+{"id":"reviewer","name":"方案评审","model":"deepseek-v4.1-flash","instructions":"按评审指南给出有依据的意见，需要解释 Navi 时查询本地词条。","skills":["review-guide"],"mcp":["sample"]}
+```
 
 ## 配置与版本
 

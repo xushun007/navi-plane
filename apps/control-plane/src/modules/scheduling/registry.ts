@@ -62,7 +62,13 @@ export async function agentCapabilities(ref?: string) {
   const models = nodes.flatMap((n) => (n?.target ? [n.target] : []));
   const defaults = Array.from(new Map(models.map((t) => [t.ref, t])).values());
   const target = ref ? [...defaults, ...agents].find((t) => t.ref === ref) : defaults[0];
-  return { target: target ?? null, agents, ...(defaults.length > 1 ? { defaults } : {}) };
+  const continuations = nodes.flatMap((n) => n?.continuations ?? []);
+  return {
+    target: target ?? null,
+    agents,
+    ...(continuations.length && { continuations }),
+    ...(defaults.length > 1 ? { defaults } : {}),
+  };
 }
 let cursor = 0;
 export async function candidatesFor(target: Target) {
@@ -71,6 +77,7 @@ export async function candidatesFor(target: Target) {
       !!n &&
       (!target ||
         matchesTarget(n.target, target) ||
+        n.continuations?.some((t) => matchesTarget(t, target)) ||
         Boolean(n.agents?.some((a) => matchesTarget(a, target)))),
   );
   if (!nodes.length) return [];

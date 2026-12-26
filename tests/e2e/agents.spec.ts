@@ -195,7 +195,7 @@ test("shows version-bound skills and MCP tools before sending and in saved sessi
   await settings.getByLabel("配置版本").selectOption(bound.ref);
   await expect(capabilities).toContainText(skill.description);
   await expect(capabilities).toContainText(server.name);
-  await expect(capabilities.locator("code")).toHaveText(server.tools);
+  await expect(capabilities.locator("code")).toHaveText([`/${skill.name}`, ...server.tools]);
   expect(await settings.evaluate((el) => el.clientWidth >= el.scrollWidth)).toBe(true);
   await settings.getByRole("button", { name: "应用" }).click();
   await expect(page.locator(".agent-info")).toContainText("1 个技能 · 1 个 MCP 服务");
@@ -219,6 +219,32 @@ test("shows version-bound skills and MCP tools before sending and in saved sessi
     await capabilities.getByText(`版本 ${version.slice(0, 8)}`).click();
     await expect(capabilities.getByText(version, { exact: true })).toBeVisible();
   }
-  await expect(capabilities.locator("code")).toHaveText(server.tools);
+  await expect(capabilities.locator("code")).toHaveText([`/${skill.name}`, ...server.tools]);
   expect(await capabilities.evaluate((el) => el.clientWidth >= el.scrollWidth)).toBe(true);
+});
+
+test("offers the default assistant's slash skills without switching roles", async ({ page }) => {
+  const target = {
+    model: "default",
+    ref: "a".repeat(64),
+    extensions: {
+      skills: [{ name: "review-guide", description: "检查方案风险", version: "b".repeat(64) }],
+    },
+  };
+  await page.route("**/v1/**", (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/v1/me") return route.fulfill({ json: { tenantId: "local", ownerId: "local" } });
+    if (path === "/v1/capabilities") return route.fulfill({ json: { target } });
+    if (path === "/v1/sessions") return route.fulfill({ json: [] });
+    return route.abort();
+  });
+  await page.goto("/");
+  const input = page.getByRole("textbox", { name: "输入消息" });
+  await input.fill("/rev");
+  await page.getByRole("button", { name: /review-guide/ }).click();
+  await expect(input).toHaveValue("/review-guide ");
+  await expect(input).toBeFocused();
+  await expect(page.getByRole("group", { name: "可用技能" })).toHaveCount(0);
+  await input.fill("/other");
+  await expect(page.getByText("当前会话没有匹配的技能")).toBeVisible();
 });

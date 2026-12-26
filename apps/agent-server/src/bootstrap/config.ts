@@ -79,6 +79,8 @@ function environment(): NodeJS.ProcessEnv {
     }
     return {
       ...combined,
+      NAVI_DEFAULT_CAPABILITIES:
+        process.env.NAVI_DEFAULT_CAPABILITIES ?? env.NAVI_DEFAULT_CAPABILITIES,
       NAVI_SKILLS_DIR: process.env.NAVI_SKILLS_DIR ?? env.NAVI_SKILLS_DIR,
       MODEL_REASONING_EFFORT: process.env.MODEL_REASONING_EFFORT ?? env.MODEL_REASONING_EFFORT,
       NAVI_DEFAULT_SANDBOX: process.env.NAVI_DEFAULT_SANDBOX ?? env.NAVI_DEFAULT_SANDBOX,
@@ -112,16 +114,50 @@ function binding(identity: unknown[], cloud?: E2BConfig) {
 export function describe(provider: Provider | null) {
   if (!provider) return null;
   const { model, baseURL } = provider;
+  const identity: unknown[] = ["default-v1", baseURL, model, Boolean(provider.sandbox)];
+  const extensions = profiles(provider);
+  if (provider.skills || provider.mcp) identity.push(extensions);
   return {
     model,
     harness: defaultHarness,
     ...(provider.sandbox ? { sandbox: true } : {}),
-    ...binding(["default-v1", baseURL, model, Boolean(provider.sandbox)], provider.cloud),
+    ...((provider.skills || provider.mcp) && { extensions }),
+    ...binding(identity, provider.cloud),
   };
 }
 
 function unique(names: string[]) {
   return new Set(names).size === names.length;
+}
+
+const grant = z.strictObject({
+  skills: z.array(skillProfile.shape.name).min(1).max(16).refine(unique).optional(),
+  mcp: z.array(mcpProfile.shape.name).min(1).max(8).refine(unique).optional(),
+});
+function profiles({ skills, mcp }: Pick<Provider, "skills" | "mcp">) {
+  return {
+    ...(skills && { skills: skills.map((s) => s.profile) }),
+    ...(mcp && { mcp: mcp.map((s) => s.profile) }),
+  };
+}
+function capabilityRegistry(env: NodeJS.ProcessEnv) {
+  const servers = mcpDefinitions(env);
+  const loadSkill = skillLoader(env.NAVI_SKILLS_DIR);
+  return ({ skills, mcp }: z.infer<typeof grant>) => ({
+    skills: skills?.map(loadSkill),
+    mcp: mcp?.map((name) => {
+      const server = servers.get(name);
+      if (!server) throw new Error("Unknown or disabled Agent MCP server");
+      return server;
+    }),
+  });
+}
+function defaultGrant(raw?: string) {
+  try {
+    return grant.parse(raw?.trim() ? JSON.parse(raw) : {});
+  } catch {
+    throw new Error("Invalid NAVI_DEFAULT_CAPABILITIES configuration");
+  }
 }
 
 const definition = agentProfile
@@ -130,8 +166,7 @@ const definition = agentProfile
     instructions: z.string().trim().min(1).max(16000),
     description: agentProfile.shape.description.default(""),
     tools: agentProfile.shape.tools.default([]),
-    skills: z.array(skillProfile.shape.name).min(1).max(16).refine(unique).optional(),
-    mcp: z.array(mcpProfile.shape.name).min(1).max(8).refine(unique).optional(),
+    ...grant.shape,
   })
   .strict();
 
@@ -159,29 +194,27 @@ export function loadRegistry(env: NodeJS.ProcessEnv = environment()) {
     provider.cloud = cloud;
     provider.githubSessions = githubSessions;
   }
-  const target = describe(provider);
+  const bind = capabilityRegistry(env);
+  const grants = defaultGrant(env.NAVI_DEFAULT_CAPABILITIES);
+  const active =
+    provider && (grants.skills || grants.mcp) ? { ...provider, ...bind(grants) } : provider;
+  if (!provider && (grants.skills || grants.mcp))
+    throw new Error("Default capabilities require a configured model");
+  const target = describe(active);
+  // Existing sessions retain their exact original permissions after first enabling extensions.
+  const legacy = active !== provider ? describe(provider) : null;
   const agents: AgentTarget[] = [];
   const providers = new Map<string, Provider>();
-  if (provider && target) providers.set(target.ref, provider);
-  const servers = mcpDefinitions(env);
-  const loadSkill = skillLoader(env.NAVI_SKILLS_DIR);
+  if (active && target) providers.set(target.ref, active);
+  if (legacy && provider) providers.set(legacy.ref, provider);
   for (const agent of definitions(env.NAVI_AGENTS)) {
     const selected = parseProvider({ ...env, MODEL_NAME: agent.model });
     if (!selected) throw new Error("NAVI_AGENTS requires a valid model endpoint and credential");
     if (agent.model !== provider?.model) selected.pricing = undefined;
     if (agent.tools.includes("bash")) selected.cloud = cloud;
-    const { skills: skillNames, mcp: serverNames, ...base } = agent;
-    const skills = skillNames?.map(loadSkill);
-    const mcp = serverNames?.map((name) => {
-      const server = servers.get(name);
-      if (!server) throw new Error("Unknown or disabled Agent MCP server");
-      return server;
-    });
-    const declared = {
-      ...base,
-      ...(skills && { skills: skills.map((s) => s.profile) }),
-      ...(mcp && { mcp: mcp.map((s) => s.profile) }),
-    };
+    const { skills, mcp, ...base } = agent;
+    const bindings = bind({ skills, mcp });
+    const declared = { ...base, ...profiles(bindings) };
     const policy = binding(["agent-v1", selected.baseURL, declared], selected.cloud);
     agents.push({
       harness: defaultHarness,
@@ -189,13 +222,17 @@ export function loadRegistry(env: NodeJS.ProcessEnv = environment()) {
       ...policy,
       agent: agentProfile.parse(declared),
     });
-    providers.set(policy.ref, { ...selected, agent, githubSessions, skills, mcp });
+    providers.set(policy.ref, { ...selected, agent, githubSessions, ...bindings });
   }
   return {
-    capabilities: { target, agents },
+    capabilities: { target, agents, ...(legacy && { continuations: [legacy] }) },
     resolve(requested: NonNullable<Target>) {
       const active = providers.get(requested.ref);
-      const declared = requested.agent ? agents.find((a) => a.ref === requested.ref) : target;
+      const declared = requested.agent
+        ? agents.find((a) => a.ref === requested.ref)
+        : legacy?.ref === requested.ref
+          ? legacy
+          : target;
       return active && declared && matchesTarget(requested, declared) ? active : null;
     },
   };

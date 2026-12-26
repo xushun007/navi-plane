@@ -100,3 +100,47 @@ it("rejects unsafe or unsupported manifests and linked paths without echoing con
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+it("binds default permissions separately and retains the unprivileged continuation", () => {
+  const env = {
+    MODEL_NAME: "fixture",
+    MODEL_API_KEY: "fixture",
+    MODEL_BASE_URL: "https://model.example.org",
+    NAVI_MCP_SERVERS: JSON.stringify([server]),
+    NAVI_MCP_TOKEN_SAMPLE: "private-token",
+    NAVI_AGENTS: JSON.stringify([
+      { id: "plain", name: "Plain", instructions: "plain", model: "fixture" },
+    ]),
+  };
+  const before = loadRegistry(env);
+  const registry = loadRegistry({
+    ...env,
+    NAVI_DEFAULT_CAPABILITIES: JSON.stringify({ skills: ["review-guide"], mcp: ["example"] }),
+  });
+  const {
+    target,
+    agents: [plain],
+    continuations,
+  } = registry.capabilities;
+  const previous = before.capabilities.target;
+  if (!previous || !target) throw new Error();
+  expect(continuations).toEqual([previous]);
+  expect(target.ref).not.toBe(previous.ref);
+  expect(registry.resolve(target)?.mcp?.[0].profile.name).toBe("example");
+  expect(registry.resolve(previous)?.mcp).toBeUndefined();
+  expect(registry.resolve(previous)?.skills).toBeUndefined();
+  expect(registry.resolve({ ...previous, extensions: target.extensions })).toBeNull();
+  expect(registry.resolve({ ...target, extensions: undefined })).toBeNull();
+  expect(plain).toEqual(before.capabilities.agents[0]);
+  expect(registry.resolve(plain)?.skills).toBeUndefined();
+  expect(JSON.stringify(registry.capabilities)).not.toMatch(
+    /private-token|example.org|优先检查数据丢失/,
+  );
+  for (const raw of [
+    "broken",
+    '{"tools":["bash"]}',
+    '{"mcp":["missing"]}',
+    '{"skills":["../secret"]}',
+  ])
+    expect(() => loadRegistry({ ...env, NAVI_DEFAULT_CAPABILITIES: raw })).toThrow();
+});

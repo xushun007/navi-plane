@@ -23,7 +23,7 @@ function Version({ version }: { version: string }) {
 
 export function AgentCapabilities({ target, history = false, project = false }: Props) {
   const tools = boundTools(target, history, project);
-  const { skills = [], mcp = [] } = target.agent ?? {};
+  const { skills = [], mcp = [] } = target.agent ?? target.extensions ?? {};
   return (
     <section className="agent-capabilities" aria-label="绑定能力">
       <h3>绑定能力</h3>
@@ -41,6 +41,7 @@ export function AgentCapabilities({ target, history = false, project = false }: 
           </strong>
           <Version version={skill.version} />
           <div>{skill.description}</div>
+          <code>/{skill.name}</code>
         </div>
       ))}
       {mcp.map((server) => (

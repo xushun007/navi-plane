@@ -96,13 +96,14 @@ export function boundTools(target: Option, history: boolean, project: boolean) {
 
 export function capabilitySummary(target: Option, project: boolean) {
   const { agent } = target;
-  if (!agent) return "";
-  const skills = agent.skills?.length ?? 0;
-  const servers = agent.mcp?.length ?? 0;
+  const extensions = agent ?? target.extensions;
+  if (!extensions) return "";
+  const skills = extensions.skills?.length ?? 0;
+  const servers = extensions.mcp?.length ?? 0;
   const labels = [];
-  if (agent.tools.includes("save_file")) labels.push(project ? "可提议项目修改" : "可生成文件");
+  if (agent?.tools.includes("save_file")) labels.push(project ? "可提议项目修改" : "可生成文件");
   if (skills) labels.push(`${skills} 个技能`);
   if (servers) labels.push(`${servers} 个 MCP 服务`);
-  if (!labels.length && !agent.tools.length && !target.sandbox) labels.push("仅文本回复");
+  if (!labels.length && agent && !agent.tools.length && !target.sandbox) labels.push("仅文本回复");
   return labels.map((label) => ` · ${label}`).join("");
 }

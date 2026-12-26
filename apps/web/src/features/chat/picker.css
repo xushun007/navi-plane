@@ -166,3 +166,32 @@
   color: #335387;
   background: #eef3fb;
 }
+.skill-suggestions {
+  border: 0;
+  margin: 0;
+  min-width: 0;
+  max-height: min(25dvh, 200px);
+  overflow: auto;
+  padding: 6px;
+  font-size: 13px;
+  color: #526482;
+  border-bottom: 1px solid var(--line);
+}
+.skill-suggestions button {
+  display: grid;
+  text-align: left;
+  width: 100%;
+  padding: 8px;
+  gap: 3px;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.skill-suggestions button:hover,
+.skill-suggestions button:focus-visible {
+  background: #eef3ff;
+  color: var(--blue);
+}

@@ -58,6 +58,8 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
               AGENT_TOKEN: token,
               NAVI_MCP_SERVERS: JSON.stringify([{ name: "sample", url, tools: ["lookup"] }]),
               NAVI_AGENTS: JSON.stringify([agent]),
+              NAVI_DEFAULT_CAPABILITIES:
+                i === 0 ? JSON.stringify({ skills: ["review-guide"], mcp: ["sample"] }) : "",
               NAVI_DEFAULT_SANDBOX: String(i === 1),
               MODEL_NAME: "default-model",
               MODEL_API_KEY: "fixture-only",
@@ -187,7 +189,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         }
         if (defaults?.length !== 2) throw new Error("Missing default variants");
         for (const [i, model] of defaults.entries()) {
-          const text = `default-check-${i}`;
+          const text = i === 0 ? "/review-guide default-check-0" : `default-check-${i}`;
           const result = run.parse(
             (
               await app.inject({
@@ -212,6 +214,14 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
           const request = requests.find((raw) => raw.includes(text));
           expect(request).toBeDefined();
           expect(request?.includes("mcp__shell__bash")).toBe(i === 1);
+          expect(request?.includes("优先检查数据丢失")).toBe(i === 0);
+          expect(request?.includes("mcp__sample__lookup")).toBe(i === 0);
+          if (i === 0) {
+            expect(model.extensions?.skills?.[0].name).toBe("review-guide");
+            expect(completed.steps).toMatchObject([
+              { tool: "skill", name: "review-guide", status: "success" },
+            ]);
+          }
         }
         // Stop after the control plane has acknowledged the write, before publishing.
         const start = async (text: string, id?: string) => {
