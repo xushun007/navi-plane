@@ -71,7 +71,7 @@ app.get("/preview/socket", { websocket: true }, (socket, req) => {
     const request = previewLookup.parse(
       JSON.parse(Buffer.from(header, "base64url").toString("utf8")),
     );
-    const config = loadRegistry().resolve(request.target)?.cloud;
+    const config = loadRegistry().resolveBound(request);
     if (!config || !request.port) return socket.close(1008);
     previewSocket(socket, config, request);
   } catch {
@@ -82,7 +82,7 @@ app.post("/preview", async (req, reply) => {
   reply.header("Cache-Control", "no-store");
   const parsed = previewLookup.safeParse(req.body);
   if (!parsed.success) return reply.code(400).send();
-  const config = loadRegistry().resolve(parsed.data.target)?.cloud;
+  const config = loadRegistry().resolveBound(parsed.data);
   if (!config) return reply.code(404).send();
   return lookupPreview(config, parsed.data);
 });
@@ -90,7 +90,7 @@ app.post("/services", async (req, reply) => {
   reply.header("Cache-Control", "no-store");
   const parsed = serviceRequest.safeParse(req.body);
   if (!parsed.success) return reply.code(400).send();
-  const config = loadRegistry().resolve(parsed.data.target)?.cloud;
+  const config = loadRegistry().resolveBound(parsed.data);
   if (!config) return reply.code(404).send();
   return manageService(config, parsed.data);
 });
@@ -238,6 +238,11 @@ app.post("/execute", async (req, reply) => {
     );
   }
   if (requested !== runtimeId) return reject("replaced");
+  if (parsed.data.sandboxId) {
+    const { target, sandboxScope } = parsed.data;
+    if (!target || !loadRegistry().resolveBound({ target, sandboxScope }))
+      return reject("replaced");
+  }
   if (runs.draining) return reject("draining");
   if (runs.size >= capacity) return reject("capacity");
   const controller = new AbortController();

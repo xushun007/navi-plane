@@ -29,7 +29,15 @@ export async function recordSandbox(lease: Lease, info: SandboxInfo) {
     if (!row) return false;
     const [owner] = await tx.execute(sql`SELECT ${clock} AS ms FROM runs WHERE ${writable(lease)}`);
     if (!owner) return false;
-    const current = observe(binding.nullable().parse(row.sandbox), info, Number(owner.ms), true);
+    const prior = binding.nullable().parse(row.sandbox);
+    if (!info.sandboxScope) return false;
+    if (
+      prior &&
+      prior.state !== "released" &&
+      (prior.id !== info.id || prior.sandboxScope !== info.sandboxScope)
+    )
+      return false;
+    const current = observe(prior, info, Number(owner.ms), true);
     const [changed] =
       await tx.execute(sql`UPDATE sessions SET ${persist(current)},sandbox_writer=${lease.id}
       WHERE id=${row.id} AND EXISTS (SELECT FROM runs WHERE ${owned(lease)}) RETURNING id`);
@@ -76,6 +84,7 @@ async function claimSandbox(
       (manual?.command.id !== undefined && manual.command.id !== saved.id)
     )
       return 409;
+    if (!saved.sandboxScope && manual) return 503;
     if (saved.pending && manual && manual.command.action !== "destroy") return 409;
     if (
       (manual?.command.action === "terminal" || manual?.command.action === "pause") &&
@@ -106,7 +115,8 @@ export async function reserveSandbox(
   const { token, saved, selected, now } = claim;
   const expired = now >= saved.lastUsedAt + saved.retentionSeconds * 1000;
   const action =
-    manual?.command.action ?? (saved.pending ? "inspect" : expired ? "destroy" : "pause");
+    manual?.command.action ??
+    (!saved.sandboxScope || saved.pending ? "inspect" : expired ? "destroy" : "pause");
   const request: SandboxRequest = {
     sessionId,
     target: selected,
@@ -128,6 +138,7 @@ export async function reserveTerminal(actor: Principal, sessionId: string, expec
   const { token, saved, selected, row } = claim;
   const request = terminalOpen.parse({
     type: "open",
+    sandboxScope: saved.sandboxScope,
     sessionId,
     target: selected,
     id: saved.id,
@@ -170,7 +181,7 @@ export async function updateTerminal(
       sandbox_due=clock_timestamp()+${ttl}::int*interval '1 second'
     WHERE s.id=${request.sessionId} AND s.sandbox_op=${token} AND s.sandbox_until>clock_timestamp()
       AND ${starting ? sql`s.sandbox_writer IS NULL AND s.sandbox->'pending' IS NULL` : sql`s.sandbox_writer=${token}`}
-      AND s.sandbox->>'id'=${request.id} AND ${idle} RETURNING s.id`);
+      AND s.sandbox->>'id'=${request.id} AND s.sandbox->>'sandboxScope'=${request.sandboxScope} AND ${idle} RETURNING s.id`);
     return !!row;
   });
 }
@@ -216,6 +227,11 @@ export async function confirmSandbox(
   token?: string,
   expectedWriter: string | null = null,
 ) {
+  if (
+    !info.sandboxScope ||
+    (saved.sandboxScope ? saved.sandboxScope !== info.sandboxScope : info.state === "released")
+  )
+    return;
   if (saved.id !== info.id || !matchesPending(saved, info)) return;
   return db.transaction(async (tx) => {
     const [locked] = await tx.execute(

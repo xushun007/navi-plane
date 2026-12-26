@@ -27,7 +27,7 @@ function options(config: E2BConfig) {
 // call connect on a paused guest or accidentally extend its lifetime.
 const connections = new Map<string, Sandbox>();
 function key(config: E2BConfig, sessionId: string, id: string) {
-  return JSON.stringify([config.apiUrl, config.domain, sessionId, id]);
+  return JSON.stringify([sandboxScope(config), sessionId, id]);
 }
 
 function remember(config: E2BConfig, sessionId: string, sandbox: Sandbox) {

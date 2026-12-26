@@ -163,7 +163,7 @@ export function registerTerminal(app: FastifyInstance) {
         const claim = await reserveTerminal(req.principal, id, query.parse(req.query).expected);
         if (typeof claim === "number")
           return fail(client, claim === 409 ? "SESSION_BUSY" : "TERMINAL_UNAVAILABLE");
-        const [node] = await candidatesFor(claim.request.target);
+        const [node] = await candidatesFor(claim.request.target, claim.request.sandboxScope);
         if (!node || client.readyState !== WebSocket.OPEN) {
           await abandonSandbox(id, claim.token);
           return fail(client, "TERMINAL_UNAVAILABLE");

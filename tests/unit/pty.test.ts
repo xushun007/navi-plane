@@ -27,6 +27,7 @@ import {
 } from "../../packages/protocol/src/internal.ts";
 
 const request: TerminalOpen = {
+  sandboxScope: "a".repeat(64),
   type: "open",
   sessionId: randomUUID(),
   id: "sb-test",

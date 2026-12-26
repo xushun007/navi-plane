@@ -19,10 +19,18 @@ export type ResolveHarness = (input: Execution) => Harness | undefined;
 // Only the trusted server registry can select a real provider and credentials.
 // Null explicitly selects the offline adapter. Never fall back on a binding error.
 export const resolveHarness: ResolveHarness = (input) => {
-  if (!input.target)
+  if (!input.target) {
+    if (input.sandboxId) return;
     return ({ controller, documents }) => fake(input.text, controller.signal, documents);
-  const selected = loadRegistry().resolve(input.target);
+  }
+  const registry = loadRegistry();
+  const selected = registry.resolve(input.target);
   if (!selected) return;
+  if (
+    input.sandboxId &&
+    (!selected.cloud || !input.sandboxScope || input.sandboxScope !== registry.sandboxScope)
+  )
+    return;
   const disabled = new Set(input.disabledSkills);
   const provider =
     selected.skills && disabled.size

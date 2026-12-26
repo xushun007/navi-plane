@@ -72,10 +72,11 @@ export async function agentCapabilities(ref?: string) {
   };
 }
 let cursor = 0;
-export async function candidatesFor(target: Target) {
+export async function candidatesFor(target: Target, sandboxScope?: string) {
   const nodes = (await probe()).filter(
     (n): n is NodeInfo =>
       !!n &&
+      (!sandboxScope || n.sandboxScope === sandboxScope) &&
       (!target ||
         matchesTarget(n.target, target) ||
         n.continuations?.some((t) => matchesTarget(t, target)) ||

@@ -244,7 +244,12 @@ export function loadRegistry(env: NodeJS.ProcessEnv = environment()) {
     capabilities: { target, agents, ...(legacy && { continuations: [legacy] }) },
     resolve,
     sandboxScope: scope,
+    resolveBound(request: Pick<SandboxRequest, "target" | "sandboxScope">) {
+      if (!request.sandboxScope || request.sandboxScope !== scope) return;
+      return resolve(request.target)?.cloud;
+    },
     resolveSandbox(request: SandboxRequest) {
+      if (!request.sandboxScope && request.action !== "inspect") return;
       if (!request.target.cloud) return;
       if (request.sandboxScope && request.sandboxScope !== scope) return;
       if (request.sandboxScope && request.action !== "resume") return cloud;

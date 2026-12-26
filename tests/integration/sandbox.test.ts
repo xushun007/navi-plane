@@ -68,6 +68,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       for await (const chunk of req) raw += chunk;
       const body = JSON.parse(raw);
       if (req.url === "/execute") {
+        if (body.sandboxId && body.sandboxScope !== sandboxScope) return res.writeHead(403).end();
         ids.push(body.sandboxId);
         if (rejection) {
           const receipt = {
@@ -112,6 +113,29 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       if (action === "destroy") state = "released";
       return res.end(JSON.stringify({ ...info, state, retentionSeconds: retired ? 86400 : 7200 }));
     });
+    const otherRuntime = randomUUID();
+    let otherOnline = false;
+    const foreignCalls: string[] = [];
+    const other = createServer((req, res) => {
+      if (!otherOnline) return res.writeHead(503).end();
+      if (req.url === "/capabilities")
+        return res.end(
+          JSON.stringify({
+            target,
+            sandboxScope: "e".repeat(64),
+            executionProtocol,
+            runtimeId: otherRuntime,
+            capacity: 4,
+            active: 0,
+          }),
+        );
+      foreignCalls.push(req.url ?? "");
+      res.writeHead(404).end();
+    });
+    other.listen(0, "127.0.0.1");
+    await once(other, "listening");
+    const foreign = other.address();
+    if (!foreign || typeof foreign === "string") throw Error("No secondary node");
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
     const address = server.address();
@@ -119,7 +143,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
     vi.stubEnv("DATABASE_URL", database);
     vi.stubEnv("NAVI_USERS", JSON.stringify(users));
     vi.stubEnv("AGENT_TOKEN", token);
-    vi.stubEnv("AGENT_URLS", `http://127.0.0.1:${address.port}`);
+    vi.stubEnv("AGENT_URLS", `http://127.0.0.1:${address.port},http://127.0.0.1:${foreign.port}`);
     vi.stubEnv("LOG_LEVEL", "silent");
     const { app } = await import("../../apps/control-plane/src/http/app.ts");
     const store = await import("../../apps/control-plane/src/storage.ts");
@@ -173,6 +197,12 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       expect(actions).toEqual([]);
       // An unscoped legacy row needs an exact match before it can be upgraded.
       await sql`UPDATE sessions SET sandbox=sandbox-'sandboxScope' WHERE id=${session.id}`;
+      state = "released";
+      expect((await call()).json().state).toBe("unknown");
+      expect((await readSandbox(users[0], session.id))?.saved?.state).toBe("running");
+      expect((await call("destroy")).statusCode).toBe(503);
+      expect(actions.splice(0)).toEqual(["inspect"]);
+      state = "running";
       retired = true;
       expect((await call()).json().state).toBe("unknown");
       expect(actions).toEqual([]);
@@ -183,6 +213,14 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       expect(initial.estimatedCny).toBeCloseTo(0.312, 2);
       const snapshot = await readSandbox(users[0], session.id);
       if (!snapshot?.saved) throw Error("Missing current binding");
+      expect(
+        await confirmSandbox(
+          session.id,
+          snapshot.saved,
+          { ...info, sandboxScope: "e".repeat(64), state: "released" },
+          false,
+        ),
+      ).toBeUndefined();
       const pause = call("pause").then((r) => r);
       await vi.waitFor(() => expect(actions.at(-1)).toBe("pause"));
       expect(await submit()).toBe("SESSION_BUSY");
@@ -266,6 +304,26 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       );
       expect(await agentCapabilities()).not.toHaveProperty("sandboxScope");
       expect((await readSandbox(users[0], session.id))?.saved?.sandboxScope).toBe(sandboxScope);
+      // Only a node with the same target but a different cloud account is online.
+      noNode = true;
+      otherOnline = true;
+      const waiting = await start();
+      await execute(waiting, app.log);
+      expect(foreignCalls).toEqual([]);
+      expect((await readSandbox(users[0], session.id))?.saved).toMatchObject({
+        id: info.id,
+        sandboxScope,
+      });
+      expect((await store.getRun(users[0], waiting.id))?.status).toBe("RUNNING");
+      noNode = false;
+      await sql`UPDATE runs SET lease_until=now()-interval '1 second' WHERE id=${waiting.id}`;
+      const retry = await store.claim(waiting.id);
+      if (!retry) throw Error("Missing queued run");
+      await execute(retry, app.log);
+      expect((await store.getRun(users[0], waiting.id))?.status).toBe("SUCCEEDED");
+      expect(ids.at(-1)).toBe(info.id);
+      expect(foreignCalls).toEqual([]);
+      otherOnline = false;
       // Even an identical target cannot authorize another provider account.
       advertisedScope = "d".repeat(64);
       expect((await call()).json().state).toBe("unknown");
@@ -294,7 +352,14 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       const last = await start();
       expect((await store.loadInput(last))?.sandboxId).toBeUndefined();
       await store.finish(last, "INTERRUPTED");
-      const node = { runtimeId, endpoint: "http://localhost", capacity: 4, active: 0, target };
+      const node = {
+        sandboxScope,
+        runtimeId,
+        endpoint: "http://localhost",
+        capacity: 4,
+        active: 0,
+        target,
+      };
       for (const failure of ["cancel", "loss", "error"]) {
         state = "running";
         // Publish a healthy guest, then dispatch a second writer without waiting
@@ -308,6 +373,8 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         if (!writer) throw Error("missing writer");
         expect((await store.loadInput(writer))?.sandboxId).toBe(info.id);
         expect(await store.dispatch(writer, [node])).toBe(node);
+        expect(await recordSandbox(writer, { ...info, id: "wrong-id" })).toBe(false);
+        expect(await recordSandbox(writer, { ...info, sandboxScope: "d".repeat(64) })).toBe(false);
         expect(await submit()).toBe("SESSION_BUSY");
         expect(await store.rejectDispatch(writer, randomUUID())).toBe(false);
         expect(await store.rejectDispatch({ ...writer, fence: "0" }, runtimeId)).toBe(false);
@@ -360,6 +427,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       );
     } finally {
       unblock();
+      other.close();
       server.close();
       await app.close();
       await store.closeStore();

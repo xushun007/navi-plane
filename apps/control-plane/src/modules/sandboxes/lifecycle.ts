@@ -15,13 +15,15 @@ import { candidatesFor, headers, probe } from "../scheduling/registry.ts";
 
 async function manager(request: SandboxRequest) {
   const { sandboxScope, target, action } = request;
-  if (!sandboxScope) return (await candidatesFor(target))[0];
-  if (action === "resume")
-    return (await candidatesFor(target)).find((node) => node.sandboxScope === sandboxScope);
+  if (!sandboxScope)
+    return action === "inspect"
+      ? (await candidatesFor(target)).find((node) => node.sandboxScope)
+      : undefined;
+  if (action === "resume") return (await candidatesFor(target, sandboxScope))[0];
   return (await probe()).find((node) => node?.sandboxScope === sandboxScope);
 }
 
-async function invoke(request: SandboxRequest, endpoint: string) {
+async function invoke(request: SandboxRequest, endpoint: string, expectedScope?: string) {
   const response = await fetch(`${endpoint}/sandbox`, {
     body: JSON.stringify(request),
     method: "POST",
@@ -36,7 +38,9 @@ async function invoke(request: SandboxRequest, endpoint: string) {
   const info = sandboxInfo.parse(await response.json());
   if (
     info.id !== request.id ||
-    (request.sandboxScope && info.sandboxScope !== request.sandboxScope)
+    !expectedScope ||
+    info.sandboxScope !== expectedScope ||
+    (!request.sandboxScope && info.state === "released")
   )
     throw new Error("Unexpected sandbox identity");
   return info;
@@ -56,7 +60,8 @@ export async function inspectSandbox(actor: Principal, sessionId: string) {
     sandboxScope: saved.sandboxScope,
   };
   const node = await manager(request);
-  const info = node && (await invoke(request, node.endpoint).catch(() => undefined));
+  const info =
+    node && (await invoke(request, node.endpoint, node.sandboxScope).catch(() => undefined));
   if (!info || !matchesPending(saved, info)) return resource(saved, now, busy, true, !!writer);
   const updated = await confirmSandbox(sessionId, saved, info, false, undefined, writer);
   if (updated) return updated;
@@ -83,7 +88,7 @@ export async function manageSandbox(
       ? saved
       : await dispatchSandbox(sessionId, saved, { action: request.action, token });
   if (!dispatched) return 409;
-  const info = await invoke(request, node.endpoint).catch(() => undefined);
+  const info = await invoke(request, node.endpoint, node.sandboxScope).catch(() => undefined);
   if (!info || !matchesPending(dispatched, info)) {
     await deferInspection(sessionId, token);
     return 503;

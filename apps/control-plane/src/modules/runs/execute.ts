@@ -62,6 +62,7 @@ export async function execute(lease: Lease, logger: FastifyBaseLogger) {
     stage = "schedule";
     const candidates = (await candidatesFor(input.target)).filter(
       (node) =>
+        (!input.sandboxId || (!!input.sandboxScope && input.sandboxScope === node.sandboxScope)) &&
         (!input.disabledSkills?.length || node.skillPolicy) &&
         (!input.personalSkill || node.skillImport) &&
         (!input.personalSkill?.assets || node.skillPackages),
@@ -95,7 +96,12 @@ export async function execute(lease: Lease, logger: FastifyBaseLogger) {
       await deltas.boundary();
       controller.signal.throwIfAborted();
       if (event.type === "sandbox") {
-        if (!input.target?.cloud || !(await recordSandbox(lease, event.sandbox)))
+        if (
+          !input.target?.cloud ||
+          !node.sandboxScope ||
+          event.sandbox.sandboxScope !== node.sandboxScope ||
+          !(await recordSandbox(lease, event.sandbox))
+        )
           throw new Error("Invalid sandbox binding");
         continue;
       }

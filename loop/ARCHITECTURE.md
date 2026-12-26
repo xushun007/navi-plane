@@ -122,7 +122,7 @@ Lint、类型检查、构建、231 项单测、54 项隔离 PostgreSQL 集成测
 
 | 优先级 | 事项与当前证据 | 下一步与验收标准 |
 | --- | --- | --- |
-| P0 验证 | 已有沙箱的清理和执行使用不同选路条件 | 按 [ADR-018](ADR.md#adr-018) 和 [LP-022](ISSUES.md#lp-022) 先复现同版本、不同凭据的节点切换，再决定修复范围 |
+| P0 本地已修复 | 同版本异配置节点曾收到错误派发。[ADR-018](ADR.md#adr-018) 已覆盖派发、接收、连接缓存与写回 | 按 [LP-022](ISSUES.md#lp-022) 在真实双账号环境复核原实例恢复、清理及计费 |
 | P1 近期 | [上下文恢复](../apps/agent-server/src/harness/claude/context.ts)依赖原生记录及有限历史，跨实例和真实环境仍需验收 | 双实例演练刷新、节点退出、原生记录缺失和中断后续聊。逐项核对模型请求、持久化历史、工作区和页面提示。真实模型与云沙箱单独留证 |
 | P1 近期 | [Web 工具展示](../apps/web/src/features/chat/targets.ts)和[执行端注册](../apps/agent-server/src/harness/claude/tools.ts)分别维护能力信息 | 比对界面、模型请求和实际授权。覆盖技能资源、禁用工具、项目模式、MCP 拒绝和一次性批准。区分可发现与可直接执行 |
 | P1 等待场景 | [执行成功](../apps/control-plane/src/infrastructure/postgres/completion.ts)与[人工采纳](../apps/control-plane/src/infrastructure/postgres/projects.ts)已有独立记录 | 按 [ADR-017](ADR.md#adr-017) 在首个真实任务中关联产物、验证证据和人工决定。先验证阶段等待与恢复，不自动重放结果未知的操作 |

@@ -261,13 +261,13 @@
 
 ### 访问已有沙箱时统一核验资源归属
 
-**已采纳** · 2026-12-26 · FR-11、FR-15 · 补充 [ADR-015](#adr-015) · **待验证和实施**
+**已采纳** · 2026-12-26 · FR-11、FR-15 · 补充 [ADR-015](#adr-015) · **本地已验证，真实云端待验收**
 
-**背景**　[管理路由](../apps/control-plane/src/modules/sandboxes/lifecycle.ts)已按 sandboxScope 选择节点。[执行输入](../apps/control-plane/src/infrastructure/postgres/run-input.ts)只携带实例 ID，[派发](../apps/control-plane/src/modules/runs/execute.ts)按目标和技能能力筛选。相同 Agent 版本可能使用不同云账号。[E2B 适配器](../apps/agent-server/src/sandbox/e2b.ts)将查无实例解释为已释放。错误账号下的查询可能导致误判，尚未在真实云端复现。
+**背景**　[管理路由](../apps/control-plane/src/modules/sandboxes/lifecycle.ts)已按 sandboxScope 选择节点。修复前，[执行输入](../apps/control-plane/src/infrastructure/postgres/run-input.ts)只携带实例 ID，[派发](../apps/control-plane/src/modules/runs/execute.ts)按目标和技能能力筛选。相同 Agent 版本可能使用不同云账号。[E2B 适配器](../apps/agent-server/src/sandbox/e2b.ts)将查无实例解释为已释放。错误账号下的查询可能导致误判，尚未在真实云端复现。
 
 **决策**　对已有实例，Run、终端、预览和服务操作须同时满足原执行授权和资源归属。控制面按可信绑定筛选，Agent Server 操作前复核配置和实例归属，回执与当前绑定一致才允许更新。清理继续遵循 ADR-015，无需原模型在线。管理标识只用于内部匹配，不能替代身份、租户、Session 权限或写入租约。
 
-**取舍与验证**　无法确认归属时保留绑定并提示不可用，不能据此宣告释放或创建替代实例。旧记录和密钥轮换需要核实，可能延长等待与计费。先用同版本、不同账号的双节点验证，详见 [LP-022](ISSUES.md#lp-022)。在验证通过前不宣称该保护已生效。
+**取舍与验证**　无法确认归属时保留绑定并提示不可用，不能据此宣告释放或创建替代实例。旧记录和密钥轮换需要核实，可能延长等待与计费。[LP-022](ISSUES.md#lp-022) 已用本地双节点模拟不同凭据，验证拒绝错误派发及原节点恢复。真实账户下的实例状态与计费仍待验收。升级需同步更新内部协议，见[部署说明](../docs/scheduling.md#agent-下线后的沙箱清理)。
 
 ## 新增和修订
 

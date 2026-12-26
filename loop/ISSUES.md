@@ -36,11 +36,11 @@
 
 <a id="lp-022"></a>
 ### LP-022 Verify provider scope before reusing an existing sandbox
-- 状态: OPEN
+- 状态: FIXED
 - 位置: [Run dispatch](../apps/control-plane/src/modules/runs/execute.ts), [E2B lookup](../apps/agent-server/src/sandbox/e2b.ts), [ADR-018](ADR.md#adr-018)
 - 问题: Nodes with the same Agent ref can have different cloud credentials. A lookup under another account could report a live instance as missing, leading to a replacement or an orphaned resource.
 - 验收: Use two nodes with identical refs and distinct scopes. Bind on A, then make only B available. Run, terminal, preview and service access must reject the mismatch without releasing, replacing or overwriting the binding. Restore A and verify reuse. Cover key rotation, legacy bindings, stale responses, cross-tenant denial and cleanup after the original model goes offline.
-- 验证: Static review of `973aff2` identified inconsistent routing checks. Reproduction and cloud validation are pending. P0 is the verification priority.
+- 验证: With PostgreSQL and two local HTTP nodes, B received /execute for A’s sandbox before the fix. After the fix B receives no dispatch and A reuses the saved ID on return. Sandbox and terminal integration tests cover rejected writes, legacy records, cleanup, preview and service routing. Real cloud accounts remain untested.
 
 ## P0 — M3 可靠性前提
 
