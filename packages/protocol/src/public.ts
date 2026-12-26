@@ -21,7 +21,14 @@ export const skillProfile = z.strictObject({
   description: z.string().trim().min(1).max(1024),
   version: z.string().regex(/^[a-f0-9]{64}$/),
 });
+export const approvalDecision = z.strictObject({ id: z.uuid(), allow: z.boolean() });
 export const mcpProfile = z.strictObject({
+  requireApproval: z
+    .array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_-]{0,63}$/))
+    .min(1)
+    .max(16)
+    .optional(),
+  toolSearch: z.literal(true).optional(),
   name: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/),
   tools: z
     .array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_-]{0,63}$/))
@@ -80,6 +87,8 @@ function sameExtensions(a?: z.infer<typeof extensions>, b?: z.infer<typeof exten
       return (
         server.name === other?.name &&
         server.version === other.version &&
+        server.toolSearch === other.toolSearch &&
+        server.requireApproval?.join(",") === other.requireApproval?.join(",") &&
         server.tools.join(",") === other.tools.join(",")
       );
     })
@@ -258,6 +267,7 @@ export const mcpCheck = z.strictObject({
   version: mcpProfile.shape.version,
 });
 export const mcpResult = z.strictObject({
+  definitionBytes: z.int().nonnegative().optional(),
   connected: z.boolean(),
   durationMs: z.number().nonnegative(),
 });

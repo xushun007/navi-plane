@@ -23,8 +23,12 @@ function Check({ target, version }: { target: Option; version: string }) {
   async function check() {
     set("测试中…");
     try {
-      const { connected, durationMs } = await api.checkMcp(target.ref, version);
-      set(connected ? `连接成功 · ${durationMs} ms` : "连接失败，请检查服务、授权和工具清单");
+      const { connected, durationMs, definitionBytes } = await api.checkMcp(target.ref, version);
+      set(
+        connected
+          ? `连接成功 · ${durationMs} ms${definitionBytes ? ` · 工具定义 ${definitionBytes.toLocaleString()} B` : ""}`
+          : "连接失败，请检查服务、授权和工具清单",
+      );
     } catch {
       set("无法完成测试，请检查运行节点后重试");
     }
@@ -112,10 +116,15 @@ function Catalog({
         {profile?.mcp?.map((s) => (
           <article key={s.version}>
             <strong>{s.name}</strong>
-            <p>已授权 {s.tools.length} 个工具</p>
+            <p>
+              可用 {s.tools.length} 个工具{s.toolSearch && " · 按需加载"}
+            </p>
             <div className="cap-tools">
               {s.tools.map((name) => (
-                <code key={name}>{name}</code>
+                <code key={name}>
+                  {name}
+                  {s.requireApproval?.includes(name) && " · 逐次确认"}
+                </code>
               ))}
             </div>
             <details>

@@ -1,6 +1,7 @@
 import websocket from "@fastify/websocket";
 import { serviceLogger } from "@navi/protocol/logging";
 import {
+  approvalDecision,
   bodyLimit,
   feedback,
   firstPrompt,
@@ -12,6 +13,7 @@ import {
 } from "@navi/protocol/public";
 import Fastify from "fastify";
 import { z } from "zod";
+import { recordDecision } from "../infrastructure/postgres/approvals.ts";
 import {
   cancelRun,
   createSession,
@@ -158,6 +160,12 @@ app.put("/v1/runs/:id/feedback", async (req, reply) => {
   const { value } = z.object({ value: feedback }).parse(req.body);
   const updated = await saveFeedback(req.principal, params.parse(req.params).id, value);
   return updated ?? reply.code(404).send();
+});
+app.post("/v1/runs/:id/approval", async (req, reply) => {
+  const { id } = params.parse(req.params);
+  const decision = approvalDecision.parse(req.body);
+  const accepted = await recordDecision(req.principal, id, decision.id, decision.allow);
+  return reply.code(accepted ? 204 : 409).send();
 });
 app.post("/v1/runs/:id/steer", async (req, reply) => {
   const { id } = params.parse(req.params);

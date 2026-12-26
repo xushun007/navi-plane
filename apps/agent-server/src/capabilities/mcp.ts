@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import {
   createSdkMcpServer,
   type McpSdkServerConfigWithInstance,
@@ -31,16 +32,28 @@ const definitions = z
         .regex(/^NAVI_MCP_TOKEN_[A-Z0-9_]+$/)
         .optional(),
       tools: z.array(identifier).min(1).max(16),
+      requireApproval: mcpProfile.shape.requireApproval,
+      toolSearch: mcpProfile.shape.toolSearch,
       enabled: z.boolean().default(true),
     }),
   )
   .max(8);
 
 type Profile = z.infer<typeof mcpProfile>;
-type Connection = { server: McpSdkServerConfigWithInstance; close: () => Promise<void> };
+type Permit = { name: string; input: unknown };
+type Connection = {
+  fields: Map<string, Set<string>>;
+  definitionBytes: number;
+  server: McpSdkServerConfigWithInstance;
+  close: () => Promise<void>;
+};
 export type McpBinding = {
   profile: Profile;
-  connect: (signal: AbortSignal, discovery: AbortSignal) => Promise<Connection>;
+  connect: (
+    signal: AbortSignal,
+    discovery: AbortSignal,
+    permits: Map<string, Permit>,
+  ) => Promise<Connection>;
 };
 
 export function mcpDefinitions(env: NodeJS.ProcessEnv): Map<string, McpBinding> {
@@ -51,6 +64,16 @@ export function mcpDefinitions(env: NodeJS.ProcessEnv): Map<string, McpBinding> 
     const seen = new Set<string>();
     for (const config of definitions.parse(JSON.parse(raw))) {
       const { name, tokenEnv, tools } = config;
+      const guarded = config.requireApproval?.sort();
+      if (
+        guarded &&
+        (guarded.some((t) => !tools.includes(t)) || new Set(guarded).size !== guarded.length)
+      )
+        throw new Error();
+      const policy = {
+        ...(guarded && { requireApproval: guarded }),
+        ...(config.toolSearch && { toolSearch: config.toolSearch }),
+      };
       const url = new URL(config.url);
       const local =
         url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
@@ -70,13 +93,23 @@ export function mcpDefinitions(env: NodeJS.ProcessEnv): Map<string, McpBinding> 
       if (tokenEnv && (!token || !/^[!-~]{1,4096}$/.test(token))) throw new Error();
       tools.sort();
       const version = createHash("sha256")
-        .update(JSON.stringify(["mcp-http-v1", name, url.href, tools, tokenEnv]))
+        .update(
+          JSON.stringify([
+            "mcp-http-v1",
+            name,
+            url.href,
+            tools,
+            tokenEnv,
+            ...(Object.keys(policy).length ? [policy] : []),
+          ]),
+        )
         .digest("hex");
-      const profile = { name, tools, version };
+      const profile = { name, tools, version, ...policy };
       // Keep the endpoint and bearer credential outside serializable provider and model metadata.
       result.set(name, {
         profile,
-        connect: (signal, discovery) => connect(profile, url, token, signal, discovery),
+        connect: (signal, discovery, permits) =>
+          connect(profile, url, token, signal, discovery, permits),
       });
     }
     return result;
@@ -150,7 +183,13 @@ function reply(text: string, isError = false) {
   return { isError, content: [{ type: "text" as const, text: value }] };
 }
 
-function bridge(client: Client, remote: Tool, token: string | undefined, signal: AbortSignal) {
+function bridge(
+  client: Client,
+  remote: Tool,
+  token: string | undefined,
+  signal: AbortSignal,
+  guard?: { name: string; permits: Map<string, Permit> },
+) {
   if (
     remote.execution?.taskSupport === "required" ||
     (token && JSON.stringify(remote.inputSchema).includes(token))
@@ -172,6 +211,15 @@ function bridge(client: Client, remote: Tool, token: string | undefined, signal:
       const callSignal = cancelled ? AbortSignal.any([signal, cancelled]) : signal;
       try {
         callSignal.throwIfAborted();
+        if (guard) {
+          const id = z
+            .object({ _meta: z.object({ "claudecode/toolUseId": z.string() }) })
+            .safeParse(extra).data?._meta["claudecode/toolUseId"];
+          const permit = id ? guard.permits.get(id) : undefined;
+          if (id) guard.permits.delete(id);
+          if (permit?.name !== guard.name || !isDeepStrictEqual(permit.input, args))
+            return reply("Approval required. Do not retry.", true);
+        }
         const result = await client.request(
           { method: "tools/call", params: { name: remote.name, arguments: args } },
           CallToolResultSchema,
@@ -221,6 +269,7 @@ async function connect(
   token: string | undefined,
   signal: AbortSignal,
   discovery: AbortSignal,
+  permits: Map<string, Permit>,
 ): Promise<Connection> {
   const client = new Client(
     { name: "navi-plane", version: "1" },
@@ -283,12 +332,33 @@ async function connect(
     const tools = profile.tools.map((name) => {
       const remote = found.get(name);
       if (!remote) throw new Error();
-      return bridge(client, remote, token, signal);
+      return bridge(
+        client,
+        remote,
+        token,
+        signal,
+        profile.requireApproval?.includes(name)
+          ? { name: `mcp__${profile.name}__${name}`, permits }
+          : undefined,
+      );
     });
     discovery.throwIfAborted();
     const server = createSdkMcpServer({ name: profile.name, tools });
     ready = true;
-    return { server, close };
+    const fields = new Map<string, Set<string>>();
+    const definitions = Array.from(found.values(), ({ name, description, inputSchema }) => {
+      fields.set(
+        `mcp__${profile.name}__${name}`,
+        new Set(Object.keys(inputSchema.properties ?? {})),
+      );
+      return { name, description, inputSchema };
+    });
+    return {
+      server,
+      close,
+      fields,
+      definitionBytes: Buffer.byteLength(JSON.stringify(definitions)),
+    };
   } catch {
     await close();
     throw new Error(`MCP server unavailable or incompatible: ${profile.name}`);
@@ -297,6 +367,13 @@ async function connect(
 
 export async function openMcp(bindings: McpBinding[], signal: AbortSignal) {
   const servers: Record<string, McpSdkServerConfigWithInstance> = {};
+  const permits = new Map<string, Permit>();
+  const guarded = new Set(
+    bindings.flatMap(
+      ({ profile: p }) => p.requireApproval?.map((t) => `mcp__${p.name}__${t}`) ?? [],
+    ),
+  );
+  const search = bindings.some((b) => b.profile.toolSearch);
   const names: string[] = [];
   const connections: Connection[] = [];
   const lifetime = new AbortController();
@@ -310,13 +387,26 @@ export async function openMcp(bindings: McpBinding[], signal: AbortSignal) {
     for (const { profile, connect } of bindings) {
       active.throwIfAborted();
       if (Object.hasOwn(servers, profile.name)) throw new Error("Duplicate MCP server");
-      const connection = await connect(active, discovery);
+      const connection = await connect(active, discovery, permits);
       connections.push(connection);
       active.throwIfAborted();
       servers[profile.name] = connection.server;
       names.push(...profile.tools.map((name) => `mcp__${profile.name}__${name}`));
     }
-    return { servers, names, close };
+    return {
+      servers,
+      definitionBytes: connections.reduce((sum, c) => sum + c.definitionBytes, 0),
+      knownFields: (name: string, keys: string[]) =>
+        connections.some((c) => {
+          const valid = c.fields.get(name);
+          return valid && keys.every((key) => valid.has(key));
+        }),
+      names,
+      close,
+      guarded,
+      search,
+      grant: (id: string, permit: Permit) => permits.set(id, permit),
+    };
   } catch (error) {
     await close();
     throw error;

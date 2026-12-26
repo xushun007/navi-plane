@@ -157,8 +157,11 @@ async function attach(bridge: Opened) {
   await user.connect(left);
   return {
     listTools: () => user.listTools(),
-    callTool: (params: { name: string; arguments: Record<string, unknown> }) =>
-      user.request({ method: "tools/call", params }, CallToolResultSchema),
+    callTool: (params: {
+      _meta?: Record<string, string>;
+      name: string;
+      arguments: Record<string, unknown>;
+    }) => user.request({ method: "tools/call", params }, CallToolResultSchema),
     close: () => user.close(),
   };
 }
@@ -333,5 +336,42 @@ it("closes previously initialized bindings after discovery fails, and rejects ov
       req.method === "tools/list"
         ? { tools: [allowed] }
         : { content: [{ type: "text", text: `marker${"a".repeat(1024 * 1024)}` }] },
+  );
+});
+
+it("requires an exact, one-shot SDK permit before sending guarded calls", async () => {
+  await fixture(
+    async ({ url, requests }) => {
+      const bridge = await openMcp(
+        config([{ ...base, url, requireApproval: ["lookup"] }]),
+        new AbortController().signal,
+      );
+      const client = await attach(bridge);
+      try {
+        const permit = { name: "mcp__docs__lookup", input: { query: "Navi" } };
+        const call = (id: string, query = "Navi") =>
+          client.callTool({
+            name: "lookup",
+            arguments: { query },
+            _meta: { "claudecode/toolUseId": id },
+          });
+        expect(bridge.knownFields(permit.name, ["unlisted"])).toBe(false);
+        expect((await call("unknown")).isError).toBe(true);
+        bridge.grant("a", permit);
+        expect((await call("a", "different")).isError).toBe(true);
+        expect((await call("a")).isError).toBe(true);
+        bridge.grant("b", permit);
+        expect((await call("b")).isError).toBeFalsy();
+        expect((await call("b")).isError).toBe(true);
+        expect(requests.filter((r) => r.method === "tools/call")).toHaveLength(1);
+      } finally {
+        await client.close();
+        await bridge.close();
+      }
+    },
+    (r) =>
+      r.method === "tools/list"
+        ? { tools: [allowed, hidden] }
+        : { content: [{ type: "text", text: "OK" }] },
   );
 });

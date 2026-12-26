@@ -19,6 +19,7 @@ import {
 } from "../../infrastructure/postgres/store.ts";
 import { candidatesFor } from "../scheduling/registry.ts";
 import { OversizedEvent, startExecution } from "./agent-client.ts";
+import { relayApproval } from "./approvals.ts";
 import { deltaBatch } from "./delta-batch.ts";
 import { RunTimeout, watchExecution } from "./run-timeouts.ts";
 import { notifySteering, relaySteering } from "./steering.ts";
@@ -138,6 +139,8 @@ export async function execute(lease: Lease, logger: FastifyBaseLogger) {
             ? event.workCheckpoint
             : undefined,
         );
+        if (event.step.approval?.status === "pending" && previous?.approval?.status !== "pending")
+          void relayApproval(lease, node, id, controller.signal, log);
         continue;
       }
       if (event.type === "error") {

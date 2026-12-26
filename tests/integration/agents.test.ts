@@ -56,10 +56,19 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
               NAVI_DATA_DIR: root,
               AGENT_PORT: String(port),
               AGENT_TOKEN: token,
-              NAVI_MCP_SERVERS: JSON.stringify([{ name: "sample", url, tools: ["lookup"] }]),
+              NAVI_MCP_SERVERS: JSON.stringify([
+                {
+                  name: "sample",
+                  url,
+                  tools: ["lookup"],
+                  ...(i === 1 && { toolSearch: true, requireApproval: ["lookup"] }),
+                },
+              ]),
               NAVI_AGENTS: JSON.stringify([agent]),
               NAVI_DEFAULT_CAPABILITIES:
-                i === 0 ? JSON.stringify({ skills: ["review-guide"], mcp: ["sample"] }) : "",
+                i === 0
+                  ? JSON.stringify({ skills: ["review-guide"], mcp: ["sample"] })
+                  : JSON.stringify({ mcp: ["sample"] }),
               NAVI_DEFAULT_SANDBOX: String(i === 1),
               MODEL_NAME: "default-model",
               MODEL_API_KEY: "fixture-only",
@@ -215,7 +224,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
           expect(request).toBeDefined();
           expect(request?.includes("mcp__shell__bash")).toBe(i === 1);
           expect(request?.includes("优先检查数据丢失")).toBe(i === 0);
-          expect(request?.includes("mcp__sample__lookup")).toBe(i === 0);
+          expect(request?.includes("mcp__sample__lookup")).toBe(true);
           if (i === 0) {
             expect(model.extensions?.skills?.[0].name).toBe("review-guide");
             expect(completed.steps).toMatchObject([
@@ -223,13 +232,73 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
             ]);
           }
         }
+        for (const choice of ["approve", "reject", "stop"]) {
+          const offset = requests.length;
+          const result = run.parse(
+            (
+              await app.inject({
+                method: "POST",
+                url: "/v1/runs",
+                headers: { "idempotency-key": randomUUID() },
+                payload: { ref: defaults[1].ref, text: `discovery-regression ${choice}` },
+              })
+            ).json(),
+          );
+          const lease = await store.claim(result.id);
+          if (!lease) throw new Error("Missing lease");
+          const task = execute(lease, app.log);
+          const reload = async () =>
+            run
+              .array()
+              .parse((await app.inject(`/v1/sessions/${result.sessionId}/runs`)).json())[0];
+          const pending = async () =>
+            (await reload()).steps.find((s) => s.approval?.status === "pending");
+          await expect
+            .poll(pending, { timeout: 12000 })
+            .toMatchObject({ tool: "mcp", name: "sample.lookup", approval: { fields: ["term"] } });
+          const id = (await pending())?.id;
+          const decide = (allow: boolean) =>
+            app.inject({
+              method: "POST",
+              url: `/v1/runs/${result.id}/approval`,
+              payload: { id, allow },
+            });
+          expect(requests[offset]).toContain("ToolSearch");
+          expect(requests[offset]).not.toContain("local Navi glossary");
+          expect(requests[offset + 1]).toContain("local Navi glossary");
+          expect(requests.slice(offset).join("")).not.toContain("coordinates agents");
+          if (choice === "stop") {
+            await app.inject({ method: "POST", url: `/v1/runs/${result.id}/cancel` });
+          } else {
+            expect((await decide(choice === "approve")).statusCode).toBe(204);
+          }
+          expect((await decide(choice !== "approve")).statusCode).toBe(409);
+          await task;
+          const completed = await reload();
+          if (choice === "stop") expect(completed.status).toBe("CANCELLED");
+          else
+            expect(completed.steps).toMatchObject([
+              { tool: "search", status: "success" },
+              {
+                tool: "mcp",
+                approval: { status: choice === "approve" ? "approved" : "denied" },
+                status: choice === "approve" ? "success" : "failed",
+              },
+            ]);
+          expect(requests.slice(offset).join("").includes("coordinates agents")).toBe(
+            choice === "approve",
+          );
+        }
         const version = target?.extensions?.skills?.[0].version;
         const service = target?.extensions?.mcp?.[0].version;
         if (!version || !service || !target) throw new Error("Missing capability versions");
         const check = { ref: target.ref, version: service };
         const probeMcp = (payload: object) =>
           app.inject({ method: "POST", url: "/v1/capabilities/check", payload });
-        expect((await probeMcp(check)).json()).toMatchObject({ connected: true });
+        expect((await probeMcp(check)).json()).toMatchObject({
+          connected: true,
+          definitionBytes: expect.any(Number),
+        });
         expect((await probeMcp({ ...check, url: "https://example.org" })).statusCode).toBe(400);
         expect((await probeMcp({ ...check, version: "0".repeat(64) })).statusCode).toBe(404);
         const activity = await app.inject("/v1/capabilities/activity");

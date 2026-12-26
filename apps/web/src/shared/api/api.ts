@@ -50,6 +50,17 @@ async function skillRequest(action: string, body: object) {
   return response.json();
 }
 export const api = {
+  approve: async (runId: string, id: string, allow: boolean) => {
+    const res = await fetch(`/v1/runs/${runId}/approval`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, allow }),
+      signal: AbortSignal.timeout(10000),
+    });
+    if (res.status === 409) return "closed";
+    if (res.status !== 204) throw new Error();
+    return "sent";
+  },
   skills: async () => skillRecord.array().parse(await request("skills")),
   inspectSkill: async (source: object) => skillPreview.parse(await skillRequest("preview", source)),
   installSkill: async (input: object) => skillRecord.parse(await skillRequest("install", input)),

@@ -31,10 +31,12 @@ function duration(ms: number) {
 }
 
 function label(step: Step, status: Run["status"], disconnected: boolean) {
+  if (step.approval?.status === "denied" || step.approval?.status === "expired") return "未执行";
   if (step.status === "failed") return "失败";
   if (step.status === "running") {
     if (status !== "RUNNING") return "已中断";
     if (disconnected) return "状态待确认";
+    if (step.approval?.status === "pending") return "未执行";
     return step.phase === "preparing" ? "准备参数" : "执行中";
   }
   if (step.tool === "save" && status !== "SUCCEEDED")
@@ -68,7 +70,17 @@ function Entry({
   const title = (
     <>
       <Icon size={15} className={active ? "spin" : undefined} aria-hidden />
-      {bash && step.command ? <code>$ {step.command}</code> : <span>{toolTitle(step)}</span>}
+      {bash && step.command ? (
+        <code>$ {step.command}</code>
+      ) : (
+        <span>
+          {toolTitle(
+            step.approval?.status === "pending" && status !== "RUNNING"
+              ? { ...step, approval: undefined }
+              : step,
+          )}
+        </span>
+      )}
       <span className="step-meta">
         {step.exitCode != null && <span>退出码 {step.exitCode}</span>}
         <span>{label(step, status, disconnected)}</span>

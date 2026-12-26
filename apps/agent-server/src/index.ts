@@ -13,12 +13,13 @@ import {
   serviceRequest,
 } from "@navi/protocol/internal";
 import { serviceLogger } from "@navi/protocol/logging";
-import { bodyLimit, mcpCheck, steerInput, traceRef } from "@navi/protocol/public";
+import { approvalDecision, bodyLimit, mcpCheck, steerInput, traceRef } from "@navi/protocol/public";
 import Fastify from "fastify";
 import { z } from "zod";
 import { loadRegistry } from "./bootstrap/config.ts";
 import { registerSkillSource } from "./capabilities/github.ts";
 import { openMcp } from "./capabilities/mcp.ts";
+import { decide } from "./execution/approvals.ts";
 import { installDrain } from "./execution/drain.ts";
 import { execute } from "./execution/runner.ts";
 import { SteeringInbox } from "./execution/steering.ts";
@@ -105,7 +106,7 @@ app.post("/sandbox", async (req, reply) => {
   }
 });
 // Probe only a registered binding. Discovery validates the full allowlist without tools/call.
-const checking = new Map<string, Promise<boolean>>();
+const checking = new Map<string, Promise<number | undefined>>();
 app.post("/mcp/check", async (req, reply) => {
   const check = mcpCheck.safeParse(req.body);
   if (!check.success) return reply.code(400).send();
@@ -122,13 +123,14 @@ app.post("/mcp/check", async (req, reply) => {
     pending = openMcp([binding], AbortSignal.timeout(16000))
       .then(async (mcp) => {
         await mcp.close();
-        return true;
+        return mcp.definitionBytes;
       })
-      .catch(() => false)
+      .catch(() => undefined)
       .finally(() => checking.delete(version));
     checking.set(version, pending);
   }
-  return { connected: await pending };
+  const definitionBytes = await pending;
+  return { connected: definitionBytes !== undefined, definitionBytes };
 });
 registerSkillSource(app);
 app.get("/capabilities", async () => ({
@@ -153,6 +155,12 @@ app.get("/traces/:id", async (req, reply) => {
   }
 });
 const inboxes = new Map<string, SteeringInbox>();
+const decision = approvalDecision.extend({ runtimeId: z.uuid(), runId: z.uuid() });
+app.post("/approval", async (req, reply) => {
+  const v = decision.parse(req.body);
+  if (v.runtimeId !== runtimeId || !decide(v.runId, v.id, v.allow)) return reply.code(409).send();
+  return reply.code(204).send();
+});
 const delivery = z.strictObject({ runtimeId: z.uuid(), runId: z.uuid(), item: steerInput });
 app.post("/steer", async (req, reply) => {
   const parsed = delivery.safeParse(req.body);

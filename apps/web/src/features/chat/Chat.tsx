@@ -11,6 +11,7 @@ import { ContextDetails } from "../runs/ContextReport";
 import { runActivity } from "../runs/runActivity";
 import { AgentCapabilities } from "./AgentCapabilities";
 import { AgentPicker } from "./AgentPicker";
+import { Approvals } from "./Approvals";
 import { Message } from "./Message";
 import { SkillSuggestions } from "./SkillSuggestions";
 import { SteerButton, useSteering } from "./Steering";
@@ -266,6 +267,7 @@ export function Chat({ id, pendingId, details, onSent, target, configured, pinne
           )}
           {id && <ArtifactInput draft={draft} busy={pending || Boolean(running) || !available} />}
           {error && <p role="alert">{error}</p>}
+          {latest?.status === "RUNNING" && <Approvals run={latest} disconnected={disconnected} />}
           {steering.notice}
           <ComposerPrimitive.AttachmentDropzone disabled={steering.active}>
             <ComposerPrimitive.Root className="composer">

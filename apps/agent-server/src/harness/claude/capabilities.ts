@@ -2,7 +2,10 @@ import type { Options } from "@anthropic-ai/claude-agent-sdk";
 import type { SkillBinding } from "../../capabilities/skills.ts";
 import { todoName } from "./plan.ts";
 
-export function capabilityOptions(bindings: SkillBinding[], external: { names: string[] }) {
+export function capabilityOptions(
+  bindings: SkillBinding[],
+  external: { names: string[]; search?: boolean },
+) {
   const skills = bindings.map((skill) => skill.profile.name);
   function selectedSkill(input: unknown) {
     if (input && typeof input === "object" && "skill" in input)
@@ -11,6 +14,7 @@ export function capabilityOptions(bindings: SkillBinding[], external: { names: s
   function extension(name: string, input: unknown) {
     if (name === "Skill" && skills.length)
       return { tool: "skill" as const, name: selectedSkill(input) };
+    if (external.search && name === "ToolSearch") return { tool: "search" as const };
     if (external.names.includes(name))
       return { tool: "mcp" as const, name: name.slice(5).replace("__", ".") };
   }
@@ -18,7 +22,11 @@ export function capabilityOptions(bindings: SkillBinding[], external: { names: s
   const options: Pick<Options, "tools" | "skills" | "hooks" | "settingSources"> = {
     // Only the isolated per-attempt config contains staged manifests. Ignore project settings.
     settingSources: skills.length ? ["user"] : [],
-    tools: [todoName, ...(skills.length ? ["Skill"] : [])],
+    tools: [
+      todoName,
+      ...(external.search ? ["ToolSearch"] : []),
+      ...(skills.length ? ["Skill"] : []),
+    ],
     ...(skills.length
       ? {
           skills,

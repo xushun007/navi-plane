@@ -2,13 +2,24 @@ import { expect, type Page, test } from "@playwright/test";
 
 test.use({ channel: "chrome", baseURL: process.env.NAVI_E2E_URL ?? "http://127.0.0.1:4173" });
 
-async function task(page: Page, sdk = true) {
+async function task(page: Page, sdk = true, approvalId?: string) {
   const sessionId = crypto.randomUUID();
   const id = crypto.randomUUID();
   const target = sdk ? { model: "demo-test", ref: "a".repeat(64) } : null;
   const run = {
     id,
     sessionId,
+    steps: approvalId
+      ? [
+          {
+            id: approvalId,
+            tool: "mcp",
+            name: "sample.lookup",
+            status: "running",
+            approval: { status: "pending", fields: ["term"] },
+          },
+        ]
+      : [],
     started: Date.now(),
     status: "RUNNING",
     finished: null,
@@ -70,7 +81,7 @@ async function task(page: Page, sdk = true) {
     return route.abort();
   });
   await page.goto(`/#${sessionId}`, { waitUntil: "domcontentloaded" });
-  return { posts, release, unexpected };
+  return { posts, release, unexpected, id };
 }
 
 test("steers with a stable retry key, keeps stop separate and restores receipts", async ({
@@ -138,3 +149,31 @@ test("the demo harness has no live steering action", async ({ page }) => {
     release();
   }
 });
+
+for (const allow of [true, false]) {
+  test(`restores a pending MCP decision and sends only one answer (allow=${allow})`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 375, height: 800 });
+    const stepId = crypto.randomUUID();
+    const { id, release } = await task(page, true, stepId);
+    try {
+      const card = page.getByRole("region", { name: "工具调用确认" });
+      await expect(card).toContainText("sample.lookup");
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await expect(card).toContainText("term");
+      const sent: unknown[] = [];
+      await page.route(`**/v1/runs/${id}/approval`, (route) => {
+        sent.push(route.request().postDataJSON());
+        return route.fulfill({ status: 204 });
+      });
+      await card.getByRole("button", { name: allow ? "允许一次" : "拒绝" }).click();
+      await expect(card).toContainText("等待执行实例确认");
+      await expect(card.getByRole("button")).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "停止", exact: true })).toBeVisible();
+      expect(sent).toEqual([{ id: stepId, allow }]);
+    } finally {
+      release();
+    }
+  });
+}

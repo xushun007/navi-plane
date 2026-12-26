@@ -82,7 +82,22 @@ NAVI_DEFAULT_CAPABILITIES='{"skills":["review-guide"],"mcp":["sample"]}'
 
 MCP 复用 [官方 TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk) 的 Streamable HTTP 客户端。通过 Claude SDK 的进程内 MCP 服务映射允许的工具，以便在连接和调用阶段检查权限。仅支持 HTTPS 或本机 HTTP，禁用重定向、URL 凭据、查询串和片段。暂不支持 stdio、OAuth、远程安装及任意脚本。
 
-需要 Bearer 凭据时在服务定义增加 `"tokenEnv":"NAVI_MCP_TOKEN_DOCS"`，将同名变量通过 Agent Server 环境注入。Compose 需显式为对应服务传入该变量。工具从 Agent Server 发出请求，独立于云沙箱网络限制。只配置可信地址和最小权限凭据，优先使用只读工具。当前没有逐次确认弹窗。工具参数会发送给服务，文本结果会进入模型上下文，执行步骤只记录调用名和状态。
+需要 Bearer 凭据时在服务定义增加 `"tokenEnv":"NAVI_MCP_TOKEN_DOCS"`，将同名变量通过 Agent Server 环境注入。Compose 需显式为对应服务传入该变量。工具从 Agent Server 发出请求，独立于云沙箱网络限制。只配置可信地址和最小权限凭据，优先使用只读工具。工具调用时参数会发送给服务，文本结果会进入模型上下文。
+
+## 按需加载和逐次确认
+
+先启动 `pnpm mcp:example`，在 Agent Server 环境中配置以下两项。重启后新建会话，发送「使用 sample.lookup 查询 Navi 并概括结果」。
+
+```sh
+NAVI_MCP_SERVERS='[{"name":"sample","url":"http://127.0.0.1:4590/mcp","tools":["lookup"],"requireApproval":["lookup"],"toolSearch":true}]'
+NAVI_DEFAULT_CAPABILITIES='{"mcp":["sample"]}'
+```
+
+- 两项策略可独立启用，均计入版本。省略时沿用原策略和版本。需要让旧策略失效时，应下线提供旧版本的节点。
+- 任一绑定开启 `toolSearch` 后，整轮使用 Claude Agent SDK 的 ToolSearch 按需加载工具定义。模型仍能看到可用名称。服务端照常验证授权名单和输入结构。先确认模型端点支持工具引用。能力中心测试连接显示获准工具的名称、说明和输入结构组成的 JSON 字节数，实际输入 Token 以模型用量为准。
+- `requireApproval` 必须是 `tools` 中不重复的子集。名单外的已授权工具无需确认。审批卡显示服务、工具和参数名，隐藏参数值，适用于可凭工具身份判断权限的场景。需要核对金额、收件人或目标路径等具体值的高风险工具应保持禁用。
+- 当前会话所有者可允许一次或拒绝。刷新可恢复等待中的卡片，多端仅接受首个决定。匿名本地模式下所有浏览器共享同一身份。执行实例等待 120 秒后跳过本次调用，模型可继续回答。独立的 Run 空闲和总时限仍生效。执行实例退出、停止任务后未使用的许可失效。已发出的远端请求无法保证撤销。
+- 决定写入 PostgreSQL，当前租约持有者向原实例投递。MCP 桥在发送前核对工具、SDK 调用 ID 和完整参数，并消耗单次许可。审批记录不保存参数值。
 
 支持扁平对象参数、字符串、数字、布尔值、字符串枚举和这些基础类型的数组。发现阶段总计 15 秒，单次调用 60 秒，响应最多 1 MiB，文本结果截断至 8192 个 UTF-16 代码单元。超时后外部操作可能已经生效，重试前先核实。
 

@@ -1,0 +1,30 @@
+.tool-confirm {
+  padding: 12px 16px;
+  margin: 8px 0;
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  border-radius: 14px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.tool-confirm p {
+  font-size: 13px;
+  opacity: 0.8;
+  max-height: 4em;
+  overflow: auto;
+  margin: 6px 0;
+}
+.tool-confirm div {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.tool-confirm button {
+  padding: 6px 14px;
+  border: 1px solid currentColor;
+  border-radius: 20px;
+  cursor: pointer;
+}
+.tool-confirm button:last-child {
+  background: #145e52;
+  color: white;
+}

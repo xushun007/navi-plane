@@ -101,9 +101,26 @@ export const planTitle = z
   .max(240)
   .regex(/^[^\p{Cc}\p{Cf}\p{Cs}]+$/u);
 export const step = z.object({
+  approval: z
+    .strictObject({
+      status: z.enum(["pending", "approved", "denied", "expired"]),
+      fields: z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_-]{0,63}$/)).max(64),
+    })
+    .optional(),
   planItem: planTitle.optional(),
   id: z.uuid(),
-  tool: z.enum(["extract", "save", "calculate", "bash", "review", "read", "edit", "skill", "mcp"]),
+  tool: z.enum([
+    "extract",
+    "save",
+    "calculate",
+    "bash",
+    "review",
+    "read",
+    "edit",
+    "skill",
+    "mcp",
+    "search",
+  ]),
   status: z.enum(["running", "success", "failed"]),
   name: fileName.optional(),
   started: z.number().int().nonnegative().optional(),

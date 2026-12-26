@@ -57,8 +57,10 @@ export function registerCapabilities(app: FastifyInstance) {
         await response.body?.cancel();
         return reply.code(503).send();
       }
-      const { connected } = z.object({ connected: z.boolean() }).parse(await response.json());
-      return { connected, durationMs: Math.round(performance.now() - started) };
+      const { connected, definitionBytes } = z
+        .object({ connected: z.boolean(), definitionBytes: z.int().nonnegative().optional() })
+        .parse(await response.json());
+      return { connected, definitionBytes, durationMs: Math.round(performance.now() - started) };
     } catch {
       return reply.code(503).send();
     }
