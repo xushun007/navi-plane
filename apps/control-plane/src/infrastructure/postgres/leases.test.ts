@@ -59,6 +59,61 @@ describe.skipIf(!url)("PostgreSQL run leases", () => {
     expect(await store.loadInput(next)).toMatchObject(publication);
     await store.cancelRun(localPrincipal, next.id);
   });
+  // Lock waits must not extend an execution lease.
+  it.each(["renew", "checkpoint", "success", "dispatch", "delta"])(
+    "rejects %s if the lease expires behind an unchanged Run lock",
+    async (mode) => {
+      const id = await submit();
+      const lease = await store.claim(id);
+      if (!lease) throw Error("Missing lease");
+      const publish = async () => {
+        switch (mode) {
+          case "renew":
+            return store.renew(lease);
+          case "checkpoint":
+            return store.updateSteps(
+              lease,
+              [{ id: randomUUID(), tool: "save", status: "success" }],
+              randomUUID(),
+            );
+          case "success":
+            return store.succeed(lease, { workspaceVersion: randomUUID(), harnessState: null });
+          case "dispatch":
+            return store.dispatch(lease, [node]);
+          case "delta":
+            return store.append(lease, "late", "delta");
+        }
+      };
+      await sql`UPDATE runs SET lease_until=clock_timestamp()+interval '1 second' WHERE id=${id}`;
+      let pending: ReturnType<typeof publish> | undefined;
+      await sql.begin(async (tx) => {
+        await tx`SELECT id FROM runs WHERE id=${id} FOR UPDATE`;
+        pending = publish();
+        await expect
+          .poll(async () => {
+            const [row] =
+              await tx`SELECT EXISTS(SELECT FROM pg_stat_activity WHERE pg_backend_pid()=ANY(pg_blocking_pids(pid))) AS waiting,lease_until>clock_timestamp() AS valid FROM runs WHERE id=${id}`;
+            return row.waiting && row.valid;
+          })
+          .toBe(true);
+        await tx`SELECT pg_sleep(greatest(0,extract(epoch from lease_until-clock_timestamp()))::float8+0.01) FROM runs WHERE id=${id}`;
+      });
+      await pending;
+      const [row] =
+        await sql`SELECT status,dispatched,answer,steps,workspace_version,work_checkpoint,lease_until<=clock_timestamp() AS expired FROM runs r JOIN sessions s ON s.id=r."sessionId" WHERE r.id=${id}`;
+      await store.cancelRun(localPrincipal, id);
+      expect(row).toMatchObject({
+        status: "RUNNING",
+        dispatched: false,
+        answer: "",
+        steps: [],
+        workspace_version: null,
+        work_checkpoint: null,
+        expired: true,
+      });
+    },
+  );
+
   async function expire(id: string) {
     await sql`UPDATE runs SET lease_until=clock_timestamp()-interval '1 second' WHERE id=${id}`;
   }
