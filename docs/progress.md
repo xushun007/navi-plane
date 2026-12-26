@@ -1,6 +1,6 @@
 # Navi Plane 里程碑进度
 
-2026-12-25 更新。按[需求与验收标准](../enterprise-agent-infra-requirements.md)和[逐项验收记录](m3-acceptance.md)跟踪。
+2026-12-26 更新。按[需求与验收标准](../enterprise-agent-infra-requirements.md)和[逐项验收记录](m3-acceptance.md)跟踪。
 
 | 阶段 | 已验证 | 仍需验证或实现 |
 | --- | --- | --- |
@@ -8,6 +8,7 @@
 | M3 | PostgreSQL 队列、租约、幂等、SSE 恢复、强杀与排空 | 跨主机部署验证 |
 | M4 | [本地多用户授权](identity.md)、SDK 目录检查、跨实例文件恢复、进程回收、Office 限额、结构化日志、追踪跳转和[旧实例写入隔离](workspace.md) | 跨主机快照清理验证 |
 | M5 | [Agent 注册](agents.md)、[交互式 HTML、版本管理与多文件项目预览](artifacts.md) | 真实场景 PoC 与部署验收 |
+| M08 | [技能包、MCP 服务发现和逐次授权发布验收](m08-acceptance.md) | 跨主机回归及企业凭据接入 |
 
 ## 2026-12-26 事件触发
 
