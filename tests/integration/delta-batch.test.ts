@@ -7,13 +7,13 @@ import { applyRunEvent } from "../../packages/protocol/src/index.ts";
 
 const url = process.env.NAVI_TEST_DATABASE_URL;
 describe.skipIf(!url)("batched PostgreSQL deltas", () => {
-  let store: typeof import("../../apps/control-plane/src/infrastructure/postgres/store.ts");
+  let store: typeof import("../../apps/control-plane/src/storage.ts");
   let sql: ReturnType<typeof postgres>;
   beforeAll(async () => {
     if (!url) throw new Error("Use an isolated database");
     vi.stubEnv("DATABASE_URL", url);
     sql = postgres(url);
-    store = await import("../../apps/control-plane/src/infrastructure/postgres/store.ts");
+    store = await import("../../apps/control-plane/src/storage.ts");
   });
   afterAll(async () => {
     await store.closeStore();

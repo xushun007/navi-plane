@@ -1,0 +1,68 @@
+// Control Plane persistence entry point. Keep SQL, transaction handles and
+// unchecked storage helpers private to the PostgreSQL adapter.
+
+export { workspaceVersion } from "./domain/workspace.ts";
+export { readDecision, recordDecision } from "./infrastructure/postgres/approvals.ts";
+export { download } from "./infrastructure/postgres/artifact-queries.ts";
+export {
+  disabledSkills,
+  recentActivity,
+  setSkillPreference,
+} from "./infrastructure/postgres/capabilities.ts";
+export { succeed } from "./infrastructure/postgres/completion.ts";
+export { closeStore } from "./infrastructure/postgres/database.ts";
+export {
+  eventCursor,
+  eventPage,
+  eventPageSize,
+  listenRuns,
+  listenSteering,
+} from "./infrastructure/postgres/events.ts";
+export type { Lease } from "./infrastructure/postgres/guards.ts";
+export { versions } from "./infrastructure/postgres/html.ts";
+export {
+  claim,
+  dispatch,
+  reconcile,
+  rejectDispatch,
+  renew,
+} from "./infrastructure/postgres/leases.ts";
+export {
+  append,
+  attachTrace,
+  markThinking,
+  updateContext,
+  updatePlan,
+  updateSteps,
+} from "./infrastructure/postgres/progress.ts";
+export { projectVersions, reviewProject } from "./infrastructure/postgres/projects.ts";
+export { loadInput } from "./infrastructure/postgres/run-input.ts";
+export { cancelRun, finish, saveFeedback } from "./infrastructure/postgres/runs.ts";
+export {
+  abandonSandbox,
+  confirmSandbox,
+  deferInspection,
+  dispatchSandbox,
+  dueSandboxes,
+  matchesPending,
+  readSandbox,
+  recordSandbox,
+  reserveSandbox,
+  reserveTerminal,
+  type TerminalClaim,
+  updateTerminal,
+} from "./infrastructure/postgres/sandbox.ts";
+export {
+  getRun,
+  history,
+  listSessions,
+  receipt,
+} from "./infrastructure/postgres/session-queries.ts";
+export { activate, readRevision, revisions } from "./infrastructure/postgres/skills.ts";
+export {
+  enqueueSteering,
+  markSteering,
+  pendingSteering,
+} from "./infrastructure/postgres/steering.ts";
+export { createSession, submit, submitEvent } from "./infrastructure/postgres/submission.ts";
+export { commitWorkspace, getWorkspace, workHistory } from "./infrastructure/postgres/workspace.ts";

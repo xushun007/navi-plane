@@ -1,8 +1,8 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import type { FastifyBaseLogger } from "fastify";
 import type { NodeInfo } from "../../domain/scheduling.ts";
-import { readDecision } from "../../infrastructure/postgres/approvals.ts";
-import type { Lease } from "../../infrastructure/postgres/store.ts";
+import type { Lease } from "../../storage.ts";
+import { readDecision } from "../../storage.ts";
 import { headers } from "../scheduling/registry.ts";
 
 // Any API replica can record the decision. Only the lease holder delivers it.

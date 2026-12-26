@@ -28,7 +28,7 @@ it.skipIf(!url)(
     vi.stubEnv("DATABASE_URL", url);
     vi.stubEnv("NAVI_USERS", "");
     const db = postgres(url);
-    const store = await import("../../apps/control-plane/src/infrastructure/postgres/store.ts");
+    const store = await import("../../apps/control-plane/src/storage.ts");
     try {
       const { id } = await store.createSession(localPrincipal, null);
       const snapshots = join(root, id, "snapshots");

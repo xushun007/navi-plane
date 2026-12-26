@@ -82,7 +82,7 @@
 | 优先顺序 | 当前影响 | 下一步与验收条件 |
 | --- | --- | --- |
 | 1. Harness 和 Web 能力 | 工具与 MCP 已独立于 Claude 注册，追踪仍依赖 Claude 上下文统计类型。[Web](../apps/web/src/features/chat/targets.ts) 已读取 Harness 名称，但 boundTools 仍推导工具列表，可能与执行端不一致 | 公开实际可用能力。第二种实现需通过同一套流式输出、停止、文件提交测试，并核对界面和实际发给模型的工具 |
-| 2. PostgreSQL | HTTP 和业务模块仍有 13 个生产文件直接导入 PostgreSQL 实现。[Store](../apps/control-plane/src/infrastructure/postgres/store.ts) 承担输入组装、版本管理和状态提交，锁、迁移及通知依赖 PostgreSQL | 先提取只读查询，按用例收窄接口。保留会话锁序和原子发布，验证失租拒写、事务回滚、跨实例订阅和快照回放一致性 |
+| 2. PostgreSQL | [存储入口](../apps/control-plane/src/storage.ts) 已隔离 SQL。锁、迁移及通知依赖 PostgreSQL | 更换实现时保留会话锁序和原子发布，验证失租拒写、事务回滚、跨实例订阅和快照回放一致性 |
 
 ### 验证范围
 
@@ -96,9 +96,23 @@ Lint、类型检查、构建、230 项单测、54 项隔离库集成测试及 87
 
 ### 2026-12-26 PostgreSQL 读写边界复核
 
-基于 main `d643db7` 的独立分支 `refactor/store-queries` 以 `19b2fde` 落实 [ADR-016](ADR.md#adr-016)。公开查询、执行输入、工作区和事件分别按用途提供接口，查询模块与写事务共享[权限及租约条件](../apps/control-plane/src/infrastructure/postgres/guards.ts)。SSE 重连只读取状态和序号。准入、执行授权与结果提交仍在 Store 内。后续先依据[规划](ROADMAP.md)验收现有链路，再决定是否继续拆写事务。
+基于 main `d643db7` 的独立分支 `refactor/store-queries` 以 `19b2fde` 落实 [ADR-016](ADR.md#adr-016)。公开查询、执行输入、工作区和事件分别按用途提供接口，查询模块与写事务共享[权限及租约条件](../apps/control-plane/src/infrastructure/postgres/guards.ts)。SSE 重连只读取状态和序号。此阶段保留的写事务随后按 [ARCH-005](#arch-005) 拆分。
 
 Lint、类型检查、构建、231 项单测、54 项隔离 PostgreSQL 集成测试及 89 项浏览器测试通过。未验证三个独立分支组合、真实云资源或付费模型。
+
+## ARCH-005
+
+**已完成 · [ADR-009](ADR.md#adr-009)**　原分支基线 `2804563`，整合时沿用 ADR-016 的公开查询和执行输入分离。控制面经 [storage.ts](../apps/control-plane/src/storage.ts) 访问持久化操作。修改某一条规则时，可按下表找到对应入口。
+
+| 行为 | 规则或入口 | 持久化责任 |
+| --- | --- | --- |
+| 实例选择 | [scheduling.ts](../apps/control-plane/src/domain/scheduling.ts) | [leases.ts](../apps/control-plane/src/infrastructure/postgres/leases.ts) 在派发事务中读取负载，处理过期、满载与授权 |
+| 提交与重试 | [submission.ts](../apps/control-plane/src/domain/submission.ts) | [提交事务](../apps/control-plane/src/infrastructure/postgres/submission.ts) 先核对历史回执，再检查占用与版本 |
+| 模型输入 | [sources.ts](../apps/control-plane/src/domain/sources.ts) | [run-input.ts](../apps/control-plane/src/infrastructure/postgres/run-input.ts) 提供归属受限的文件读取和会话上下文 |
+| 步骤与发布 | [guards.ts](../apps/control-plane/src/infrastructure/postgres/guards.ts) | [progress.ts](../apps/control-plane/src/infrastructure/postgres/progress.ts) 原子保存步骤和检查点，[completion.ts](../apps/control-plane/src/infrastructure/postgres/completion.ts) 原子提交结果和版本指针 |
+| 沙箱与终端 | [sandbox.ts](../apps/control-plane/src/domain/sandbox.ts) | [沙箱操作](../apps/control-plane/src/infrastructure/postgres/sandbox.ts) 维护实例归属、占用令牌与续租 |
+
+**整合验收**　以 `d643db7` 的技能包功能为基础，整合 ADR-009、ADR-014、ADR-015 和 ADR-016。技能资源读取经统一工具注册，节点同时声明技能包和沙箱管理能力。对照 ADR-009 整合前的代码，PostgreSQL 模块的 135 种 SQL 模板内容一致，数据库时钟表达式由四个操作模块分别声明。Lint、类型检查、构建、241 项单测、54 项隔离 PostgreSQL 集成测试和 89 项浏览器测试通过。未验证付费模型、云沙箱、Qoder 或 Docker Compose 部署。
 
 ## 如何更新本页
 

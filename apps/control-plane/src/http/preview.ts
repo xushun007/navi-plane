@@ -2,8 +2,8 @@ import { previewEndpoint } from "@navi/protocol/internal";
 import { previewRequest } from "@navi/protocol/public";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { readSandbox } from "../infrastructure/postgres/sandbox.ts";
 import { candidatesFor, headers } from "../modules/scheduling/registry.ts";
+import { readSandbox } from "../storage.ts";
 import { agentStream, previewGateway } from "./preview-gateway.ts";
 
 export function registerPreview(app: FastifyInstance) {

@@ -11,7 +11,7 @@ it.skipIf(!url)("denies manual saves and preserves historical project revisions"
   vi.stubEnv("NAVI_USERS", "");
   vi.stubEnv("LOG_LEVEL", "silent");
   const { app } = await import("../../apps/control-plane/src/http/app.ts");
-  const store = await import("../../apps/control-plane/src/infrastructure/postgres/store.ts");
+  const store = await import("../../apps/control-plane/src/storage.ts");
   try {
     const { id } = await store.createSession(localPrincipal, null);
     const result = await store.submit(localPrincipal, id, "test", randomUUID());

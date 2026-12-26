@@ -13,26 +13,24 @@ import {
 } from "@navi/protocol/public";
 import Fastify from "fastify";
 import { z } from "zod";
-import { recordDecision } from "../infrastructure/postgres/approvals.ts";
-import { download } from "../infrastructure/postgres/artifact-queries.ts";
-import {
-  getRun,
-  history,
-  listSessions,
-  receipt,
-} from "../infrastructure/postgres/session-queries.ts";
+import { cancel } from "../modules/runs/execute.ts";
+import { agentCapabilities, headers, probe } from "../modules/scheduling/registry.ts";
 import {
   cancelRun,
   createSession,
+  download,
   enqueueSteering,
+  getRun,
+  history,
+  listSessions,
   projectVersions,
+  receipt,
+  recordDecision,
   reviewProject,
   saveFeedback,
   submit,
   versions,
-} from "../infrastructure/postgres/store.ts";
-import { cancel } from "../modules/runs/execute.ts";
-import { agentCapabilities, headers, probe } from "../modules/scheduling/registry.ts";
+} from "../storage.ts";
 import { registerCapabilities } from "./capabilities.ts";
 import { sendDownload } from "./download.ts";
 import { registerEvents } from "./events.ts";

@@ -1,22 +1,9 @@
-import { createHash } from "node:crypto";
 import type { Identity as Principal } from "@navi/protocol/public";
 import { session } from "@navi/protocol/public";
 import { sql } from "drizzle-orm";
+import type { WorkspaceRef } from "../../domain/workspace.ts";
 import { db } from "./database.ts";
 import { visible } from "./guards.ts";
-
-type WorkspaceRef = {
-  sessionId: string;
-  workspaceVersion: string | null;
-  workCheckpoint: string | null;
-};
-
-export function workspaceVersion(ref: WorkspaceRef) {
-  return createHash("sha256")
-    .update(JSON.stringify([ref.sessionId, ref.workspaceVersion, ref.workCheckpoint]))
-    .digest("hex");
-}
-
 export async function getWorkspace(actor: Principal, id: string) {
   const [row] = await db.execute<WorkspaceRef & { running: boolean; target: unknown }>(sql`
     SELECT s.id AS "sessionId",s.workspace_version AS "workspaceVersion",s.work_checkpoint AS "workCheckpoint",s.target,

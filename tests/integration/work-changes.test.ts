@@ -38,7 +38,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       },
       stdio: "inherit",
     });
-    const store = await import("../../apps/control-plane/src/infrastructure/postgres/store.ts");
+    const store = await import("../../apps/control-plane/src/storage.ts");
     const { app } = await import("../../apps/control-plane/src/http/app.ts");
     try {
       await vi.waitFor(

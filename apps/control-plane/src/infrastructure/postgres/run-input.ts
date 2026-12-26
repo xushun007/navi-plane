@@ -1,7 +1,7 @@
-import { createHash } from "node:crypto";
 import { answerPreview, contextWindow, execution } from "@navi/protocol/internal";
-import { type Artifact, run, session, type Upload } from "@navi/protocol/public";
+import { run, session } from "@navi/protocol/public";
 import { sql } from "drizzle-orm";
+import { executionSources } from "../../domain/sources.ts";
 import { download, htmlHistory, projectChain } from "./artifact-queries.ts";
 import { disabledSkills } from "./capabilities.ts";
 import { client, db } from "./database.ts";
@@ -46,51 +46,17 @@ export async function loadInput(lease: Lease) {
   if (!row) return;
   const data = run.parse(row);
   const actor = { tenantId: String(row.tenant_id), ownerId: String(row.owner_id) };
-  const files: Upload[] = [];
-  for (const info of data.files) {
-    const file = await download(actor, data.sessionId, info.id);
-    if (
-      !file ||
-      info.kind !== "input" ||
-      file.name !== info.name ||
-      createHash("sha256").update(file.data).digest("hex") !== info.sha256
-    )
-      throw new Error("Invalid queued attachment");
-    files.push({ name: info.name, data: file.data.toString("base64") });
-  }
-  let artifactSource: Artifact | undefined;
-  let projectSource: Artifact[] | undefined;
-  if (data.artifact?.projectVersion) {
-    const ref = data.artifact;
-    const chain = await db.transaction((tx) => projectChain(tx, actor, data.sessionId, ref.fileId));
-    const version = chain?.history[data.artifact.projectVersion - 1];
-    if (!version?.some((f) => f.id === ref.baseId)) throw new Error("Missing project version");
-    projectSource = await Promise.all(
-      version.map(async (info) => {
-        const file = await download(actor, data.sessionId, info.id);
-        if (
-          !file ||
-          file.name !== info.name ||
-          createHash("sha256").update(file.data).digest("hex") !== info.sha256
-        )
-          throw new Error("Invalid project source");
-        return { name: file.name, content: file.data.toString("utf8") };
-      }),
-    );
-  } else if (data.artifact) {
-    const { fileId, baseId } = data.artifact;
-    const chain = await htmlHistory(db, actor, data.sessionId, fileId);
-    const head = chain?.files.at(-1);
-    const file = await download(actor, data.sessionId, baseId);
-    if (
-      !file ||
-      head?.id !== baseId ||
-      file.name !== head.name ||
-      createHash("sha256").update(file.data).digest("hex") !== head.sha256
-    )
-      throw new Error("Invalid saved HTML version");
-    artifactSource = { name: file.name, content: file.data.toString("utf8") };
-  }
+  const sources = await executionSources(data, {
+    download: (id) => download(actor, data.sessionId, id),
+    async project(fileId, version) {
+      const chain = await db.transaction((tx) => projectChain(tx, actor, data.sessionId, fileId));
+      return chain?.history[version - 1];
+    },
+    async htmlHead(fileId) {
+      const chain = await htmlHistory(db, actor, data.sessionId, fileId);
+      return chain?.files.at(-1);
+    },
+  });
   const selected = session.shape.target.parse(row.target);
   const skills = (selected?.agent ?? selected?.extensions)?.skills;
   const blocked = skills?.length || row.personal_skills ? await disabledSkills(actor) : [];
@@ -99,12 +65,10 @@ export async function loadInput(lease: Lease) {
   return execution.parse({
     ...(personalSkill && { personalSkill }),
     ...(disabled.length && { disabledSkills: disabled }),
-    artifactSource,
-    projectSource,
+    ...sources,
     runId: lease.id,
     sessionId: data.sessionId,
     text: data.text,
-    files,
     target: row.target,
     workspaceVersion: row.workspace_version,
     harnessState: row.harness_state,

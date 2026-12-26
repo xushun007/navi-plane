@@ -2,13 +2,8 @@ import { type WorkspaceRequest, workspaceReply } from "@navi/protocol/internal";
 import { workPath, workRead, workRestore } from "@navi/protocol/public";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import {
-  commitWorkspace,
-  getWorkspace,
-  workHistory,
-  workspaceVersion,
-} from "../infrastructure/postgres/workspace.ts";
 import { headers, probe } from "../modules/scheduling/registry.ts";
+import { commitWorkspace, getWorkspace, workHistory, workspaceVersion } from "../storage.ts";
 
 import { sendDownload } from "./download.ts";
 

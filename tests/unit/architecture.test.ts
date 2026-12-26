@@ -53,7 +53,11 @@ it("keeps scheduling independent, HTTP out of persistence and SQL out of routes"
       const local = spec.startsWith(".");
       const dep = local ? relative(root, resolve(root, dirname(file), spec)).split(sep)[0] : spec;
       if (
-        (layer === "domain" && (local ? dep !== "domain" : !spec.startsWith("@navi/protocol/"))) ||
+        (layer === "domain" &&
+          (local
+            ? dep !== "domain"
+            : !spec.startsWith("@navi/protocol/") && !["node:crypto", "zod"].includes(spec))) ||
+        (layer !== "infrastructure" && file !== "storage.ts" && dep === "infrastructure") ||
         (layer === "infrastructure" && local && !["infrastructure", "domain"].includes(dep)) ||
         (layer === "modules" && dep === "http") ||
         (layer !== "infrastructure" && /^(postgres|drizzle-orm)(\/|$)/.test(spec))
@@ -69,17 +73,9 @@ it("keeps concrete harnesses behind the server registry", () => {
   expect(runner).not.toMatch(/@anthropic-ai|harness\/(claude|fake)\/|bootstrap\/config/);
 });
 
-it("keeps Postgres queries independent of the write store and HTTP on focused read APIs", () => {
-  const root = "apps/control-plane/src";
-  const postgres = `${root}/infrastructure/postgres`;
-  for (const file of globSync(`${postgres}/*.ts`)) {
-    if (file.endsWith(".test.ts")) continue;
-    expect(readFileSync(file, "utf8"), file).not.toMatch(/["']\.\/store\.ts["']/);
-  }
-  for (const file of ["events", "workspace", "capabilities"]) {
-    const source = readFileSync(`${root}/http/${file}.ts`, "utf8");
-    expect(source, file).not.toContain("postgres/store.ts");
-  }
+it("keeps the storage adapter independent of the public entry point", () => {
+  const entry = readFileSync("apps/control-plane/src/storage.ts", "utf8");
+  expect(entry).not.toMatch(/export \*|\b(db|client|visible|owned|writable|Transaction)\b/);
 });
 
 it("keeps tool definitions and MCP discovery independent of Claude registration", () => {

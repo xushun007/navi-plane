@@ -1,8 +1,8 @@
 import { skillActivation, skillInstall, skillPreview, skillSource } from "@navi/protocol/public";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { activate, readRevision, revisions } from "../infrastructure/postgres/skills.ts";
 import { headers, probe } from "../modules/scheduling/registry.ts";
+import { activate, readRevision, revisions } from "../storage.ts";
 
 async function inspect(source: z.infer<typeof skillSource>) {
   const nodes = await probe();

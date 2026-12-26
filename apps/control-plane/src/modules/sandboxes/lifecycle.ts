@@ -1,5 +1,6 @@
 import { type SandboxRequest, sandboxInfo } from "@navi/protocol/internal";
 import type { Identity as Principal } from "@navi/protocol/public";
+import { resource } from "../../domain/sandbox.ts";
 import {
   abandonSandbox,
   confirmSandbox,
@@ -9,8 +10,7 @@ import {
   matchesPending,
   readSandbox,
   reserveSandbox,
-  resource,
-} from "../../infrastructure/postgres/sandbox.ts";
+} from "../../storage.ts";
 import { candidatesFor, headers, probe } from "../scheduling/registry.ts";
 
 async function manager(request: SandboxRequest) {
