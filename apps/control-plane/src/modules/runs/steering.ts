@@ -1,6 +1,7 @@
 import type { FastifyBaseLogger } from "fastify";
+import type { NodeInfo } from "../../domain/scheduling.ts";
 import { type Lease, markSteering, pendingSteering } from "../../infrastructure/postgres/store.ts";
-import { headers, type NodeInfo } from "../scheduling/registry.ts";
+import { headers } from "../scheduling/registry.ts";
 
 const deliveries = new Map<string, () => void>();
 

@@ -7,7 +7,8 @@ import {
   rejectionStatus,
 } from "@navi/protocol/internal";
 import { bodyLimit } from "@navi/protocol/public";
-import { headers, type NodeInfo } from "../scheduling/registry.ts";
+import type { NodeInfo } from "../../domain/scheduling.ts";
+import { headers } from "../scheduling/registry.ts";
 
 // Never retry here. A missing, malformed or unrelated receipt leaves execution uncertain.
 export async function startExecution(node: NodeInfo, input: Execution, signal: AbortSignal) {

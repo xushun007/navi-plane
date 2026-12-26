@@ -1,5 +1,5 @@
 import { type SandboxRequest, sandboxInfo } from "@navi/protocol/internal";
-import type { Principal } from "../../http/identity.ts";
+import type { Identity as Principal } from "@navi/protocol/public";
 import {
   abandonSandbox,
   confirmSandbox,

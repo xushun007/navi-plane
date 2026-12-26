@@ -6,6 +6,7 @@ import type {
   ArtifactRef,
   FileInfo,
   HttpEvent,
+  Identity as Principal,
   Step,
   Upload,
 } from "@navi/protocol/public";
@@ -30,8 +31,7 @@ import {
 import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
-import type { Principal } from "../../http/identity.ts";
-import type { NodeInfo } from "../../modules/scheduling/registry.ts";
+import { type NodeInfo, selectRuntime } from "../../domain/scheduling.ts";
 import { artifacts } from "../files/artifacts.ts";
 import { migrate } from "./migrate.ts";
 
@@ -197,25 +197,18 @@ export async function dispatch(lease: Lease, nodes: NodeInfo[]) {
       AND (s.sandbox->>'state' IN ('running','paused') OR s.target->'cloud'->>'storage'='agenticfs')
       FOR UPDATE OF s`);
     await tx.execute(sql`SELECT pg_advisory_xact_lock(4311007)`);
-    const load = await tx.execute(sql`SELECT "runtimeId", count(*)::int AS active
- FROM runs WHERE status='RUNNING' AND dispatched GROUP BY "runtimeId"`);
-    const candidates = nodes
-      .map((node) => {
-        const active = Math.max(
-          node.active,
-          Number(load.find((r) => r.runtimeId === node.runtimeId)?.active ?? 0),
-        );
-        return { node, ratio: active / node.capacity };
-      })
-      .filter((c) => c.ratio < 1)
-      .sort((a, b) => a.ratio - b.ratio);
+    const load = await tx.execute<{
+      runtimeId: string;
+      active: number;
+    }>(sql`SELECT "runtimeId", count(*)::int AS active
+      FROM runs WHERE status='RUNNING' AND dispatched GROUP BY "runtimeId"`);
+    const selected = selectRuntime(nodes, new Map(load.map((row) => [row.runtimeId, row.active])));
     // Check after reservation contention. A slot appearing after the deadline
     // must not revive an expired queue entry or interrupt an authorized run.
     const expired =
       await tx.execute(sql`UPDATE runs SET status='FAILED',failure='unavailable',finished=${now},sequence=sequence+1
       WHERE ${writable(lease)} AND NOT dispatched AND started<=${now}-180000 RETURNING id`);
     if (expired.length) return;
-    const selected = candidates[0]?.node;
     if (!selected) {
       // No authorization was granted. Yield the slot so unrelated runs can progress.
       await tx.execute(sql`UPDATE runs SET fence=fence+1,lease_until=clock_timestamp()+interval '1 second'
