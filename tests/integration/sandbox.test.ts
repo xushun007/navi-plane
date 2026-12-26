@@ -41,6 +41,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
     const held = new Promise<void>((done) => {
       unblock = done;
     });
+    let rejection = "";
     let offline = false;
     let noNode = false;
     let disconnect = false;
@@ -57,6 +58,21 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       const body = JSON.parse(raw);
       if (req.url === "/execute") {
         ids.push(body.sandboxId);
+        if (rejection) {
+          const receipt = {
+            type: "not_started",
+            reason: "draining",
+            runId: body.runId,
+            runtimeId,
+            dispatchId: req.headers["x-navi-dispatch-id"],
+          };
+          if (rejection === "stale") receipt.dispatchId = randomUUID();
+          if (rejection === "runtime") receipt.runtimeId = randomUUID();
+          if (rejection === "other") receipt.runId = randomUUID();
+          return res
+            .writeHead(rejection === "status" ? 429 : 503, { "Content-Type": "application/json" })
+            .end(rejection === "bare" ? "" : JSON.stringify(receipt));
+        }
         return res.end(
           JSON.stringify({ type: "sandbox", sandbox: info }) +
             "\n" +
@@ -177,6 +193,18 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       expect((await call("destroy")).statusCode).toBe(409);
       await execute(resumed, app.log);
       expect(ids).toEqual([undefined, info.id]);
+      rejection = "draining";
+      const denied = await start();
+      await execute(denied, app.log);
+      expect((await readSandbox(users[0], session.id))?.writer).toBeNull();
+      expect((await store.history(users[0], session.id))?.at(-1)).toMatchObject({
+        id: denied.id,
+        status: "FAILED",
+        failure: "not_started",
+      });
+      rejection = "";
+      await execute(await start(), app.log);
+      expect(ids).toEqual([undefined, info.id, info.id, info.id]);
       const before = actions.length;
       noNode = true;
       expect((await call("pause")).statusCode).toBe(503);
@@ -240,11 +268,14 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         expect((await store.loadInput(writer))?.sandboxId).toBe(info.id);
         expect(await store.dispatch(writer, [node])).toBe(node);
         expect(await submit()).toBe("SESSION_BUSY");
+        expect(await store.rejectDispatch(writer, randomUUID())).toBe(false);
+        expect(await store.rejectDispatch({ ...writer, fence: "0" }, runtimeId)).toBe(false);
         if (failure === "cancel") await store.cancelRun(users[0], writer.id);
         else if (failure === "loss") {
           await sql`UPDATE runs SET lease_until=now()-interval '1 second' WHERE id=${writer.id}`;
           await store.reconcile();
         } else await store.finish(writer, "FAILED");
+        expect(await store.rejectDispatch(writer, runtimeId)).toBe(false);
         expect(await store.submit(users[0], session.id, "test", key)).toMatchObject({
           data: { id: writer.id },
         });
@@ -260,6 +291,17 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         const clean = await start();
         expect((await store.loadInput(clean))?.sandboxId).toBeUndefined();
         await store.finish(clean, "INTERRUPTED");
+      }
+      for (const fault of ["bare", "stale", "other", "runtime", "status"]) {
+        state = "running";
+        await execute(await start(), app.log);
+        rejection = fault;
+        const count = ids.length;
+        await execute(await start(), app.log);
+        expect(ids).toHaveLength(count + 1);
+        expect(await submit()).toBe("SANDBOX_UNCONFIRMED");
+        expect((await call("destroy")).json().state).toBe("released");
+        rejection = "";
       }
       // A new instance may mount the same persistent files before its ID reaches us.
       const mounted = await store.createSession(users[0], {

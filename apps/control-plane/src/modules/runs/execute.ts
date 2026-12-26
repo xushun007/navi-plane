@@ -1,4 +1,3 @@
-import { agentEvent } from "@navi/protocol/internal";
 import { bodyLimit, type Step } from "@navi/protocol/public";
 import type { FastifyBaseLogger } from "fastify";
 import { recordSandbox } from "../../infrastructure/postgres/sandbox.ts";
@@ -11,13 +10,15 @@ import {
   loadInput,
   markSteering,
   markThinking,
+  rejectDispatch,
   renew,
   succeed,
   updateContext,
   updatePlan,
   updateSteps,
 } from "../../infrastructure/postgres/store.ts";
-import { candidatesFor, headers } from "../scheduling/registry.ts";
+import { candidatesFor } from "../scheduling/registry.ts";
+import { OversizedEvent, startExecution } from "./agent-client.ts";
 import { deltaBatch } from "./delta-batch.ts";
 import { RunTimeout, watchExecution } from "./run-timeouts.ts";
 import { notifySteering, relaySteering } from "./steering.ts";
@@ -26,32 +27,6 @@ const running = new Map<string, AbortController>();
 
 export function cancel(id: string) {
   running.get(id)?.abort();
-}
-
-class OversizedEvent extends Error {}
-
-// Bound each NDJSON frame before parsing. Transport framing is independent
-// of the accumulated answer, reasoning and model token budget.
-async function* readEvents(body: NonNullable<Response["body"]>) {
-  const decoder = new TextDecoder("utf-8", { fatal: true });
-  let pending = "";
-  let bytesInFrame = 0;
-  for await (const bytes of body) {
-    let offset = 0;
-    while (offset < bytes.length) {
-      const newline = bytes.indexOf(10, offset);
-      const end = newline === -1 ? bytes.length : newline;
-      bytesInFrame += end - offset;
-      if (bytesInFrame > bodyLimit) throw new OversizedEvent();
-      pending += decoder.decode(bytes.subarray(offset, end), { stream: newline === -1 });
-      if (newline === -1) break;
-      yield agentEvent.parse(JSON.parse(pending));
-      pending = "";
-      bytesInFrame = 0;
-      offset = end + 1;
-    }
-  }
-  if (bytesInFrame) throw new Error("Truncated event");
 }
 
 export async function execute(lease: Lease, logger: FastifyBaseLogger) {
@@ -92,16 +67,11 @@ export async function execute(lease: Lease, logger: FastifyBaseLogger) {
     log.info("run.dispatched");
     stage = "connect";
     deadlines = watchExecution(controller);
-    const response = await fetch(`${node.endpoint}/execute`, {
-      method: "POST",
-      headers,
-      redirect: "error",
-      body: JSON.stringify({ ...input, runtimeId: node.runtimeId }),
-      signal: controller.signal,
-    });
-    if (!response.ok || !response.body) {
-      log.warn({ statusCode: response.status }, "agent.rejected");
-      throw new Error("Agent unavailable");
+    const response = await startExecution(node, input, controller.signal);
+    if (response.type === "not_started") {
+      log.info({ reason: response.reason }, "agent.not_started");
+      await rejectDispatch(lease, node.runtimeId);
+      return;
     }
     stage = "stream";
     if (input.target && !controller.signal.aborted)
@@ -109,7 +79,7 @@ export async function execute(lease: Lease, logger: FastifyBaseLogger) {
     const steps = new Map<string, Step>();
     let currentItem: string | undefined;
     let hasAnswer = false;
-    for await (const event of readEvents(response.body)) {
+    for await (const event of response.events) {
       deadlines.onEvent();
       if (event.type === "delta" || event.type === "thinking.delta") {
         await deltas.feed(event.type, event.text);

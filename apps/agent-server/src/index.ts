@@ -2,10 +2,13 @@ import { randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import websocket from "@fastify/websocket";
 import {
+  dispatchHeader,
+  dispatchRejection,
   type Execution,
   execution,
   executionProtocol,
   previewLookup,
+  rejectionStatus,
   sandboxRequest,
   serviceRequest,
 } from "@navi/protocol/internal";
@@ -180,12 +183,28 @@ app.post("/execute", async (req, reply) => {
   const parsed = execution.safeParse(req.body);
   if (!parsed.success || !parsed.data.runId) return reply.code(400).send();
 
-  if (parsed.data.runtimeId !== runtimeId) return reply.code(409).send();
-  if (runs.size >= capacity) return reply.code(429).send();
+  const { runId, runtimeId: requested } = parsed.data;
+  // A duplicate could already be executing. Never certify it as not started.
+  if (runs.has(runId)) return reply.code(409).send();
+  function reject(reason: keyof typeof rejectionStatus) {
+    const id = z.uuid().safeParse(req.headers[dispatchHeader]);
+    const status = rejectionStatus[reason];
+    if (!id.success || !requested) return reply.code(status).send();
+    return reply.code(status).send(
+      dispatchRejection.parse({
+        type: "not_started",
+        reason,
+        runId,
+        runtimeId: requested,
+        dispatchId: id.data,
+      }),
+    );
+  }
+  if (requested !== runtimeId) return reject("replaced");
+  if (runs.draining) return reject("draining");
+  if (runs.size >= capacity) return reject("capacity");
   const controller = new AbortController();
   reply.raw.once("close", () => controller.abort());
-  const { runId } = parsed.data;
-  if (inboxes.has(runId)) return reply.code(409).send();
   const inbox = parsed.data.target ? new SteeringInbox() : undefined;
   const stream = Readable.from(events(parsed.data, controller, inbox));
   if (inbox) {
@@ -197,7 +216,7 @@ app.post("/execute", async (req, reply) => {
     controller.signal.addEventListener("abort", close, { once: true });
     stream.once("close", close);
   }
-  runs.track(controller, stream);
+  runs.track(runId, controller, stream);
   return reply.type("application/x-ndjson").send(stream);
 });
 await app.listen({ host: process.env.HOST || "127.0.0.1", port });

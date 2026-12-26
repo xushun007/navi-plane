@@ -9,7 +9,7 @@ export function installDrain(app: FastifyInstance) {
     .min(1)
     .max(180000)
     .parse(process.env.AGENT_DRAIN_MS ?? 180000);
-  const active = new Set<AbortController>();
+  const active = new Map<string, AbortController>();
   let draining = false;
   let closing = false;
 
@@ -30,7 +30,7 @@ export function installDrain(app: FastifyInstance) {
     // Keep the deadline armed even while Fastify flushes outstanding HTTP responses.
     setTimeout(() => {
       if (active.size) app.log.warn({ active: active.size }, "runtime.drain_timeout");
-      for (const controller of active) controller.abort();
+      for (const controller of active.values()) controller.abort();
       close();
       app.server.closeAllConnections();
     }, graceMs).unref();
@@ -43,18 +43,26 @@ export function installDrain(app: FastifyInstance) {
   process.on("SIGINT", drain);
   process.on("SIGTERM", drain);
   // Check after body parsing too, including requests that started before the signal.
-  app.addHook("preHandler", async (_req, reply) => {
-    if (draining) return reply.code(503).send({ code: "RUNTIME_DRAINING" });
+  app.addHook("preHandler", async (req, reply) => {
+    // /execute checks draining synchronously at admission to return a scoped receipt.
+    if (draining && req.routeOptions.url !== "/execute")
+      return reply.code(503).send({ code: "RUNTIME_DRAINING" });
   });
 
   return {
+    get draining() {
+      return draining;
+    },
     get size() {
       return active.size;
     },
-    track(controller: AbortController, stream: Readable) {
-      active.add(controller);
+    has(runId: string) {
+      return active.has(runId);
+    },
+    track(runId: string, controller: AbortController, stream: Readable) {
+      active.set(runId, controller);
       stream.once("close", () => {
-        active.delete(controller);
+        active.delete(runId);
         if (draining && !active.size) close();
       });
     },

@@ -14,6 +14,7 @@ import { toolTitle } from "./runActivity";
 import "./execution.css";
 
 const failures = {
+  not_started: "执行实例未接收任务，本次没有开始执行。请稍后重新发送。",
   turn_limit: "已达到本轮模型调用次数上限。已保留执行记录。",
   event_too_large: "单条响应事件超过传输上限，已保留此前的内容。请尝试分段生成。",
   idle_timeout: "长时间未收到新的生成内容，已保留你的问题和已收到的输出。可以发送“继续”接着处理。",
