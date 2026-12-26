@@ -150,7 +150,13 @@ test("shows version-bound skills and MCP tools before sending and in saved sessi
     description: "整理本次发布的变更",
     version: "b".repeat(64),
   };
-  const server = { name: "catalog", tools: ["lookup", "list"], version: "c".repeat(64) };
+  const server = {
+    name: "catalog",
+    tools: ["lookup", "list"],
+    requireApproval: ["lookup"],
+    toolSearch: true,
+    version: "c".repeat(64),
+  };
   const bound = {
     ...basic,
     ref: "d".repeat(64),
@@ -195,6 +201,13 @@ test("shows version-bound skills and MCP tools before sending and in saved sessi
   await settings.getByLabel("配置版本").selectOption(bound.ref);
   await expect(capabilities).toContainText(skill.description);
   await expect(capabilities).toContainText(server.name);
+  await expect(capabilities).toContainText("ToolSearch");
+  await expect(capabilities.locator(".bound-tools").filter({ hasText: "lookup" })).toContainText(
+    "逐次确认",
+  );
+  await expect(capabilities.locator(".bound-tools").filter({ hasText: "list" })).toContainText(
+    "直接调用",
+  );
   await expect(capabilities.locator("code")).toHaveText([`/${skill.name}`, ...server.tools]);
   expect(await settings.evaluate((el) => el.clientWidth >= el.scrollWidth)).toBe(true);
   await settings.getByRole("button", { name: "应用" }).click();
@@ -215,6 +228,7 @@ test("shows version-bound skills and MCP tools before sending and in saved sessi
   const entry = page.locator(".steps li").filter({ hasText: "调用 MCP 工具 catalog.lookup" });
   await expect(entry).toContainText("失败");
   await page.getByRole("button", { name: "执行详情" }).click();
+  await expect(capabilities).toContainText("逐次确认");
   for (const version of [skill.version, server.version]) {
     await capabilities.getByText(`版本 ${version.slice(0, 8)}`).click();
     await expect(capabilities.getByText(version, { exact: true })).toBeVisible();
@@ -234,11 +248,32 @@ test("offers the default assistant's slash skills without switching roles", asyn
   await page.route("**/v1/**", (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === "/v1/me") return route.fulfill({ json: { tenantId: "local", ownerId: "local" } });
-    if (path === "/v1/capabilities") return route.fulfill({ json: { target } });
+    if (path === "/v1/capabilities")
+      return route.fulfill({
+        json: {
+          target,
+          personalSkills: [
+            {
+              repo: "local",
+              path: "SKILL.md",
+              id: crypto.randomUUID(),
+              active: true,
+              commit: "d".repeat(64),
+              hasAssets: true,
+              profile: { name: "sample-kit", version: "d".repeat(64), description: "个人资源测试" },
+            },
+          ],
+        },
+      });
     if (path === "/v1/sessions") return route.fulfill({ json: [] });
     return route.abort();
   });
   await page.goto("/");
+  await page.getByRole("button", { name: "高级设置", exact: true }).click();
+  const panel = page.getByRole("region", { name: "绑定能力" });
+  await expect(panel).toContainText("选中后可用 read_asset");
+  await expect(panel).toContainText("通过 Skill 加载");
+  await page.getByRole("button", { name: "取消", exact: true }).click();
   const input = page.getByRole("textbox", { name: "输入消息" });
   await input.fill("/rev");
   await page.getByRole("button", { name: /review-guide/ }).click();

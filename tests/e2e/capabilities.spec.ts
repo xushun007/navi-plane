@@ -86,6 +86,8 @@ test("manages versioned skills, checks MCP on demand and summarizes private acti
   await expect(center.getByText(/必填/)).toBeVisible();
   await center.getByText("内置工具").click();
   await expect(center.getByText("save_file")).toBeVisible();
+  await expect(center.getByText("TodoWrite", { exact: true })).toBeVisible();
+  await expect(center.getByText("Skill", { exact: true })).toHaveCount(0);
   await center.getByText("运行记录").click();
   await expect(center.getByText("50%")).toBeVisible();
   await expect(center.getByText(/退出码 2/)).toBeVisible();

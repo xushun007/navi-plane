@@ -1,4 +1,5 @@
-import { boundTools, type Option } from "./targets";
+import { defaultHarness } from "@navi/protocol/public";
+import { boundTools, harness, type Option } from "./targets";
 
 type Props = { target: Option; history?: boolean; project?: boolean };
 
@@ -34,23 +35,40 @@ export function AgentCapabilities({ target, history = false, project = false }: 
         </div>
       )}
       {!tools.length && !skills.length && !mcp.length && <div>仅文本回复</div>}
-      {skills.map((skill) => (
-        <div key={`skill-${skill.name}`}>
-          <strong>
-            技能 · <bdi>{skill.name}</bdi>
-          </strong>
-          <Version version={skill.version} />
-          <div>{skill.description}</div>
-          <code>/{skill.name}</code>
-        </div>
-      ))}
+      {harness(target) === defaultHarness && <div>任务计划 · TodoWrite</div>}
+      {skills.map((skill) => {
+        const personal = target.personalSkills?.find((r) => r.profile.name === skill.name);
+        return (
+          <div key={`skill-${skill.name}`}>
+            <strong>
+              技能 · <bdi>{skill.name}</bdi>
+            </strong>
+            <Version version={skill.version} />
+            <div>{skill.description}</div>
+            <code>/{skill.name}</code>
+            <div>
+              {personal ? "仅在本轮手动选择时加载" : "可手动选择，也可由模型通过 Skill 加载"}
+            </div>
+            {personal?.hasAssets && <div>选中后可用 read_asset 读取技能包资源</div>}
+            {personal && personal.hasAssets === undefined && (
+              <div>若技能包包含资源，选中后可用 read_asset 读取</div>
+            )}
+          </div>
+        );
+      })}
+      {mcp.some((s) => s.toolSearch) && <div>ToolSearch 按需查找 MCP 工具，调用权限单独校验。</div>}
       {mcp.map((server) => (
         <div key={`mcp-${server.name}`}>
           <strong>
             MCP · <bdi>{server.name}</bdi>
           </strong>
           <Version version={server.version} />
-          <ToolNames tools={server.tools} />
+          {server.tools.map((name) => (
+            <div key={name} className="bound-tools">
+              <code>{name}</code>
+              <span>{server.requireApproval?.includes(name) ? "逐次确认" : "直接调用"}</span>
+            </div>
+          ))}
         </div>
       ))}
     </section>

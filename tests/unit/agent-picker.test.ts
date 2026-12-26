@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import {
   boundTools,
   capabilitySummary,
+  effectiveTarget,
   fields,
   type Option,
   preferred,
@@ -83,4 +84,23 @@ it("distinguishes skill loading, MCP calls, preparing arguments and lost connect
   current.steps[0].phase = "preparing";
   expect(runActivity(current, false)).toBe("正在准备工具参数");
   expect(runActivity(current, true)).toBe("等待重新连接");
+});
+
+it("keeps personal resources out of disabled, shadowed and named-agent bindings", () => {
+  const profile = { name: "sample", description: "sample", version: "a".repeat(64) };
+  const skill = {
+    repo: "local" as const,
+    path: "SKILL.md" as const,
+    commit: profile.version,
+    profile,
+    id: crypto.randomUUID(),
+    active: true,
+    hasAssets: true,
+  };
+  expect(effectiveTarget(base, [], [skill]).personalSkills).toEqual([skill]);
+  expect(effectiveTarget(base, [profile.version], [skill]).personalSkills).toEqual([]);
+  const bound = { ...base, extensions: { skills: [{ ...profile, version: "b".repeat(64) }] } };
+  expect(effectiveTarget(bound, [], [skill]).personalSkills).toEqual([]);
+  const named = { ...base, agent: { id: "sample", name: "Sample", description: "", tools: [] } };
+  expect(effectiveTarget(named, [], [skill]).personalSkills).toBeUndefined();
 });
