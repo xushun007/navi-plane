@@ -1,7 +1,7 @@
-import { mcpCheck, skillPreference } from "@navi/protocol/public";
+import { mcpCheck, mcpProbe, skillPreference } from "@navi/protocol/public";
 
 import type { FastifyInstance } from "fastify";
-import { z } from "zod";
+
 import { recentActivity, setSkillPreference } from "../infrastructure/postgres/capabilities.ts";
 import { revisions } from "../infrastructure/postgres/skills.ts";
 import { disabledSkills } from "../infrastructure/postgres/store.ts";
@@ -57,10 +57,12 @@ export function registerCapabilities(app: FastifyInstance) {
         await response.body?.cancel();
         return reply.code(503).send();
       }
-      const { connected, definitionBytes } = z
-        .object({ connected: z.boolean(), definitionBytes: z.int().nonnegative().optional() })
-        .parse(await response.json());
-      return { connected, definitionBytes, durationMs: Math.round(performance.now() - started) };
+      const result = mcpProbe.parse(await response.json());
+      const allowed = (target.agent ?? target.extensions)?.mcp?.find(
+        (s) => s.version === check.version,
+      )?.tools;
+      if (result.inputs?.some((t) => !allowed?.includes(t.name))) return reply.code(503).send();
+      return { ...result, durationMs: Math.round(performance.now() - started) };
     } catch {
       return reply.code(503).send();
     }

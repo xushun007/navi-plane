@@ -16,7 +16,17 @@ async function read(url: string, signal: AbortSignal, accept: string, limit: num
   return new TextDecoder("utf8", { fatal: true }).decode(Buffer.concat(parts));
 }
 export async function inspectSkill(source: z.infer<typeof skillSource>) {
-  const { repo, path, commit: pinned } = skillSource.parse(source);
+  const parsed = skillSource.parse(source);
+  if ("content" in parsed) {
+    const skill = review(parseSkill(parsed.content));
+    return skillPreview.parse({
+      repo: parsed.repo,
+      path: parsed.path,
+      commit: skill.profile.version,
+      ...skill,
+    });
+  }
+  const { repo, path, commit: pinned } = parsed;
   const base = `https://api.github.com/repos/${repo}`;
   const signal = AbortSignal.timeout(18000);
   const commit =
@@ -43,13 +53,16 @@ export async function inspectSkill(source: z.infer<typeof skillSource>) {
     new TextDecoder("utf8", { fatal: true }).decode(bytes),
     path.split("/").at(-2),
   );
+  return skillPreview.parse({ repo, path, commit, ...review(skill) });
+}
+function review(skill: ReturnType<typeof parseSkill>) {
   // Reject hidden direction changes in reviewed source and obvious private key material.
   if (
     /[\u202a-\u202e\u2066-\u2069]|-----BEGIN [A-Z ]*PRIVATE KEY-----/u.test(skill.content) ||
     Buffer.byteLength(skill.content) > 65536
   )
     throw new Error();
-  return skillPreview.parse({ repo, path, commit, ...skill });
+  return skill;
 }
 export function registerSkillSource(app: FastifyInstance) {
   app.post("/skills/inspect", async (req, reply) => {

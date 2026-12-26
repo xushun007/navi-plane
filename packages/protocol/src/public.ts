@@ -36,6 +36,7 @@ export const mcpProfile = z.strictObject({
     .max(16),
   version: z.string().regex(/^[a-f0-9]{64}$/),
 });
+export type McpProfile = z.infer<typeof mcpProfile>;
 const extensions = z.strictObject({
   skills: z.array(skillProfile).min(1).max(16).optional(),
   mcp: z.array(mcpProfile).min(1).max(8).optional(),
@@ -112,7 +113,7 @@ export function matchesTarget(a: Target, b: Target) {
 }
 
 const githubCommit = z.string().regex(/^[a-f0-9]{40}$/);
-export const skillSource = z.strictObject({
+const githubSource = z.strictObject({
   repo: z
     .string()
     .regex(/^[a-z0-9][a-z0-9-]{0,38}\/[a-z0-9][a-z0-9_.-]{0,99}$/i)
@@ -124,10 +125,30 @@ export const skillSource = z.strictObject({
     .regex(/^(?:[a-zA-Z0-9_-][a-zA-Z0-9._-]*\/)*SKILL\.md$/),
   commit: githubCommit.optional(),
 });
-export const skillRevision = skillSource.extend({ commit: githubCommit, profile: skillProfile });
-export const skillPreview = skillRevision.extend({ content: z.string().min(1).max(65536) });
-export const skillRecord = skillRevision.extend({ id: z.uuid(), active: z.boolean() });
-export const skillInstall = skillRevision.extend({ previous: z.uuid().nullable() });
+const manifest = z.string().min(1).max(65536);
+const localSource = z.strictObject({
+  repo: z.literal("local"),
+  path: z.literal("SKILL.md"),
+  content: manifest,
+  commit: skillProfile.shape.version.optional(),
+});
+export const skillSource = z.union([githubSource, localSource]);
+const remote = githubSource.extend({ commit: githubCommit, profile: skillProfile });
+const local = localSource
+  .omit({ content: true })
+  .extend({ commit: skillProfile.shape.version, profile: skillProfile });
+export const skillRevision = z.union([remote, local]);
+const recordFields = { id: z.uuid(), active: z.boolean() };
+export const skillPreview = z.union([
+  remote.extend({ content: manifest }),
+  local.extend({ content: manifest }),
+]);
+export const skillRecord = z.union([remote.extend(recordFields), local.extend(recordFields)]);
+const previous = z.uuid().nullable();
+export const skillInstall = z.union([
+  remote.extend({ previous }),
+  local.extend({ content: manifest, previous }),
+]);
 export const skillActivation = z.strictObject({ id: z.uuid(), previous: z.uuid().nullable() });
 export type SkillRecord = z.infer<typeof skillRecord>;
 export const personalSkills = z.array(skillRecord).max(16);
@@ -266,11 +287,35 @@ export const mcpCheck = z.strictObject({
   ref: z.string().regex(/^[a-f0-9]{64}$/),
   version: mcpProfile.shape.version,
 });
-export const mcpResult = z.strictObject({
+export const mcpFailure = z.enum([
+  "timeout",
+  "auth",
+  "endpoint",
+  "transport",
+  "handshake",
+  "discovery",
+  "missing",
+  "schema",
+]);
+export type McpFailure = z.infer<typeof mcpFailure>;
+export const mcpProbe = z.strictObject({
+  failure: mcpFailure.optional(),
+  inputs: z
+    .array(
+      z.strictObject({
+        name: mcpProfile.shape.tools.element,
+        parameters: z
+          .array(z.strictObject({ name: mcpProfile.shape.tools.element, required: z.boolean() }))
+          .max(64),
+      }),
+    )
+    .max(16)
+    .optional(),
   definitionBytes: z.int().nonnegative().optional(),
   connected: z.boolean(),
-  durationMs: z.number().nonnegative(),
 });
+export type McpProbe = z.infer<typeof mcpProbe>;
+export const mcpResult = mcpProbe.extend({ durationMs: z.number().nonnegative() });
 export const activity = z.array(
   z.strictObject({
     id: step.shape.id,

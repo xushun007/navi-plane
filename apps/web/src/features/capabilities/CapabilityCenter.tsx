@@ -6,6 +6,7 @@ import { api } from "../../shared/api/api";
 import { Button } from "../../shared/ui/Button";
 import { agentName, boundTools, type Option, summary, targets } from "../chat/targets";
 import { Activity } from "./Activity";
+import { McpService } from "./McpService";
 import { PersonalSkills } from "./PersonalSkills";
 import "./center.css";
 
@@ -18,31 +19,6 @@ const tools: Record<string, string> = {
   review_run: "读取本会话已结束任务的摘要和步骤状态。",
   bash: "在绑定的沙箱内执行命令，可修改工作区。网络范围由沙箱策略决定。",
 };
-function Check({ target, version }: { target: Option; version: string }) {
-  const [state, set] = useState("未测试");
-  async function check() {
-    set("测试中…");
-    try {
-      const { connected, durationMs, definitionBytes } = await api.checkMcp(target.ref, version);
-      set(
-        connected
-          ? `连接成功 · ${durationMs} ms${definitionBytes ? ` · 工具定义 ${definitionBytes.toLocaleString()} B` : ""}`
-          : "连接失败，请检查服务、授权和工具清单",
-      );
-    } catch {
-      set("无法完成测试，请检查运行节点后重试");
-    }
-  }
-  return (
-    <div className="cap-line">
-      <span role="status">{state}</span>
-      <Button variant="outline" disabled={state === "测试中…"} onClick={check}>
-        测试连接
-      </Button>
-    </div>
-  );
-}
-
 function Catalog({
   target,
   tab,
@@ -114,25 +90,12 @@ function Catalog({
       <>
         <p>手动测试一个匹配节点的连接和工具清单。测试不会调用业务工具。</p>
         {profile?.mcp?.map((s) => (
-          <article key={s.version}>
-            <strong>{s.name}</strong>
-            <p>
-              可用 {s.tools.length} 个工具{s.toolSearch && " · 按需加载"}
-            </p>
-            <div className="cap-tools">
-              {s.tools.map((name) => (
-                <code key={name}>
-                  {name}
-                  {s.requireApproval?.includes(name) && " · 逐次确认"}
-                </code>
-              ))}
-            </div>
-            <details>
-              <summary>版本 {s.version.slice(0, 8)}</summary>
-              <code>{s.version}</code>
-            </details>
-            <Check target={target} version={s.version} />
-          </article>
+          <McpService
+            key={target.ref + s.version}
+            service={s}
+            targetRef={target.ref}
+            search={!!profile.mcp?.some((binding) => binding.toolSearch)}
+          />
         )) ?? <p>当前配置没有绑定 MCP 服务</p>}
       </>
     );

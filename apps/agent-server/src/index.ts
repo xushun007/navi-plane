@@ -18,7 +18,7 @@ import Fastify from "fastify";
 import { z } from "zod";
 import { loadRegistry } from "./bootstrap/config.ts";
 import { registerSkillSource } from "./capabilities/github.ts";
-import { openMcp } from "./capabilities/mcp.ts";
+import { probeMcp } from "./capabilities/mcp.ts";
 import { decide } from "./execution/approvals.ts";
 import { installDrain } from "./execution/drain.ts";
 import { execute } from "./execution/runner.ts";
@@ -106,7 +106,7 @@ app.post("/sandbox", async (req, reply) => {
   }
 });
 // Probe only a registered binding. Discovery validates the full allowlist without tools/call.
-const checking = new Map<string, Promise<number | undefined>>();
+const checking = new Map<string, ReturnType<typeof probeMcp>>();
 app.post("/mcp/check", async (req, reply) => {
   const check = mcpCheck.safeParse(req.body);
   if (!check.success) return reply.code(400).send();
@@ -120,17 +120,10 @@ app.post("/mcp/check", async (req, reply) => {
   if (!binding) return reply.code(404).send();
   let pending = checking.get(version);
   if (!pending) {
-    pending = openMcp([binding], AbortSignal.timeout(16000))
-      .then(async (mcp) => {
-        await mcp.close();
-        return mcp.definitionBytes;
-      })
-      .catch(() => undefined)
-      .finally(() => checking.delete(version));
+    pending = probeMcp(binding).finally(() => checking.delete(version));
     checking.set(version, pending);
   }
-  const definitionBytes = await pending;
-  return { connected: definitionBytes !== undefined, definitionBytes };
+  return pending;
 });
 registerSkillSource(app);
 app.get("/capabilities", async () => ({

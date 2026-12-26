@@ -12,6 +12,9 @@ export function PersonalSkills({
   refresh: () => Promise<void>;
 }) {
   const [open, setOpen] = useState(false);
+  const [local, setLocal] = useState(false);
+  const [file, setFile] = useState<File>();
+  const [expected, setExpected] = useState<string>();
   const [repo, setRepo] = useState("");
   const [path, setPath] = useState("");
   const [commit, setCommit] = useState("");
@@ -35,7 +38,10 @@ export function PersonalSkills({
       setBusy(false);
     }
   }
-  function prepare(skill?: SkillRecord) {
+  function prepare(skill?: SkillRecord, upload = false) {
+    setFile(undefined);
+    setExpected(skill?.profile.name);
+    setLocal(upload || skill?.repo === "local");
     setRepo(skill?.repo ?? "");
     setPath(skill?.path ?? "");
     setCommit("");
@@ -44,7 +50,27 @@ export function PersonalSkills({
     setNotice("");
     setOpen(true);
   }
+  function check(data: Preview) {
+    if (expected && expected !== data.profile.name)
+      throw new Error("更新文件中的技能名与原版本不一致。");
+    const current = active.find((s) => s.profile.name === data.profile.name);
+    if (current && (current.repo !== data.repo || current.path !== data.path))
+      throw new Error("已安装其他来源的同名技能。");
+    if (current?.commit === data.commit) throw new Error("当前已使用此版本。");
+    setPreview({ data, previous: current?.id ?? null });
+  }
   function inspect() {
+    if (local) {
+      if (file?.name !== "SKILL.md" || file.size > 65536 || !file.size) {
+        setError("请选择不超过 64 KiB 的非空 SKILL.md 文件。");
+        return;
+      }
+      void perform(async () => {
+        const content = new TextDecoder("utf8", { fatal: true }).decode(await file.arrayBuffer());
+        check(await api.inspectSkill({ repo: "local", path: "SKILL.md", content }));
+      });
+      return;
+    }
     const result = skillSource.safeParse({
       repo: repo.trim(),
       path: path.trim(),
@@ -55,12 +81,7 @@ export function PersonalSkills({
       return;
     }
     void perform(async () => {
-      const data = await api.inspectSkill(result.data);
-      const current = active.find((s) => s.profile.name === data.profile.name);
-      if (current && (current.repo !== data.repo || current.path !== data.path))
-        throw new Error("已安装其他来源的同名技能。");
-      if (current?.commit === data.commit) throw new Error("当前已使用此提交。");
-      setPreview({ data, previous: current?.id ?? null });
+      check(await api.inspectSkill(result.data));
     });
   }
   async function updated(record: SkillRecord) {
@@ -76,6 +97,11 @@ export function PersonalSkills({
     <section className="personal-skills">
       <div className="cap-line">
         <strong>个人技能</strong>
+        {!open && (
+          <Button variant="outline" disabled={busy} onClick={() => prepare(undefined, true)}>
+            从文件安装
+          </Button>
+        )}
         <Button
           variant="outline"
           disabled={busy}
@@ -92,32 +118,47 @@ export function PersonalSkills({
           }}
         >
           <fieldset disabled={busy || !!preview}>
-            <label>
-              公开仓库
-              <input
-                required
-                placeholder="owner/repo"
-                value={repo}
-                onChange={(e) => setRepo(e.target.value)}
-              />
-            </label>
-            <label>
-              技能路径
-              <input
-                required
-                placeholder="skills/example/SKILL.md"
-                value={path}
-                onChange={(e) => setPath(e.target.value)}
-              />
-            </label>
-            <label>
-              提交 SHA（留空读取默认分支）
-              <input
-                placeholder="40 位提交哈希"
-                value={commit}
-                onChange={(e) => setCommit(e.target.value)}
-              />
-            </label>
+            {local ? (
+              <label>
+                本地 SKILL.md（UTF-8，最多 64 KiB）
+                <input
+                  type="file"
+                  required
+                  accept=".md"
+                  onChange={(e) => setFile(e.target.files?.[0])}
+                />
+                <span>仅上传所选文件进行检查，确认后保存。请勿上传凭据或私密信息。</span>
+              </label>
+            ) : (
+              <>
+                <label>
+                  公开仓库
+                  <input
+                    required
+                    placeholder="owner/repo"
+                    value={repo}
+                    onChange={(e) => setRepo(e.target.value)}
+                  />
+                </label>
+                <label>
+                  技能路径
+                  <input
+                    required
+                    placeholder="skills/example/SKILL.md"
+                    value={path}
+                    onChange={(e) => setPath(e.target.value)}
+                  />
+                </label>
+                <label>
+                  提交 SHA（留空读取默认分支）
+                  <input
+                    placeholder="40 位提交哈希"
+                    value={commit}
+                    onChange={(e) => setCommit(e.target.value)}
+                  />
+                </label>
+              </>
+            )}
             {!preview && (
               <Button type="submit" disabled={busy}>
                 检查并预览
@@ -128,7 +169,7 @@ export function PersonalSkills({
             <>
               <strong>/{preview.data.profile.name} · 静态检查通过</strong>
               <p>
-                固定提交 <code>{preview.data.commit}</code>
+                {local ? "内容 SHA-256" : "固定提交"} <code>{preview.data.commit}</code>
               </p>
               <pre>{preview.data.content}</pre>
               <p>
@@ -144,7 +185,11 @@ export function PersonalSkills({
                     perform(async () => {
                       const { content, ...revision } = preview.data;
                       await updated(
-                        await api.installSkill({ ...revision, previous: preview.previous }),
+                        await api.installSkill({
+                          ...revision,
+                          ...(local && { content }),
+                          previous: preview.previous,
+                        }),
                       );
                     })
                   }
@@ -163,12 +208,12 @@ export function PersonalSkills({
               /{skill.profile.name} · {skill.commit.slice(0, 10)}
             </summary>
             <p>
-              {skill.repo} / {skill.path}
+              {skill.repo === "local" ? "本地文件" : skill.repo} / {skill.path}
             </p>
             <code>{skill.commit}</code>
             <div className="cap-line">
               <Button variant="outline" disabled={busy} onClick={() => prepare(skill)}>
-                检查更新
+                {skill.repo === "local" ? "上传新版本" : "检查更新"}
               </Button>
               <Button
                 variant="outline"

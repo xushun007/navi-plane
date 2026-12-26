@@ -4,7 +4,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import { expect, it } from "vitest";
-import { mcpDefinitions, openMcp } from "../../apps/agent-server/src/capabilities/mcp.ts";
+import { mcpDefinitions, openMcp, probeMcp } from "../../apps/agent-server/src/capabilities/mcp.ts";
 
 const token = "private-test-credential";
 const base = {
@@ -374,4 +374,59 @@ it("requires an exact, one-shot SDK permit before sending guarded calls", async 
         ? { tools: [allowed, hidden] }
         : { content: [{ type: "text", text: "OK" }] },
   );
+});
+
+it("maps HTTP mcpServers through a separate policy without importing executable settings", () => {
+  const entry = {
+    type: "http",
+    url: base.url,
+    headers: { Authorization: `Bearer \${NAVI_MCP_TOKEN_DOCS}` },
+  };
+  const policy = JSON.stringify({ docs: { tools: ["lookup"], requireApproval: ["lookup"] } });
+  const imported = (server: object, grants = policy) =>
+    mcpDefinitions({
+      NAVI_MCP_SERVERS: JSON.stringify({ mcpServers: { docs: server } }),
+      NAVI_MCP_POLICY: grants,
+      NAVI_MCP_TOKEN_DOCS: token,
+    });
+  expect(imported(entry).get("docs")?.profile).toEqual(
+    config([{ ...base, requireApproval: ["lookup"] }])[0].profile,
+  );
+  for (const invalid of [
+    { ...entry, command: "run" },
+    { ...entry, headers: { Authorization: `Bearer ${token}` } },
+    { ...entry, type: "stdio" },
+    { ...entry, url: "http://external.example" },
+  ])
+    expect(() => imported(invalid)).toThrow(/^Invalid NAVI_MCP_SERVERS configuration$/);
+  expect(() => imported(entry, "{}")).toThrow();
+  expect(() => imported(entry, "")).toThrow();
+});
+it("classifies discovery failures without exposing the endpoint, remote errors or unlisted tools", async () => {
+  for (const failure of ["auth", "endpoint", "missing", "schema", "discovery"]) {
+    await fixture(
+      async ({ url, requests }) => {
+        const [binding] = config([{ ...base, url }]);
+        expect(await probeMcp(binding)).toEqual({ connected: false, failure });
+        expect(requests.some((r) => r.method === "tools/call")).toBe(false);
+      },
+      (_req, res) => {
+        if (failure === "auth" || failure === "endpoint") {
+          res.writeHead(failure === "auth" ? 403 : 404).end(token);
+          return;
+        }
+        if (failure === "schema")
+          return {
+            tools: [
+              {
+                ...allowed,
+                inputSchema: { type: "object", properties: { nested: { type: "object" } } },
+              },
+            ],
+          };
+        if (failure === "missing") return { tools: [hidden] };
+        return { tools: "broken" };
+      },
+    );
+  }
 });

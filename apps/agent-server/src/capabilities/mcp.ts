@@ -12,7 +12,7 @@ import {
   ListToolsResultSchema,
   type Tool,
 } from "@modelcontextprotocol/sdk/types.js";
-import { mcpProfile } from "@navi/protocol/public";
+import { type McpFailure, type McpProbe, mcpProfile } from "@navi/protocol/public";
 import { z } from "zod";
 
 const reserved = new Set(["navi", "project", "history", "shell", "skills"]);
@@ -39,9 +39,60 @@ const definitions = z
   )
   .max(8);
 
+// A shared Claude config supplies transport settings only. Grants stay operator-owned.
+function parseServers(raw: string, policy?: string) {
+  const value: unknown = JSON.parse(raw);
+  if (Array.isArray(value)) {
+    if (policy) throw new Error();
+    return definitions.parse(value);
+  }
+  const http = z.strictObject({
+    type: z.literal("http"),
+    url: z.string(),
+    headers: z
+      .strictObject({ Authorization: z.string().regex(/^Bearer \$\{NAVI_MCP_TOKEN_[A-Z0-9_]+\}$/) })
+      .optional(),
+  });
+  const { mcpServers } = z.strictObject({ mcpServers: z.record(name, http) }).parse(value);
+  const grants = z
+    .record(name, definitions.element.omit({ name: true, url: true, tokenEnv: true }))
+    .parse(JSON.parse(policy ?? "{}"));
+  if (Object.keys(grants).length !== Object.keys(mcpServers).length) throw new Error();
+  return definitions.parse(
+    Object.entries(mcpServers).map(([name, server]) => {
+      if (!Object.hasOwn(grants, name)) throw new Error();
+      return {
+        name,
+        url: server.url,
+        tokenEnv: server.headers?.Authorization.slice(9, -1),
+        ...grants[name],
+      };
+    }),
+  );
+}
+
+class ProbeError extends Error {
+  constructor(
+    name: string,
+    readonly failure: McpFailure,
+  ) {
+    super(`MCP server unavailable or incompatible: ${name}`);
+  }
+}
+export async function probeMcp(binding: McpBinding): Promise<McpProbe> {
+  try {
+    const mcp = await openMcp([binding], AbortSignal.timeout(16000));
+    await mcp.close();
+    return { connected: true, definitionBytes: mcp.definitionBytes, inputs: mcp.inputs };
+  } catch (error) {
+    return { connected: false, failure: error instanceof ProbeError ? error.failure : "transport" };
+  }
+}
+
 type Profile = z.infer<typeof mcpProfile>;
 type Permit = { name: string; input: unknown };
 type Connection = {
+  inputs: NonNullable<McpProbe["inputs"]>;
   fields: Map<string, Set<string>>;
   definitionBytes: number;
   server: McpSdkServerConfigWithInstance;
@@ -59,10 +110,10 @@ export type McpBinding = {
 export function mcpDefinitions(env: NodeJS.ProcessEnv): Map<string, McpBinding> {
   const raw = env.NAVI_MCP_SERVERS?.trim();
   const result = new Map<string, McpBinding>();
-  if (!raw) return result;
+  if (!raw && !env.NAVI_MCP_POLICY?.trim()) return result;
   try {
     const seen = new Set<string>();
-    for (const config of definitions.parse(JSON.parse(raw))) {
+    for (const config of parseServers(raw ?? "", env.NAVI_MCP_POLICY?.trim())) {
       const { name, tokenEnv, tools } = config;
       const guarded = config.requireApproval?.sort();
       if (
@@ -276,6 +327,8 @@ async function connect(
     { enforceStrictCapabilities: true },
   );
   let ready = false;
+  let stage: McpFailure = "handshake";
+  let failure: McpFailure | undefined;
   const transport = new StreamableHTTPClientTransport(url, {
     requestInit: { redirect: "error" },
     reconnectionOptions: {
@@ -291,15 +344,21 @@ async function connect(
       const signals = init?.signal ? [init.signal] : [];
       if (init?.method === "DELETE") signals.push(AbortSignal.timeout(2000));
       else signals.push(ready ? signal : discovery, AbortSignal.timeout(60000));
-      return limited(
-        await fetch(url, {
-          ...init,
-          headers,
-          credentials: "omit",
-          redirect: "error",
-          signal: AbortSignal.any(signals),
-        }),
-      );
+      const response = await fetch(url, {
+        ...init,
+        headers,
+        credentials: "omit",
+        redirect: "error",
+        signal: AbortSignal.any(signals),
+      }).catch((error) => {
+        if (init?.method === "POST") failure = "transport";
+        throw error;
+      });
+      if (!ready && init?.method === "POST" && !response.ok) {
+        if (response.status === 401 || response.status === 403) failure = "auth";
+        if (response.status === 404 || response.status === 405) failure = "endpoint";
+      }
+      return limited(response);
     },
   });
   const close = async () => {
@@ -308,6 +367,7 @@ async function connect(
   };
   try {
     await client.connect(transport, { signal: discovery });
+    stage = "discovery";
     const found = new Map<string, Tool>();
     let cursor: string | undefined;
     const seen = new Set<string>();
@@ -331,7 +391,8 @@ async function connect(
     } while (cursor !== undefined);
     const tools = profile.tools.map((name) => {
       const remote = found.get(name);
-      if (!remote) throw new Error();
+      if (!remote) throw new ProbeError(profile.name, "missing");
+      stage = "schema";
       return bridge(
         client,
         remote,
@@ -357,11 +418,21 @@ async function connect(
       server,
       close,
       fields,
+      inputs: definitions.map(({ name, inputSchema }) => ({
+        name,
+        parameters: Object.keys(inputSchema.properties ?? {}).map((key) => ({
+          name: key,
+          required: inputSchema.required?.includes(key) ?? false,
+        })),
+      })),
       definitionBytes: Buffer.byteLength(JSON.stringify(definitions)),
     };
-  } catch {
+  } catch (error) {
+    const reason = discovery.aborted
+      ? "timeout"
+      : (failure ?? (error instanceof ProbeError ? error.failure : stage));
     await close();
-    throw new Error(`MCP server unavailable or incompatible: ${profile.name}`);
+    throw new ProbeError(profile.name, reason);
   }
 }
 
@@ -395,6 +466,7 @@ export async function openMcp(bindings: McpBinding[], signal: AbortSignal) {
     }
     return {
       servers,
+      inputs: connections.flatMap((c) => c.inputs),
       definitionBytes: connections.reduce((sum, c) => sum + c.definitionBytes, 0),
       knownFields: (name: string, keys: string[]) =>
         connections.some((c) => {

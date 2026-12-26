@@ -19,6 +19,22 @@
 
 连接测试复用官方 MCP SDK 及运行时相同的发现流程，浏览器只提交绑定引用和服务版本。不会发送模型请求或执行工具。运行记录仅投影步骤类型、技能或 MCP 调用名、状态、计时、退出码和步骤 ID，不返回文件名、原始命令、参数、输出或凭据。
 
+## 从本地文件安装个人技能
+
+GitLab、Gitee、私有仓库、内部制品库或离线交付的技能都可以通过文件导入。先从可信来源取得单个静态 `SKILL.md`，在「能力中心 → 技能」选择通用助手，点击「从文件安装」。文件需为 UTF-8 编码，最多 64 KiB。最小示例为
+
+```markdown
+---
+name: release-check
+description: 审查发布计划
+---
+列出缺失的验证步骤，并说明如何回滚。
+```
+
+点击「检查并预览」会把所选文件发送给 Navi Plane 服务端。不会连接原仓库或读取本机其他文件。检查规范化后的正文和 SHA-256 版本，确认可信后安装。新建通用助手会话，发送 `/release-check 检查明天的灰度计划`。展开技能可上传同名新版本、查看历史或回滚。
+
+本地来源不验证原仓库身份或提交签名。摘要对应规范化后实际使用的内容。安装时重新检查内容和版本。禁止跨来源覆盖同名技能，上传文件不能替换已从 GitHub 安装的同名技能。暂不支持 ZIP、脚本、目录依赖或通过任意 URL 拉取。
+
 ## 从 GitHub 安装个人技能
 
 在「能力中心 → 技能」选择通用助手配置，点击「从 GitHub 安装」。仅支持公开 GitHub 仓库中的单个静态文件。以下示例已在隔离环境验证。
@@ -83,6 +99,20 @@ NAVI_DEFAULT_CAPABILITIES='{"skills":["review-guide"],"mcp":["sample"]}'
 MCP 复用 [官方 TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk) 的 Streamable HTTP 客户端。通过 Claude SDK 的进程内 MCP 服务映射允许的工具，以便在连接和调用阶段检查权限。仅支持 HTTPS 或本机 HTTP，禁用重定向、URL 凭据、查询串和片段。暂不支持 stdio、OAuth、远程安装及任意脚本。
 
 需要 Bearer 凭据时在服务定义增加 `"tokenEnv":"NAVI_MCP_TOKEN_DOCS"`，将同名变量通过 Agent Server 环境注入。Compose 需显式为对应服务传入该变量。工具从 Agent Server 发出请求，独立于云沙箱网络限制。只配置可信地址和最小权限凭据，优先使用只读工具。工具调用时参数会发送给服务，文本结果会进入模型上下文。
+
+## 导入 mcpServers 与诊断
+
+Agent Server 支持 Claude 风格的 `mcpServers` JSON 子集。将配置内容放入 `NAVI_MCP_SERVERS`，通过独立的 `NAVI_MCP_POLICY` 逐个声明同名服务的授权。以下配置配合 `pnpm mcp:example` 使用。
+
+```sh
+NAVI_MCP_SERVERS='{"mcpServers":{"sample":{"type":"http","url":"http://127.0.0.1:4590/mcp"}}}'
+NAVI_MCP_POLICY='{"sample":{"tools":["lookup"],"requireApproval":["lookup"],"toolSearch":true}}'
+NAVI_DEFAULT_CAPABILITIES='{"mcp":["sample"]}'
+```
+
+旧数组格式继续生效，使用数组时留空 `NAVI_MCP_POLICY`。相同地址、凭据引用与权限映射到同一版本。导入仅支持 Streamable HTTP，不会下载仓库、运行安装命令或启动本地进程。配置需通过部署环境提供，网页只读。可选的 `headers` 只接受形如 `{"Authorization":"Bearer ${NAVI_MCP_TOKEN_SAMPLE}"}` 的环境变量引用，实际令牌通过对应变量单独注入。保留字面占位符，避免部署工具将它提前展开为明文。禁止其他请求头或协议。
+
+在「能力中心 → MCP 服务」查看授权名单、加载方式与每个工具的审批要求。点击「测试连接」后可展开参数名和必填状态。认证、端点、网络、超时、握手、工具发现、工具缺失以及定义不兼容分别提示。诊断不显示服务地址、凭据、原始错误、工具描述或参数值。复用官方 MCP 客户端和实际执行时的校验流程，配置解析使用现有 Zod，无需引入注册中心或进程管理器。
 
 ## 按需加载和逐次确认
 

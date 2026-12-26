@@ -22,6 +22,7 @@ async function inspect(source: z.infer<typeof skillSource>) {
     }
     const result = skillPreview.parse(await response.json());
     if (
+      ("content" in source && result.commit !== result.profile.version) ||
       result.repo !== source.repo ||
       result.path !== source.path ||
       (source.commit && source.commit !== result.commit)

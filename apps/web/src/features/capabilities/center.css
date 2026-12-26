@@ -173,6 +173,19 @@
   overflow: auto;
   font-size: 13px;
 }
+.mcp-tool {
+  border-top: 1px solid var(--line);
+  padding: 10px 0;
+  font-size: 13px;
+}
+.mcp-tool span {
+  white-space: nowrap;
+  color: #526482;
+}
+.mcp-tool details {
+  margin-bottom: 0;
+}
 .personal-skills .cap-line {
+  flex-wrap: wrap;
   margin: 6px 0;
 }

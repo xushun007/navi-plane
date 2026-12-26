@@ -45,8 +45,7 @@ async function skillRequest(action: string, body: object) {
     signal: AbortSignal.timeout(24000),
   });
   if (response.status === 409) throw new Error("版本已变化、来源冲突或达到上限，请刷新后核对。");
-  if (!response.ok)
-    throw new Error("无法验证技能。请检查公开仓库、提交、文件路径、重名和静态格式限制。");
+  if (!response.ok) throw new Error("无法验证技能。请检查来源、文件格式、重名和静态指令限制。");
   return response.json();
 }
 export const api = {

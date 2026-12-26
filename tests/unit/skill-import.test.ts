@@ -52,3 +52,20 @@ it("denies arbitrary URLs, path traversal, branches and injected execution setti
     await expect(inspectSkill({ ...source, commit })).rejects.toThrow();
   }
 });
+
+it("reviews local manifests offline and binds the normalized preview to its content hash", async () => {
+  const request = vi.fn();
+  vi.stubGlobal("fetch", request);
+  const local = { repo: "local", path: "SKILL.md", content: manifest } as const;
+  const preview = await inspectSkill(local);
+  expect(preview.commit).toBe(preview.profile.version);
+  expect(await inspectSkill({ ...local, content: preview.content })).toEqual(preview);
+  for (const content of [
+    `${manifest}\u202e`,
+    `${manifest}\n-----BEGIN PRIVATE KEY-----`,
+    `${manifest}\u0000`,
+    manifest + "文".repeat(24000),
+  ])
+    await expect(inspectSkill({ ...local, content })).rejects.toThrow();
+  expect(request).not.toHaveBeenCalled();
+});

@@ -298,6 +298,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         expect((await probeMcp(check)).json()).toMatchObject({
           connected: true,
           definitionBytes: expect.any(Number),
+          inputs: [{ name: "lookup", parameters: [{ name: "term", required: true }] }],
         });
         expect((await probeMcp({ ...check, url: "https://example.org" })).statusCode).toBe(400);
         expect((await probeMcp({ ...check, version: "0".repeat(64) })).statusCode).toBe(404);
@@ -307,6 +308,37 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         expect(activity.body).not.toMatch(
           /private-role|coordinates agents|stdout|stderr|command|amount.js/,
         );
+        const source = {
+          repo: "local",
+          path: "SKILL.md",
+          content: "---\nname: local-check\ndescription: Offline\n---\nVerify locally",
+        };
+        const sendSkill = (action: string, payload: object) =>
+          app.inject({ method: "POST", url: `/v1/skills/${action}`, payload });
+        const preview = (await sendSkill("preview", source)).json();
+        expect(preview.commit).toHaveLength(64);
+        const install = { ...preview, previous: null };
+        expect(
+          (await sendSkill("install", { ...install, content: `${preview.content}changed` }))
+            .statusCode,
+        ).toBe(422);
+        const installed = await sendSkill("install", install);
+        expect(installed.statusCode).toBe(200);
+        expect(installed.body).not.toContain("Verify locally");
+        const invoke = run.parse(
+          (
+            await app.inject({
+              method: "POST",
+              url: "/v1/runs",
+              headers: { "idempotency-key": randomUUID() },
+              payload: { ref: target.ref, text: "/local-check run" },
+            })
+          ).json(),
+        );
+        const localLease = await store.claim(invoke.id);
+        if (!localLease) throw new Error("Missing local lease");
+        await execute(localLease, app.log);
+        expect(requests.at(-1)).toContain("Verify locally");
         const toggle = (enabled: boolean) =>
           app.inject({
             method: "PUT",
