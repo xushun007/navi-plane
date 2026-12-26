@@ -8,6 +8,7 @@ import { agentName, boundTools, type Option, summary, targets } from "../chat/ta
 import { Activity } from "./Activity";
 import { McpService } from "./McpService";
 import { PersonalSkills } from "./PersonalSkills";
+import { RegistrySearch } from "./RegistrySearch";
 import "./center.css";
 
 const tabs = ["技能", "MCP 服务", "内置工具", "运行记录"];
@@ -88,6 +89,7 @@ function Catalog({
   if (tab === 1)
     return (
       <>
+        {config.registrySearch && <RegistrySearch />}
         <p>手动测试一个匹配节点的连接和工具清单。测试不会调用业务工具。</p>
         {profile?.mcp?.map((s) => (
           <McpService

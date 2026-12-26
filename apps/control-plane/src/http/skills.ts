@@ -1,12 +1,16 @@
 import { skillActivation, skillInstall, skillPreview, skillSource } from "@navi/protocol/public";
 import type { FastifyInstance } from "fastify";
-import type { z } from "zod";
-import { activate, revisions } from "../infrastructure/postgres/skills.ts";
+import { z } from "zod";
+import { activate, readRevision, revisions } from "../infrastructure/postgres/skills.ts";
 import { headers, probe } from "../modules/scheduling/registry.ts";
 
 async function inspect(source: z.infer<typeof skillSource>) {
   const nodes = await probe();
-  const node = nodes.find((n) => n?.skillImport);
+  const packaged =
+    "archive" in source ||
+    ("assets" in source && source.assets) ||
+    ("includeFiles" in source && source.includeFiles);
+  const node = nodes.find((n) => n?.skillImport && (!packaged || n.skillPackages));
   if (!node) return;
   try {
     const response = await fetch(`${node.endpoint}/skills/inspect`, {
@@ -22,7 +26,10 @@ async function inspect(source: z.infer<typeof skillSource>) {
     }
     const result = skillPreview.parse(await response.json());
     if (
-      ("content" in source && result.commit !== result.profile.version) ||
+      (source.repo === "local" && result.commit !== result.profile.version) ||
+      ("includeFiles" in source &&
+        source.includeFiles &&
+        !("includeFiles" in result && result.includeFiles)) ||
       result.repo !== source.repo ||
       result.path !== source.path ||
       (source.commit && source.commit !== result.commit)
@@ -38,6 +45,11 @@ async function inspect(source: z.infer<typeof skillSource>) {
   }
 }
 export function registerSkills(app: FastifyInstance) {
+  app.get("/v1/skills/:id", async (req, reply) => {
+    const { id } = z.object({ id: z.uuid() }).parse(req.params);
+    reply.header("Cache-Control", "private, no-store");
+    return (await readRevision(req.principal, id)) ?? reply.code(404).send();
+  });
   app.get("/v1/skills", (req) => revisions(req.principal));
   app.post("/v1/skills/preview", async (req, reply) => {
     const preview = await inspect(skillSource.parse(req.body));

@@ -9,6 +9,7 @@ export const toolLabels = {
   bash: "执行 Bash",
   review: "复盘执行记录",
   skill: "加载技能",
+  resource: "读取技能资源",
   search: "搜索工具",
   mcp: "调用 MCP 工具",
 } satisfies Record<Step["tool"], string>;

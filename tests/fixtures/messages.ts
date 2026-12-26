@@ -60,21 +60,28 @@ export function messagesFixture(beforeReply?: (index: number) => Promise<void>) 
         ].find((tool) => !raw.includes(tool.id))
       : undefined;
     const withBash = raw.includes("bash-file-request") && !raw.includes("toolu_001");
-    const capabilityCall = raw.includes("discovery-regression")
-      ? [
-          {
-            id: "toolu_search",
-            name: "ToolSearch",
-            input: { query: "select:mcp__sample__lookup" },
-          },
-          { id: "toolu_query", name: "mcp__sample__lookup", input: { term: "Navi" } },
-        ].find((tool) => !raw.includes(tool.id))
-      : raw.includes("capability-regression")
-        ? [
-            { id: "toolu_skill", name: "Skill", input: { skill: "review-guide" } },
-            { id: "toolu_mcp", name: "mcp__sample__lookup", input: { term: "Navi" } },
-          ].find((tool) => !raw.includes(tool.id))
-        : undefined;
+    const capabilityCall =
+      raw.includes("package-regression") && !raw.includes("toolu_asset")
+        ? {
+            id: "toolu_asset",
+            name: "mcp__skills__read_asset",
+            input: { path: "references/check.md" },
+          }
+        : raw.includes("discovery-regression")
+          ? [
+              {
+                id: "toolu_search",
+                name: "ToolSearch",
+                input: { query: "select:mcp__sample__lookup" },
+              },
+              { id: "toolu_query", name: "mcp__sample__lookup", input: { term: "Navi" } },
+            ].find((tool) => !raw.includes(tool.id))
+          : raw.includes("capability-regression")
+            ? [
+                { id: "toolu_skill", name: "Skill", input: { skill: "review-guide" } },
+                { id: "toolu_mcp", name: "mcp__sample__lookup", input: { term: "Navi" } },
+              ].find((tool) => !raw.includes(tool.id))
+            : undefined;
     const scripted =
       withBash && planCall?.id === "toolu_plan_done"
         ? undefined

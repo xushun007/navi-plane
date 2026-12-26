@@ -1,15 +1,22 @@
-import { mcpCheck, mcpProbe, skillPreference } from "@navi/protocol/public";
-
+import { mcpCheck, mcpProbe, registryQuery, skillPreference } from "@navi/protocol/public";
 import type { FastifyInstance } from "fastify";
-
 import { recentActivity, setSkillPreference } from "../infrastructure/postgres/capabilities.ts";
 import { revisions } from "../infrastructure/postgres/skills.ts";
 import { disabledSkills } from "../infrastructure/postgres/store.ts";
+import { searchRegistry } from "../modules/registry-search.ts";
 import { agentCapabilities, candidatesFor, headers } from "../modules/scheduling/registry.ts";
 import { registerSkills } from "./skills.ts";
 
 export function registerCapabilities(app: FastifyInstance) {
   registerSkills(app);
+  app.post("/v1/capabilities/registry", async (req, reply) => {
+    const query = registryQuery.parse(req.body);
+    try {
+      return await searchRegistry(query);
+    } catch {
+      return reply.code(503).send();
+    }
+  });
   app.get("/v1/capabilities", async (req, reply) => {
     const current = await agentCapabilities();
     if (!current) return reply.code(503).send();
@@ -17,6 +24,7 @@ export function registerCapabilities(app: FastifyInstance) {
     const personalSkills = await revisions(req.principal, true);
     return {
       ...current,
+      registrySearch: true,
       ...(personalSkills.length && { personalSkills }),
       ...(disabled.length && { disabledSkills: disabled }),
     };

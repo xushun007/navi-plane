@@ -131,6 +131,7 @@ export type AgentEvent = z.infer<typeof agentEvent>;
 
 export const executionProtocol = "workspace-v1-terminal-fenced";
 export const runtimeHealth = capabilities.extend({
+  skillPackages: z.literal(true).optional(),
   skillImport: z.literal(true).optional(),
   skillPolicy: z.literal(true).optional(),
   executionProtocol: z.literal(executionProtocol),

@@ -5,7 +5,15 @@ import { useEffect, useState } from "react";
 type Files = Record<string, string>;
 
 // While a draft changes, never offer the previous archive as the current download.
-export default function ProjectArchive({ files }: { files: Files }) {
+export default function ProjectArchive({
+  files,
+  filename = "project.zip",
+  label = "下载项目 ZIP",
+}: {
+  files: Files;
+  filename?: string;
+  label?: string;
+}) {
   const [archive, setArchive] = useState<{ files: Files; url?: string }>();
   useEffect(() => {
     let url: string | undefined;
@@ -28,7 +36,7 @@ export default function ProjectArchive({ files }: { files: Files }) {
     return <LoaderCircle className="spin" size={16} aria-label="正在打包项目" />;
   if (!archive.url) return <span role="alert">项目打包失败。</span>;
   return (
-    <a href={archive.url} download="project.zip" title="下载项目 ZIP" aria-label="下载项目 ZIP">
+    <a href={archive.url} download={filename} title={label} aria-label={label}>
       <Download size={17} />
     </a>
   );

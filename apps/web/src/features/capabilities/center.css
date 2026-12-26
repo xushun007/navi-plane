@@ -189,3 +189,33 @@
   flex-wrap: wrap;
   margin: 6px 0;
 }
+.registry-search {
+  background: #f7f9fc;
+  padding: 12px;
+  border-radius: 12px;
+}
+.registry-search form {
+  margin: 12px 0;
+}
+.registry-search input:not([type="checkbox"]) {
+  flex: 1;
+  min-width: 0;
+  padding: 9px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+}
+.registry-search article {
+  background: white;
+}
+.registry-search pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.registry-search button {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+.registry-search > .button {
+  margin-top: 10px;
+}

@@ -1,4 +1,6 @@
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
+import { strFromU8, unzipSync } from "fflate";
 
 test.use({ channel: "chrome", baseURL: process.env.NAVI_E2E_URL ?? "http://127.0.0.1:4173" });
 
@@ -171,22 +173,90 @@ test("previews a static GitHub skill before confirming its pinned version and ro
   await expect(page.getByRole("button", { name: /\/guide/ })).toBeVisible();
 });
 
-test("uploads only the selected file, requires preview and preserves the local revision", async ({
+for (const mode of ["file", "directory"]) {
+  test(`previews a local ${mode} and exports the installed version`, async ({ page }, info) => {
+    const content = "---\nname: portable\ndescription: Local\n---\nReview this text";
+    const asset = { path: "references/guide.md", content: "offline reference" };
+    const source = {
+      repo: "local",
+      path: "SKILL.md",
+      content,
+      ...(mode === "directory" && { assets: [asset] }),
+    };
+    const commit = "c".repeat(64);
+    const profile = { name: "portable", description: "Local", version: commit };
+    const record = {
+      id: crypto.randomUUID(),
+      repo: "local",
+      path: "SKILL.md",
+      profile,
+      commit,
+      active: true,
+    };
+    let installed = false;
+    await page.route("**/v1/**", (route) => {
+      const req = route.request();
+      switch (new URL(req.url()).pathname) {
+        case "/v1/me":
+          return route.fulfill({ json: { tenantId: "local", ownerId: "local" } });
+        case "/v1/sessions":
+          return route.fulfill({ json: [] });
+        case "/v1/capabilities":
+          return route.fulfill({
+            json: {
+              skillPackages: true,
+              target: { model: "fixture", ref: "e".repeat(64) },
+              ...(installed && { personalSkills: [record] }),
+            },
+          });
+        case `/v1/skills/${record.id}`:
+          return route.fulfill({ json: { ...source, profile, commit } });
+        case "/v1/skills/preview":
+          expect(req.postDataJSON()).toEqual(source);
+          return route.fulfill({ json: { ...source, profile, commit } });
+        case "/v1/skills/install":
+          expect(req.postDataJSON()).toEqual({ ...source, profile, commit, previous: null });
+          installed = true;
+          return route.fulfill({ json: record });
+        default:
+          return route.abort();
+      }
+    });
+    await page.goto("/");
+    await page.getByRole("button", { name: "能力中心" }).click();
+    const panel = page.getByRole("dialog", { name: "能力中心" });
+    await panel.getByText("从文件安装").click();
+    const input = panel.locator('input[type="file"]');
+    const file = { name: "SKILL.md", mimeType: "text/markdown", buffer: Buffer.from(content) };
+    await input.setInputFiles({ ...file, name: "OTHER.md" });
+    await panel.getByText("检查并预览").click();
+    await expect(panel.getByRole("alert")).toContainText("64 KiB");
+    if (mode === "directory") {
+      await panel.getByLabel("选择整个技能目录").check();
+      await mkdir(info.outputPath("portable/references"), { recursive: true });
+      await writeFile(info.outputPath("portable/SKILL.md"), content);
+      await writeFile(info.outputPath("portable/references/guide.md"), asset.content);
+      await input.setInputFiles(info.outputPath("portable"));
+    } else await input.setInputFiles(file);
+    await panel.getByText("检查并预览").click();
+    await expect(panel.locator("pre").first()).toContainText("Review this text");
+    expect(installed).toBe(false);
+    await panel.getByText("确认安装").click();
+    await panel.locator(".personal-skills summary").click();
+    await expect(panel.getByText("上传新版本")).toBeVisible();
+    await panel.getByText("查看内容").click();
+    const pending = page.waitForEvent("download");
+    await panel.getByRole("link", { name: "下载技能 ZIP" }).click();
+    const zip = unzipSync(await readFile(await (await pending).path()));
+    expect(strFromU8(zip["SKILL.md"])).toBe(content);
+    if (mode === "directory") expect(strFromU8(zip[asset.path])).toBe(asset.content);
+  });
+}
+
+test("searches the public registry only on demand and exports compatible HTTP metadata without activating tools", async ({
   page,
 }) => {
-  const content = "---\nname: portable\ndescription: Local\n---\nReview this text";
-  const source = { repo: "local", path: "SKILL.md", content };
-  const commit = "c".repeat(64);
-  const profile = { name: "portable", description: "Local", version: commit };
-  const record = {
-    id: crypto.randomUUID(),
-    repo: "local",
-    path: "SKILL.md",
-    profile,
-    commit,
-    active: true,
-  };
-  let installed = false;
+  let count = 0;
   await page.route("**/v1/**", (route) => {
     const req = route.request();
     switch (new URL(req.url()).pathname) {
@@ -196,18 +266,34 @@ test("uploads only the selected file, requires preview and preserves the local r
         return route.fulfill({ json: [] });
       case "/v1/capabilities":
         return route.fulfill({
+          json: { registrySearch: true, target: { model: "fixture", ref: "a".repeat(64) } },
+        });
+      case "/v1/capabilities/registry": {
+        count++;
+        const body = req.postDataJSON();
+        expect(body.search).toBe("example");
+        if (count === 1) return route.fulfill({ status: 503 });
+        if (count === 2)
+          return route.fulfill({
+            json: {
+              servers: [
+                {
+                  name: "org/example",
+                  version: "2",
+                  description: "one",
+                  endpoints: ["https://tools.example.org/mcp"],
+                },
+              ],
+              next: "abc",
+            },
+          });
+        expect(body.cursor).toBe("abc");
+        return route.fulfill({
           json: {
-            target: { model: "fixture", ref: "e".repeat(64) },
-            ...(installed && { personalSkills: [record] }),
+            servers: [{ name: "org/other", version: "1", description: "two", endpoints: [] }],
           },
         });
-      case "/v1/skills/preview":
-        expect(req.postDataJSON()).toEqual(source);
-        return route.fulfill({ json: { ...source, profile, commit } });
-      case "/v1/skills/install":
-        expect(req.postDataJSON()).toEqual({ ...source, profile, commit, previous: null });
-        installed = true;
-        return route.fulfill({ json: record });
+      }
       default:
         return route.abort();
     }
@@ -215,17 +301,18 @@ test("uploads only the selected file, requires preview and preserves the local r
   await page.goto("/");
   await page.getByRole("button", { name: "能力中心" }).click();
   const panel = page.getByRole("dialog", { name: "能力中心" });
-  await panel.getByText("从文件安装").click();
-  const input = panel.locator('input[type="file"]');
-  const file = { name: "SKILL.md", mimeType: "text/markdown", buffer: Buffer.from(content) };
-  await input.setInputFiles({ ...file, name: "OTHER.md" });
-  await panel.getByText("检查并预览").click();
-  await expect(panel.getByRole("alert")).toContainText("64 KiB");
-  await input.setInputFiles(file);
-  await panel.getByText("检查并预览").click();
-  await expect(panel.locator("pre")).toContainText("Review this text");
-  expect(installed).toBe(false);
-  await panel.getByText("确认安装").click();
-  await panel.locator(".personal-skills summary").click();
-  await expect(panel.getByText("上传新版本")).toBeVisible();
+  await panel.getByText("MCP 服务", { exact: true }).click();
+  await panel.getByText(/发现服务/).click();
+  expect(count).toBe(0);
+  await panel.getByLabel("搜索 MCP 服务").fill("example");
+  await panel.getByRole("button", { name: "搜索" }).click();
+  await expect(panel.getByRole("alert")).toBeVisible();
+  await panel.getByRole("button", { name: "搜索" }).click();
+  await panel.getByText("https://tools.example.org/mcp", { exact: true }).click();
+  await expect(panel.locator("pre")).toContainText("mcpServers");
+  await panel.getByText("加载更多").click();
+  await expect(panel.getByText("org/other")).toBeVisible();
+  await panel.getByLabel(/仅显示提供/).check();
+  await expect(panel.getByText("org/other")).toHaveCount(0);
+  expect(count).toBe(3);
 });

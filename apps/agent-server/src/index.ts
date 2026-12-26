@@ -129,6 +129,7 @@ registerSkillSource(app);
 app.get("/capabilities", async () => ({
   ...loadRegistry().capabilities,
   skillPolicy: true,
+  skillPackages: true,
   skillImport: true,
   executionProtocol,
   runtimeId,

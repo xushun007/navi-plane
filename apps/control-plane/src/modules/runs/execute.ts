@@ -63,7 +63,8 @@ export async function execute(lease: Lease, logger: FastifyBaseLogger) {
     const candidates = (await candidatesFor(input.target)).filter(
       (node) =>
         (!input.disabledSkills?.length || node.skillPolicy) &&
-        (!input.personalSkill || node.skillImport),
+        (!input.personalSkill || node.skillImport) &&
+        (!input.personalSkill?.assets || node.skillPackages),
     );
     if (controller.signal.aborted) return;
     const node = await dispatch(lease, candidates);

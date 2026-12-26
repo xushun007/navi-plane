@@ -118,6 +118,7 @@ export const step = z.object({
     "read",
     "edit",
     "skill",
+    "resource",
     "mcp",
     "search",
   ]),

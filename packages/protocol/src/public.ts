@@ -2,6 +2,7 @@ import { count, timing } from "./common.ts";
 import { artifactRef, fileInfo, planTitle, step, uploads } from "./files.ts";
 
 export * from "./files.ts";
+export * from "./registry.ts";
 
 import { z } from "zod";
 export const identity = z.object({
@@ -113,6 +114,15 @@ export function matchesTarget(a: Target, b: Target) {
 }
 
 const githubCommit = z.string().regex(/^[a-f0-9]{40}$/);
+export const skillAssetPath = z
+  .string()
+  .max(200)
+  .regex(/^(?:[\p{L}\p{N}_-][\p{L}\p{N}_. -]*\/){0,8}[\p{L}\p{N}_-][\p{L}\p{N}_. -]*$/u);
+export const skillAssets = z
+  .array(z.strictObject({ path: skillAssetPath, content: z.string().max(65536) }))
+  .min(1)
+  .max(32);
+export type SkillAssets = z.infer<typeof skillAssets>;
 const githubSource = z.strictObject({
   repo: z
     .string()
@@ -123,31 +133,36 @@ const githubSource = z.strictObject({
     .string()
     .max(300)
     .regex(/^(?:[a-zA-Z0-9_-][a-zA-Z0-9._-]*\/)*SKILL\.md$/),
+  includeFiles: z.literal(true).optional(),
   commit: githubCommit.optional(),
 });
 const manifest = z.string().min(1).max(65536);
 const localSource = z.strictObject({
   repo: z.literal("local"),
   path: z.literal("SKILL.md"),
+  assets: skillAssets.optional(),
   content: manifest,
   commit: skillProfile.shape.version.optional(),
 });
-export const skillSource = z.union([githubSource, localSource]);
+const archiveSource = localSource
+  .omit({ content: true, assets: true })
+  .extend({ archive: z.base64().max(1500000) });
+export const skillSource = z.union([githubSource, localSource, archiveSource]);
 const remote = githubSource.extend({ commit: githubCommit, profile: skillProfile });
 const local = localSource
-  .omit({ content: true })
+  .omit({ content: true, assets: true })
   .extend({ commit: skillProfile.shape.version, profile: skillProfile });
 export const skillRevision = z.union([remote, local]);
 const recordFields = { id: z.uuid(), active: z.boolean() };
 export const skillPreview = z.union([
-  remote.extend({ content: manifest }),
-  local.extend({ content: manifest }),
+  remote.extend({ content: manifest, assets: skillAssets.optional() }),
+  local.extend({ content: manifest, assets: skillAssets.optional() }),
 ]);
 export const skillRecord = z.union([remote.extend(recordFields), local.extend(recordFields)]);
 const previous = z.uuid().nullable();
 export const skillInstall = z.union([
   remote.extend({ previous }),
-  local.extend({ content: manifest, previous }),
+  local.extend({ content: manifest, assets: skillAssets.optional(), previous }),
 ]);
 export const skillActivation = z.strictObject({ id: z.uuid(), previous: z.uuid().nullable() });
 export type SkillRecord = z.infer<typeof skillRecord>;
@@ -328,6 +343,8 @@ export const activity = z.array(
   }),
 );
 export const capabilities = z.object({
+  registrySearch: z.literal(true).optional(),
+  skillPackages: z.literal(true).optional(),
   personalSkills: personalSkills.optional(),
   disabledSkills: z.array(skillProfile.shape.version).optional(),
   target,

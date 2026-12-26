@@ -2,6 +2,7 @@ import { type Capabilities, type SkillRecord, skillSource } from "@navi/protocol
 import { useState } from "react";
 import { api } from "../../shared/api/api";
 import { Button } from "../../shared/ui/Button";
+import { AssetPreview, RevisionFiles, skillFiles } from "./SkillFiles";
 
 type Preview = Awaited<ReturnType<typeof api.inspectSkill>>;
 export function PersonalSkills({
@@ -13,7 +14,9 @@ export function PersonalSkills({
 }) {
   const [open, setOpen] = useState(false);
   const [local, setLocal] = useState(false);
-  const [file, setFile] = useState<File>();
+  const [files, setFiles] = useState<File[]>([]);
+  const [folder, setFolder] = useState(false);
+  const [includeFiles, setIncludeFiles] = useState(false);
   const [expected, setExpected] = useState<string>();
   const [repo, setRepo] = useState("");
   const [path, setPath] = useState("");
@@ -39,7 +42,9 @@ export function PersonalSkills({
     }
   }
   function prepare(skill?: SkillRecord, upload = false) {
-    setFile(undefined);
+    setFiles([]);
+    setFolder(false);
+    setIncludeFiles(!!(skill && "includeFiles" in skill && skill.includeFiles));
     setExpected(skill?.profile.name);
     setLocal(upload || skill?.repo === "local");
     setRepo(skill?.repo ?? "");
@@ -56,22 +61,22 @@ export function PersonalSkills({
     const current = active.find((s) => s.profile.name === data.profile.name);
     if (current && (current.repo !== data.repo || current.path !== data.path))
       throw new Error("已安装其他来源的同名技能。");
-    if (current?.commit === data.commit) throw new Error("当前已使用此版本。");
+    if (
+      current?.commit === data.commit &&
+      current.profile.version === data.profile.version &&
+      Boolean("includeFiles" in current && current.includeFiles) ===
+        Boolean("includeFiles" in data && data.includeFiles)
+    )
+      throw new Error("当前已使用此版本。");
     setPreview({ data, previous: current?.id ?? null });
   }
   function inspect() {
     if (local) {
-      if (file?.name !== "SKILL.md" || file.size > 65536 || !file.size) {
-        setError("请选择不超过 64 KiB 的非空 SKILL.md 文件。");
-        return;
-      }
-      void perform(async () => {
-        const content = new TextDecoder("utf8", { fatal: true }).decode(await file.arrayBuffer());
-        check(await api.inspectSkill({ repo: "local", path: "SKILL.md", content }));
-      });
+      void perform(async () => check(await api.inspectSkill(await skillFiles(files, folder))));
       return;
     }
     const result = skillSource.safeParse({
+      ...(includeFiles && { includeFiles: true }),
       repo: repo.trim(),
       path: path.trim(),
       commit: commit.trim().toLowerCase() || undefined,
@@ -119,16 +124,44 @@ export function PersonalSkills({
         >
           <fieldset disabled={busy || !!preview}>
             {local ? (
-              <label>
-                本地 SKILL.md（UTF-8，最多 64 KiB）
-                <input
-                  type="file"
-                  required
-                  accept=".md"
-                  onChange={(e) => setFile(e.target.files?.[0])}
-                />
-                <span>仅上传所选文件进行检查，确认后保存。请勿上传凭据或私密信息。</span>
-              </label>
+              <>
+                {config.skillPackages && (
+                  <label>
+                    <span>
+                      <input
+                        type="checkbox"
+                        checked={folder}
+                        onChange={(e) => {
+                          setFolder(e.target.checked);
+                          setFiles([]);
+                        }}
+                      />{" "}
+                      选择整个技能目录
+                    </span>
+                  </label>
+                )}
+                <label>
+                  {folder
+                    ? "技能目录"
+                    : config.skillPackages
+                      ? "本地 SKILL.md 或 ZIP"
+                      : "本地 SKILL.md"}
+                  <input
+                    type="file"
+                    required
+                    key={String(folder)}
+                    {...(folder
+                      ? { webkitdirectory: "" }
+                      : { accept: config.skillPackages ? ".md,.zip" : ".md" })}
+                    onChange={(e) => setFiles(Array.from(e.target.files ?? []))}
+                  />
+                  <span>
+                    检查时将上传全部所选文件，确认后保存。仅限 UTF-8 文本，每个文件最多 64 KiB。
+                    {config.skillPackages && "含 SKILL.md 最多 33 个文件，合计 512 KiB。"}
+                    请勿上传凭据。
+                  </span>
+                </label>
+              </>
             ) : (
               <>
                 <label>
@@ -149,6 +182,18 @@ export function PersonalSkills({
                     onChange={(e) => setPath(e.target.value)}
                   />
                 </label>
+                {config.skillPackages && (
+                  <label>
+                    <span>
+                      <input
+                        type="checkbox"
+                        checked={includeFiles}
+                        onChange={(e) => setIncludeFiles(e.target.checked)}
+                      />{" "}
+                      包含技能目录下全部文本资源
+                    </span>
+                  </label>
+                )}
                 <label>
                   提交 SHA（留空读取默认分支）
                   <input
@@ -172,8 +217,9 @@ export function PersonalSkills({
                 {local ? "内容 SHA-256" : "固定提交"} <code>{preview.data.commit}</code>
               </p>
               <pre>{preview.data.content}</pre>
+              {preview.data.assets && <AssetPreview assets={preview.data.assets} />}
               <p>
-                仅保存上方文本，不安装脚本或授予权限。外部指令可能诱导模型使用已有工具，请读完并确认信任来源。仅在新通用助手会话中通过斜杠调用。
+                仅保存清单和预览中的文本资源，不自动执行脚本或授予权限。外部指令可能诱导模型使用已有工具，请读完并确认信任来源。仅在新通用助手会话中通过斜杠调用。
               </p>
               <div className="cap-line">
                 <Button variant="ghost" disabled={busy} onClick={() => setPreview(undefined)}>
@@ -183,11 +229,11 @@ export function PersonalSkills({
                   disabled={busy}
                   onClick={() =>
                     perform(async () => {
-                      const { content, ...revision } = preview.data;
+                      const { content, assets, ...revision } = preview.data;
                       await updated(
                         await api.installSkill({
                           ...revision,
-                          ...(local && { content }),
+                          ...(local && { content, ...(assets && { assets }) }),
                           previous: preview.previous,
                         }),
                       );
@@ -206,6 +252,7 @@ export function PersonalSkills({
           <details key={skill.id}>
             <summary>
               /{skill.profile.name} · {skill.commit.slice(0, 10)}
+              {"includeFiles" in skill && skill.includeFiles ? " · 目录" : ""}
             </summary>
             <p>
               {skill.repo === "local" ? "本地文件" : skill.repo} / {skill.path}
@@ -223,11 +270,16 @@ export function PersonalSkills({
                 版本历史
               </Button>
             </div>
+            {config.skillPackages && <RevisionFiles skill={skill} />}
             {history
               ?.filter((r) => r.profile.name === skill.profile.name && !r.active)
               .map((r) => (
                 <div className="cap-line" key={r.id}>
-                  <code>{r.commit}</code>
+                  {config.skillPackages && <RevisionFiles skill={r} />}
+                  <code>
+                    {r.commit} · {r.profile.version.slice(0, 10)}
+                    {"includeFiles" in r && r.includeFiles ? " · 目录" : ""}
+                  </code>
                   <Button
                     variant="outline"
                     disabled={busy}

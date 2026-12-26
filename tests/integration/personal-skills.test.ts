@@ -9,7 +9,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
     if (!db) throw new Error("Use an isolated test database");
     vi.stubEnv("DATABASE_URL", db);
     const store = await import("../../apps/control-plane/src/infrastructure/postgres/store.ts");
-    const { activate, revisions, invocation } = await import(
+    const { activate, revisions, invocation, readRevision } = await import(
       "../../apps/control-plane/src/infrastructure/postgres/skills.ts"
     );
     const actor = { tenantId: randomUUID(), ownerId: randomUUID() };
@@ -29,7 +29,27 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       const session = await store.createSession(actor, target);
       expect(session.personalSkills?.[0].id).toBe(first.id);
       expect((await store.createSession(other, target)).personalSkills).toBeFalsy();
-      const second = await activate(actor, revision("b"), first.id);
+      expect(await readRevision(other, first.id)).toBeUndefined();
+      const bundle = await activate(
+        actor,
+        {
+          ...revision("a"),
+          includeFiles: true,
+          assets: [{ path: "refs/a.txt", content: "private" }],
+        },
+        first.id,
+      );
+      if (!bundle) throw new Error("Expected package");
+      expect((await readRevision(actor, bundle.id))?.assets?.[0].content).toBe("private");
+      const snapshot = await store.createSession(actor, target);
+      expect(
+        (await invocation(actor, session.personalSkills, "/sample", target, []))?.assets,
+      ).toBeUndefined();
+      const second = await activate(actor, revision("b"), bundle.id);
+      expect(
+        (await invocation(actor, snapshot.personalSkills, "/sample", target, []))?.assets?.[0]
+          .content,
+      ).toBe("private");
       if (!second) throw new Error("Expected upgrade");
       expect(await activate(actor, revision("c"), first.id)).toBeUndefined();
       expect(

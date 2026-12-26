@@ -5,6 +5,7 @@ import {
   identity,
   mcpResult,
   type Run,
+  registryPage,
   run,
   type SteerInput,
   session,
@@ -49,6 +50,15 @@ async function skillRequest(action: string, body: object) {
   return response.json();
 }
 export const api = {
+  searchRegistry: async (search: string, cursor?: string) =>
+    registryPage.parse(
+      await request("capabilities/registry", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ search, cursor }),
+        signal: AbortSignal.timeout(18000),
+      }),
+    ),
   approve: async (runId: string, id: string, allow: boolean) => {
     const res = await fetch(`/v1/runs/${runId}/approval`, {
       method: "POST",
@@ -60,6 +70,7 @@ export const api = {
     if (res.status !== 204) throw new Error();
     return "sent";
   },
+  skillRevision: async (id: string) => skillPreview.parse(await request(`skills/${id}`)),
   skills: async () => skillRecord.array().parse(await request("skills")),
   inspectSkill: async (source: object) => skillPreview.parse(await skillRequest("preview", source)),
   installSkill: async (input: object) => skillRecord.parse(await skillRequest("install", input)),

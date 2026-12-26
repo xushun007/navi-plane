@@ -64,6 +64,7 @@ export async function agentCapabilities(ref?: string) {
   const target = ref ? [...defaults, ...agents].find((t) => t.ref === ref) : defaults[0];
   const continuations = nodes.flatMap((n) => n?.continuations ?? []);
   return {
+    ...(nodes.some((n) => n?.skillPackages) && { skillPackages: true as const }),
     target: target ?? null,
     agents,
     ...(continuations.length && { continuations }),

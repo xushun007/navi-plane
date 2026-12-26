@@ -310,6 +310,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         );
         const source = {
           repo: "local",
+          assets: [{ path: "references/check.md", content: "bundle secret reference" }],
           path: "SKILL.md",
           content: "---\nname: local-check\ndescription: Offline\n---\nVerify locally",
         };
@@ -331,7 +332,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
               method: "POST",
               url: "/v1/runs",
               headers: { "idempotency-key": randomUUID() },
-              payload: { ref: target.ref, text: "/local-check run" },
+              payload: { ref: target.ref, text: "/local-check package-regression" },
             })
           ).json(),
         );
@@ -339,6 +340,11 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         if (!localLease) throw new Error("Missing local lease");
         await execute(localLease, app.log);
         expect(requests.at(-1)).toContain("Verify locally");
+        const packageRequests = requests.filter((r) => r.includes("package-regression"));
+        expect(packageRequests[0]).toContain("references/check.md");
+        expect(packageRequests[0]).not.toContain("bundle secret reference");
+        expect(packageRequests.at(-1)).toContain("bundle secret reference");
+        expect((await app.inject("/v1/skills")).body).not.toContain("bundle secret reference");
         const toggle = (enabled: boolean) =>
           app.inject({
             method: "PUT",
