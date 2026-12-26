@@ -62,7 +62,7 @@ it.skipIf(!database)(
     vi.stubEnv("NAVI_USERS", JSON.stringify(users));
     vi.stubEnv("LOG_LEVEL", "silent");
     const { app } = await import("../../apps/control-plane/src/http/app.ts");
-    const store = await import("../../apps/control-plane/src/infrastructure/postgres/store.ts");
+    const store = await import("../../apps/control-plane/src/storage.ts");
     const { execute } = await import("../../apps/control-plane/src/modules/runs/execute.ts");
     const headers = users.map((u) => ({
       authorization: `Basic ${Buffer.from(`${u.username}:${u.password}`).toString("base64")}`,

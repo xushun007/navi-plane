@@ -11,7 +11,8 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
     if (!db) throw new Error("Use a test database");
     vi.stubEnv("DATABASE_URL", db);
     vi.stubEnv("NAVI_USERS", "");
-    const writer = await import("./store.ts");
+    const writer = await import("../../storage.ts");
+    const { eventCursor } = await import("./events.ts");
     const session = await writer.createSession(localPrincipal, null);
     const submission = await writer.submit(localPrincipal, session.id, "hello", randomUUID());
     if (!submission || typeof submission === "string") throw new Error("No submission");
@@ -21,7 +22,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
     if (!lease) throw new Error("Missing lease");
     async function open() {
       vi.resetModules();
-      const store = await import("./store.ts");
+      const store = await import("../../storage.ts");
       const { registerEvents } = await import("../../http/events.ts");
       const app = Fastify();
       installIdentity(app);
@@ -38,6 +39,13 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
     let listener = await open();
     const signal = AbortSignal.timeout(8000);
     try {
+      const current = await writer.getRun(localPrincipal, id);
+      expect(await eventCursor(localPrincipal, id)).toEqual({
+        sequence: current?.sequence,
+        status: "RUNNING",
+      });
+      expect(await eventCursor({ ...localPrincipal, ownerId: randomUUID() }, id)).toBeUndefined();
+      expect(await eventCursor({ ...localPrincipal, tenantId: randomUUID() }, id)).toBeUndefined();
       const first = await fetch(listener.url, { signal });
       const reader = first.body?.getReader();
       if (!reader) throw new Error("Missing stream");

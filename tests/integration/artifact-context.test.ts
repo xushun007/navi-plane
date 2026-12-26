@@ -22,7 +22,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
     vi.stubEnv("LOG_LEVEL", "silent");
     const { server, requests } = messagesFixture();
     const { app } = await import("../../apps/control-plane/src/http/app.ts");
-    const store = await import("../../apps/control-plane/src/infrastructure/postgres/store.ts");
+    const store = await import("../../apps/control-plane/src/storage.ts");
     try {
       server.listen(0, "127.0.0.1");
       await once(server, "listening");

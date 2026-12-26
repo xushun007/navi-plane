@@ -61,11 +61,20 @@ const harnessState = z
 const publication = z.strictObject({ workspaceVersion: z.uuid(), harnessState });
 export type Publication = z.infer<typeof publication>;
 export const defaultSandboxRetentionSeconds = 2 * 60 * 60;
+const sandboxScope = z
+  .string()
+  .regex(/^[a-f0-9]{64}$/)
+  .optional();
 export const sandboxInfo = sandboxResource
   .pick({ cpu: true, memoryMB: true, startedAt: true, idleSeconds: true, retentionSeconds: true })
-  .extend({ id: sandboxAction.shape.id, state: z.enum(["running", "paused", "released"]) });
+  .extend({
+    sandboxScope,
+    id: sandboxAction.shape.id,
+    state: z.enum(["running", "paused", "released"]),
+  });
 export type SandboxInfo = z.infer<typeof sandboxInfo>;
 export const sandboxRequest = sandboxAction.extend({
+  sandboxScope,
   target: target.unwrap(),
   sessionId: z.uuid(),
   action: z.enum(["inspect", "pause", "resume", "destroy"]),
@@ -129,9 +138,10 @@ export const agentEvent = z.discriminatedUnion("type", [
 ]);
 export type AgentEvent = z.infer<typeof agentEvent>;
 
-export const executionProtocol = "workspace-v1-terminal-fenced";
+export const executionProtocol = "workspace-v1-sandbox-scope";
 export const runtimeHealth = capabilities.extend({
   skillPackages: z.literal(true).optional(),
+  sandboxScope,
   skillImport: z.literal(true).optional(),
   skillPolicy: z.literal(true).optional(),
   executionProtocol: z.literal(executionProtocol),
@@ -165,7 +175,7 @@ export const workspaceReply = z.discriminatedUnion("action", [
 export type WorkspaceReply = z.infer<typeof workspaceReply>;
 
 export const terminalOpen = sandboxRequest
-  .omit({ action: true })
+  .omit({ action: true, sandboxScope: true })
   .extend({
     type: z.literal("open"),
     workspaceVersion: z.uuid().nullable(),
@@ -180,7 +190,7 @@ export const terminalEvent = z.discriminatedUnion("type", [
 export type TerminalEvent = z.infer<typeof terminalEvent>;
 
 export const previewLookup = sandboxRequest
-  .omit({ action: true })
+  .omit({ action: true, sandboxScope: true })
   .extend(previewRequest.shape)
   .strict();
 export type PreviewLookup = z.infer<typeof previewLookup>;

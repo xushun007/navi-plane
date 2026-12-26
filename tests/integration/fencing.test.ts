@@ -20,7 +20,7 @@ it.skipIf(!database)(
     vi.stubEnv("DATABASE_URL", database);
     vi.stubEnv("NAVI_DATA_DIR", root);
     vi.stubEnv("NAVI_USERS", "");
-    const store = await import("../../apps/control-plane/src/infrastructure/postgres/store.ts");
+    const store = await import("../../apps/control-plane/src/storage.ts");
     const { server, requests } = messagesFixture();
     const controllers: AbortController[] = [];
     try {

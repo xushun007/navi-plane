@@ -58,7 +58,7 @@
 
 1. 新会话从空目录开始。续聊只加载带有空文件 `.navi-v1` 完成标记的指定快照。控制面从 PostgreSQL 读取工作区指针 `sessions.workspace_version` 和可空的 `sessions.harness_state`。Agent Server [创建本轮目录](../apps/agent-server/src/workspace/workspace.ts)，复制该版本的工作文件和指定的 SDK 会话记录。每轮使用新的绝对路径，工作文件应使用相对路径寻址。
 2. SDK 通过 `resume` 和 `forkSession` 续接。成功后，Agent Server 在独占创建的候选版本目录里再次复制工作文件和新会话记录，完成后才发出 `done`。工作文件优先采用文件系统写时复制，不支持时使用普通复制。禁止硬链接，旧进程持有的文件描述符仍指向其原始文件。
-3. 控制面在[成功事务](../apps/control-plane/src/infrastructure/postgres/store.ts)中检查 Run 状态、执行代次与数据库租约，同步提交产物、平台工作区版本和 Harness 恢复引用。只有数据库指定的版本可用于续接。迟到结果即使生成了候选目录，也不能替换已提交版本。恢复不按目录时间或名称排序选择版本。
+3. 控制面在[成功事务](../apps/control-plane/src/infrastructure/postgres/completion.ts)中检查 Run 状态、执行代次与数据库租约，同步提交产物、平台工作区版本和 Harness 恢复引用。只有数据库指定的版本可用于续接。迟到结果即使生成了候选目录，也不能替换已提交版本。恢复不按目录时间或名称排序选择版本。
 
 工作区模块只使用平台分配的 UUID 选择快照。内部执行协议的 `harnessState` 可以为空，也可以携带格式标识和不透明引用。无原生历史的实现仍可保存工作文件。[Claude 适配器](../apps/agent-server/src/harness/claude/workspace.ts) 只接受 `claude-v1` 并校验原生 UUID，其他格式不交给 SDK。恢复引用不写入公开事件或追踪元数据。
 

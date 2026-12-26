@@ -1,9 +1,9 @@
-import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import { type Artifact, artifact, maxFiles } from "@navi/protocol/public";
 import { z } from "zod";
 import { readWorkFile } from "../workspace/work-file.ts";
+import { defineTool, type ToolGroup } from "./definition.ts";
 
-export const saveName = "mcp__navi__save_file";
+export const saveName = "navi.save_file";
 const message = (text: string, isError = false) => ({
   isError,
   content: [{ type: "text" as const, text }],
@@ -66,27 +66,20 @@ export function fileTool(signal: AbortSignal, workspace?: string) {
       "File staged. It will be published when this turn completes. Do not save it again.",
     );
   }
-  const server = createSdkMcpServer({
-    name: "navi",
-    tools: [
-      tool(
+  const name = z.string().describe("Plain filename, for example index.html, style.css or app.js");
+  const content = z.string();
+  const save = workspace
+    ? defineTool(
         "save_file",
         description,
         {
-          name: z.string().describe("Plain filename, for example index.html, style.css or app.js"),
-          content: workspace ? z.string().optional() : z.string(),
-          ...(workspace
-            ? {
-                sourcePath: z
-                  .string()
-                  .optional()
-                  .describe("Existing /work file instead of content"),
-              }
-            : {}),
+          name,
+          content: content.optional(),
+          sourcePath: z.string().optional().describe("Existing /work file instead of content"),
         },
         stage,
-      ),
-    ],
-  });
-  return { server, files, stage };
+      )
+    : defineTool("save_file", description, { name, content }, stage);
+  const group: ToolGroup = { name: "navi", tools: [save] };
+  return { group, files, stage };
 }

@@ -8,7 +8,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
     const db = process.env.NAVI_TEST_DATABASE_URL;
     if (!db) throw new Error("Use an isolated test database");
     vi.stubEnv("DATABASE_URL", db);
-    const store = await import("../../apps/control-plane/src/infrastructure/postgres/store.ts");
+    const store = await import("../../apps/control-plane/src/storage.ts");
     const { activate, revisions, invocation, readRevision } = await import(
       "../../apps/control-plane/src/infrastructure/postgres/skills.ts"
     );

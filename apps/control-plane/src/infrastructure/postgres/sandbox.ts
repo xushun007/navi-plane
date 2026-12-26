@@ -1,47 +1,16 @@
 import { randomUUID } from "node:crypto";
-import {
-  defaultSandboxRetentionSeconds,
-  type SandboxInfo,
-  type SandboxRequest,
-  sandboxInfo,
-  terminalOpen,
-} from "@navi/protocol/internal";
+import { type SandboxInfo, type SandboxRequest, terminalOpen } from "@navi/protocol/internal";
 import type { Identity as Principal } from "@navi/protocol/public";
-import { sandboxAction, sandboxResource, target } from "@navi/protocol/public";
+import { target } from "@navi/protocol/public";
 import { sql } from "drizzle-orm";
-import { z } from "zod";
-import { db, type Lease, owned, visible, writable } from "./store.ts";
+import { type Binding, binding, observe, resource } from "../../domain/sandbox.ts";
+import { db } from "./database.ts";
+import { type Lease, owned, visible, writable } from "./guards.ts";
 
-const binding = sandboxInfo.extend({
-  pending: z
-    .object({
-      action: sandboxAction.shape.action.or(z.enum(["terminal", "service"])),
-      token: z.uuid(),
-    })
-    .optional(),
-  lastUsedAt: z.number(),
-  observedAt: z.number(),
-  activeMs: z.number(),
-});
-type Binding = z.infer<typeof binding>;
 const clock = sql`floor(extract(epoch FROM clock_timestamp())*1000)::float8`;
 const idle = sql`NOT EXISTS(SELECT FROM runs WHERE "sessionId"=s.id AND status='RUNNING')`;
 const free = sql`(s.sandbox_until IS NULL OR s.sandbox_until<=clock_timestamp())`;
 
-function elapsed(value: Binding, now: number) {
-  return value.activeMs + (value.state === "running" ? Math.max(0, now - value.observedAt) : 0);
-}
-function observe(previous: Binding | null, info: SandboxInfo, now: number, used: boolean) {
-  const prior = previous?.id === info.id ? previous : undefined;
-  return binding.parse({
-    ...prior,
-    ...info,
-    pending: undefined,
-    observedAt: now,
-    activeMs: prior ? elapsed(prior, now) : Math.max(0, now - (info.startedAt ?? now)),
-    lastUsedAt: used || !prior ? now : prior.lastUsedAt,
-  });
-}
 function persist(current: Binding) {
   const ttl =
     current.state === "running"
@@ -68,38 +37,6 @@ export async function recordSandbox(lease: Lease, info: SandboxInfo) {
   });
 }
 
-export function resource(
-  saved: Binding | null,
-  now: number,
-  busy: boolean,
-  unknown = false,
-  unconfirmed = false,
-) {
-  if (!saved)
-    return sandboxResource.parse({
-      state: "empty",
-      busy,
-      unconfirmed,
-      idleSeconds: 1800,
-      retentionSeconds: defaultSandboxRetentionSeconds,
-      activeMs: 0,
-    });
-  const { observedAt, pending, ...data } = saved;
-  const activeMs = elapsed(saved, unknown ? observedAt : now);
-  // Mainland default compute reference rate. Excludes storage, traffic and discounts.
-  const estimatedCny =
-    data.cpu && data.memoryMB
-      ? (activeMs / 3600000) * (0.078 * data.cpu + (0.039 * data.memoryMB) / 1024)
-      : undefined;
-  return sandboxResource.parse({
-    ...data,
-    state: unknown ? "unknown" : data.state,
-    activeMs,
-    busy,
-    unconfirmed: unconfirmed || (!!pending && !busy),
-    estimatedCny,
-  });
-}
 export async function readSandbox(actor: Principal, sessionId: string) {
   const [row] = await db.execute(sql`SELECT s.sandbox,s.target,s.sandbox_writer,${clock} AS ms,
     NOT (${idle} AND ${free}) AS busy FROM sessions s WHERE s.id=${sessionId} AND ${visible(actor)}`);
@@ -170,7 +107,13 @@ export async function reserveSandbox(
   const expired = now >= saved.lastUsedAt + saved.retentionSeconds * 1000;
   const action =
     manual?.command.action ?? (saved.pending ? "inspect" : expired ? "destroy" : "pause");
-  const request: SandboxRequest = { sessionId, target: selected, id: saved.id, action };
+  const request: SandboxRequest = {
+    sessionId,
+    target: selected,
+    id: saved.id,
+    action,
+    sandboxScope: saved.sandboxScope,
+  };
   return { token, saved, request };
 }
 
@@ -281,7 +224,20 @@ export async function confirmSandbox(
     if (!locked || (!token && locked.sandbox_writer !== expectedWriter)) return;
     const [time] = await tx.execute(sql`SELECT ${clock} AS ms`);
     const now = Number(time.ms);
-    const current = observe(saved, info, now, used || saved.pending?.action === "resume");
+    // A cleanup node can have different defaults. Only actual use refreshes policy.
+    const refreshed = used || saved.pending?.action === "resume";
+    const current = observe(
+      saved,
+      refreshed
+        ? info
+        : {
+            ...info,
+            idleSeconds: saved.idleSeconds,
+            retentionSeconds: saved.retentionSeconds,
+          },
+      now,
+      refreshed,
+    );
     const released = info.state === "released";
     const [row] = await tx.execute(sql`UPDATE sessions s SET ${persist(current)}
       ${released ? sql`,sandbox_writer=NULL` : sql``}

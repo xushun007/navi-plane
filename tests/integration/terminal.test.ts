@@ -131,7 +131,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
     vi.stubEnv("LOG_LEVEL", "silent");
     vi.stubEnv("NAVI_USERS", JSON.stringify(users));
     const { app } = await import("../../apps/control-plane/src/http/app.ts");
-    const store = await import("../../apps/control-plane/src/infrastructure/postgres/store.ts");
+    const store = await import("../../apps/control-plane/src/storage.ts");
     const {
       reserveSandbox,
 

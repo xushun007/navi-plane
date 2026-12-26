@@ -1,6 +1,7 @@
 import { activity, type Identity } from "@navi/protocol/public";
 import { sql } from "drizzle-orm";
-import { db, visible } from "./store.ts";
+import { db } from "./database.ts";
+import { visible } from "./guards.ts";
 
 export async function setSkillPreference(actor: Identity, version: string, enabled: boolean) {
   const { tenantId, ownerId } = actor;
@@ -25,4 +26,11 @@ export async function recentActivity(actor: Identity) {
  FROM recent r CROSS JOIN LATERAL jsonb_array_elements(r.steps) WITH ORDINALITY AS steps(item,ord)
  ORDER BY r.started DESC,r.id,ord DESC LIMIT 100`);
   return activity.parse([...rows]);
+}
+
+export async function disabledSkills(actor: Identity) {
+  const rows = await db.execute<{ version: string }>(
+    sql`SELECT version FROM disabled_skills WHERE tenant_id=${actor.tenantId} AND owner_id=${actor.ownerId}`,
+  );
+  return rows.map((r) => r.version);
 }

@@ -1,6 +1,5 @@
 import { bodyLimit, type Step } from "@navi/protocol/public";
 import type { FastifyBaseLogger } from "fastify";
-import { recordSandbox } from "../../infrastructure/postgres/sandbox.ts";
 import {
   append,
   attachTrace,
@@ -10,13 +9,14 @@ import {
   loadInput,
   markSteering,
   markThinking,
+  recordSandbox,
   rejectDispatch,
   renew,
   succeed,
   updateContext,
   updatePlan,
   updateSteps,
-} from "../../infrastructure/postgres/store.ts";
+} from "../../storage.ts";
 import { candidatesFor } from "../scheduling/registry.ts";
 import { OversizedEvent, startExecution } from "./agent-client.ts";
 import { relayApproval } from "./approvals.ts";

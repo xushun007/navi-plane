@@ -53,7 +53,11 @@ it("keeps scheduling independent, HTTP out of persistence and SQL out of routes"
       const local = spec.startsWith(".");
       const dep = local ? relative(root, resolve(root, dirname(file), spec)).split(sep)[0] : spec;
       if (
-        (layer === "domain" && (local ? dep !== "domain" : !spec.startsWith("@navi/protocol/"))) ||
+        (layer === "domain" &&
+          (local
+            ? dep !== "domain"
+            : !spec.startsWith("@navi/protocol/") && !["node:crypto", "zod"].includes(spec))) ||
+        (layer !== "infrastructure" && file !== "storage.ts" && dep === "infrastructure") ||
         (layer === "infrastructure" && local && !["infrastructure", "domain"].includes(dep)) ||
         (layer === "modules" && dep === "http") ||
         (layer !== "infrastructure" && /^(postgres|drizzle-orm)(\/|$)/.test(spec))
@@ -67,4 +71,20 @@ it("keeps scheduling independent, HTTP out of persistence and SQL out of routes"
 it("keeps concrete harnesses behind the server registry", () => {
   const runner = readFileSync("apps/agent-server/src/execution/runner.ts", "utf8");
   expect(runner).not.toMatch(/@anthropic-ai|harness\/(claude|fake)\/|bootstrap\/config/);
+});
+
+it("keeps the storage adapter independent of the public entry point", () => {
+  const entry = readFileSync("apps/control-plane/src/storage.ts", "utf8");
+  expect(entry).not.toMatch(/export \*|\b(db|client|visible|owned|writable|Transaction)\b/);
+});
+
+it("keeps tool definitions and MCP discovery independent of Claude registration", () => {
+  const root = "apps/agent-server/src";
+  const files = globSync(`${root}/{tools,capabilities}/**/*.ts`);
+  expect(files.length).toBeGreaterThan(0);
+  for (const file of files) {
+    expect(readFileSync(file, "utf8"), file).not.toMatch(
+      /@anthropic-ai\/claude-agent-sdk|claudecode\/toolUseId|mcp__|from ["'][^"']*harness\//,
+    );
+  }
 });

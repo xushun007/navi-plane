@@ -2,13 +2,8 @@ import type { ServiceRequest } from "@navi/protocol/internal";
 import { serviceAction, serviceReply } from "@navi/protocol/public";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import {
-  deferInspection,
-  readSandbox,
-  reserveTerminal,
-  updateTerminal,
-} from "../infrastructure/postgres/sandbox.ts";
 import { candidatesFor, headers } from "../modules/scheduling/registry.ts";
+import { deferInspection, readSandbox, reserveTerminal, updateTerminal } from "../storage.ts";
 
 async function invoke(endpoint: string, request: ServiceRequest) {
   const res = await fetch(`${endpoint}/services`, {

@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { bashSession } from "../../apps/agent-server/src/tools/bash/bash.ts";
+import { bashSession, bashTools } from "../../apps/agent-server/src/tools/bash/bash.ts";
 import {
   fileChanges,
   type ShellChanges,
@@ -168,4 +168,21 @@ it("limits committed path previews without leaking secrets, hidden paths or file
     { name: "old", kind: "deleted" },
     ...Array.from({ length: 6 }, (_, i) => ({ name: `${i}.css`, kind: "created" })),
   ]);
+});
+
+it("associates direct Bash changes only with an explicit call ID", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "navi-call-"));
+  try {
+    const changes = new Map<string, ShellChanges>();
+    const {
+      tools: [bash],
+    } = bashTools(cwd, [], new AbortController().signal, "", false, () => {}, changes);
+    const result = await bash.invoke({ command: "echo one > first.txt" }, { callId: "first" });
+    expect(result.isError).toBe(false);
+    expect((await bash.invoke({ command: "echo two > second.txt" })).isError).toBe(false);
+    expect([...changes.keys()]).toEqual(["first"]);
+    expect(changes.get("first")?.changes).toEqual([{ name: "first.txt", kind: "created" }]);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
 });

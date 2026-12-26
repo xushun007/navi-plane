@@ -97,7 +97,7 @@ app.post("/services", async (req, reply) => {
 app.post("/sandbox", async (req, reply) => {
   const parsed = sandboxRequest.safeParse(req.body);
   if (!parsed.success) return reply.code(400).send();
-  const config = loadRegistry().resolve(parsed.data.target)?.cloud;
+  const config = loadRegistry().resolveSandbox(parsed.data);
   if (!config) return reply.code(404).send();
   try {
     return await manageE2B(config, parsed.data);
@@ -126,17 +126,21 @@ app.post("/mcp/check", async (req, reply) => {
   return pending;
 });
 registerSkillSource(app);
-app.get("/capabilities", async () => ({
-  ...loadRegistry().capabilities,
-  skillPolicy: true,
-  skillPackages: true,
-  skillImport: true,
-  executionProtocol,
-  runtimeId,
-  capacity,
-  active: runs.size,
-  project: tracing?.project,
-}));
+app.get("/capabilities", async () => {
+  const registry = loadRegistry();
+  return {
+    ...registry.capabilities,
+    sandboxScope: registry.sandboxScope,
+    skillPackages: true,
+    skillPolicy: true,
+    skillImport: true,
+    executionProtocol,
+    runtimeId,
+    capacity,
+    active: runs.size,
+    project: tracing?.project,
+  };
+});
 
 app.get("/traces/:id", async (req, reply) => {
   const parsed = z.object({ id: traceRef.shape.id }).safeParse(req.params);
