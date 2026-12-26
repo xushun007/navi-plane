@@ -1,6 +1,6 @@
 # NaviPlane 架构演进
 
-[架构决策记录](ADR.md) · [现有模块与执行链路](../docs/README.md) · [需求与里程碑](../enterprise-agent-infra-requirements.md) · [可靠性红线](../LESSIONS.md)
+[架构决策记录](ADR.md) · [现有模块与执行链路](../docs/README.md) · [需求与里程碑](../enterprise-agent-infra-requirements.md) · [可靠性红线](LESSIONS.md)
 
 本页用于架构评审和选择下一步改动。每轮评审回答三个问题：哪些边界已经稳定？替换一个实现会影响哪些模块？下一步用什么测试证明耦合已经解除？
 

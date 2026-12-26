@@ -1,6 +1,6 @@
 # M3 可靠性验收记录
 
-[文档导航](README.md) · [验收要求](../enterprise-agent-infra-requirements.md) · [故障边界](../LESSIONS.md)
+[文档导航](README.md) · [验收要求](../enterprise-agent-infra-requirements.md) · [故障边界](../loop/LESSIONS.md)
 
 2026-12-24 在 `1f43c2c` 基线上验证。新加的 T07、T09 故障注入连续两轮通过。已覆盖单机多进程的任务协调与恢复。后续 M4 已补充本地鉴权和共享文件恢复验证。已在同机共享目录验证过期实例写入隔离，真实服务商行为仍需单独验证。
 

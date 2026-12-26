@@ -1,6 +1,6 @@
 # NaviPlane 架构决策记录（ADR）
 
-[架构演进](ARCHITECTURE.md) · [项目需求](../enterprise-agent-infra-requirements.md) · [可靠性红线](../LESSIONS.md)
+[架构演进](ARCHITECTURE.md) · [项目需求](../enterprise-agent-infra-requirements.md) · [可靠性红线](LESSIONS.md)
 
 这里记录跨模块的设计取舍，供未来修改者判断原有约束是否仍然成立。编号按新增顺序分配，永久保留。状态描述决策是否采纳，实施进度和验证证据另记。
 
