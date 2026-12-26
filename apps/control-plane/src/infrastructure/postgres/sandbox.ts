@@ -10,7 +10,8 @@ import type { Identity as Principal } from "@navi/protocol/public";
 import { sandboxAction, sandboxResource, target } from "@navi/protocol/public";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
-import { db, type Lease, owned, visible, writable } from "./store.ts";
+import { db } from "./database.ts";
+import { type Lease, owned, visible, writable } from "./guards.ts";
 
 const binding = sandboxInfo.extend({
   pending: z

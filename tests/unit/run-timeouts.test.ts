@@ -17,6 +17,8 @@ const store = vi.hoisted(() => ({
   finish: vi.fn(),
 }));
 vi.mock("../../apps/control-plane/src/infrastructure/postgres/store.ts", () => store);
+vi.mock("../../apps/control-plane/src/infrastructure/postgres/run-input.ts", () => store);
+vi.mock("../../apps/control-plane/src/infrastructure/postgres/database.ts", () => ({ db: {} }));
 vi.mock("../../apps/control-plane/src/modules/scheduling/registry.ts", () => ({
   headers: {},
   candidatesFor: async () => [],

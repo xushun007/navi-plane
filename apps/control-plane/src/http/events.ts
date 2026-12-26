@@ -3,7 +3,13 @@ import { Readable } from "node:stream";
 import type { Identity as Principal } from "@navi/protocol/public";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { eventPage, getRun, listenRuns, listenSteering } from "../infrastructure/postgres/store.ts";
+import {
+  eventCursor,
+  eventPage,
+  eventPageSize,
+  listenRuns,
+  listenSteering,
+} from "../infrastructure/postgres/events.ts";
 import { notifySteering } from "../modules/runs/steering.ts";
 
 const updates = new EventEmitter();
@@ -31,7 +37,7 @@ async function* replay(actor: Principal, id: string, after: number, signal: Abor
         if ("run" in event && event.run.status !== "RUNNING") terminal = true;
         yield `id: ${after}\ndata: ${JSON.stringify(event)}\n\n`;
       }
-      if (events.length === 64) continue;
+      if (events.length === eventPageSize) continue;
       if (terminal || signal.aborted) return;
       if (dirty) continue;
       // A heartbeat also closes gaps following a LISTEN reconnect.
@@ -63,7 +69,7 @@ export async function registerEvents(app: FastifyInstance) {
     const { after } = z.object({ after: z.string().optional() }).parse(req.query);
     const raw = req.headers["last-event-id"] ?? after;
     const last = raw === undefined ? -1 : cursor.parse(raw);
-    const current = await getRun(req.principal, id);
+    const current = await eventCursor(req.principal, id);
     if (!current) return reply.code(404).send();
     if (last > current.sequence) return reply.code(400).send({ message: "事件序号超出范围" });
     if (last === current.sequence && current.status !== "RUNNING") return reply.code(204).send();

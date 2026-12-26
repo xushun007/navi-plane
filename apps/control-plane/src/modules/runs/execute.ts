@@ -1,5 +1,6 @@
 import { bodyLimit, type Step } from "@navi/protocol/public";
 import type { FastifyBaseLogger } from "fastify";
+import { loadInput } from "../../infrastructure/postgres/run-input.ts";
 import { recordSandbox } from "../../infrastructure/postgres/sandbox.ts";
 import {
   append,
@@ -7,7 +8,6 @@ import {
   dispatch,
   finish,
   type Lease,
-  loadInput,
   markSteering,
   markThinking,
   rejectDispatch,

@@ -14,16 +14,18 @@ import {
 import Fastify from "fastify";
 import { z } from "zod";
 import { recordDecision } from "../infrastructure/postgres/approvals.ts";
+import { download } from "../infrastructure/postgres/artifact-queries.ts";
 import {
-  cancelRun,
-  createSession,
-  download,
-  enqueueSteering,
   getRun,
   history,
   listSessions,
-  projectVersions,
   receipt,
+} from "../infrastructure/postgres/session-queries.ts";
+import {
+  cancelRun,
+  createSession,
+  enqueueSteering,
+  projectVersions,
   reviewProject,
   saveFeedback,
   submit,

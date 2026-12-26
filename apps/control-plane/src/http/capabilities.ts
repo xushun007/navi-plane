@@ -1,8 +1,11 @@
 import { mcpCheck, mcpProbe, registryQuery, skillPreference } from "@navi/protocol/public";
 import type { FastifyInstance } from "fastify";
-import { recentActivity, setSkillPreference } from "../infrastructure/postgres/capabilities.ts";
+import {
+  disabledSkills,
+  recentActivity,
+  setSkillPreference,
+} from "../infrastructure/postgres/capabilities.ts";
 import { revisions } from "../infrastructure/postgres/skills.ts";
-import { disabledSkills } from "../infrastructure/postgres/store.ts";
 import { searchRegistry } from "../modules/registry-search.ts";
 import { agentCapabilities, candidatesFor, headers } from "../modules/scheduling/registry.ts";
 import { registerSkills } from "./skills.ts";

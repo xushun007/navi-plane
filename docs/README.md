@@ -30,7 +30,9 @@ flowchart LR
 | [Control Plane](../apps/control-plane/src/http/app.ts) | Fastify 接收请求，管理会话、执行状态和订阅 | [API、幂等与 SSE](api.md) |
 | [调度器](../apps/control-plane/src/modules/scheduling/worker.ts) | 领取任务、协调过期租约 | [多实例调度与恢复](scheduling.md) |
 | [实例选择](../apps/control-plane/src/domain/scheduling.ts) | 按当前负载和预留容量选择实例 | [调度策略](scheduling.md) |
-| [存储](../apps/control-plane/src/infrastructure/postgres/store.ts) | Drizzle 和 PostgreSQL，保存会话、Run、文件和事件 | [数据目录与备份](development.md#数据与备份) |
+| [写事务](../apps/control-plane/src/infrastructure/postgres/store.ts) | 会话准入、Run 执行授权、检查点和结果发布 | [数据目录与备份](development.md#数据与备份) |
+| [会话查询](../apps/control-plane/src/infrastructure/postgres/session-queries.ts) | 按身份读取历史、Run 和回执，[事件模块](../apps/control-plane/src/infrastructure/postgres/events.ts)负责游标、分页和通知 | [SSE 与幂等](api.md) |
+| [执行输入](../apps/control-plane/src/infrastructure/postgres/run-input.ts) | 按租约装配恢复上下文、技能、附件和指定版本的产物 | [恢复与调度](scheduling.md) |
 | [Agent Server](../apps/agent-server/src/execution/runner.ts) | 解析输入，通过 [Harness 注册表](../apps/agent-server/src/harness/registry.ts) 选择执行实现 | [模型配置与费用](models.md) · [Agent 注册与版本绑定](agents.md) |
 | [追踪](../apps/agent-server/src/observability/tracing.ts) | 通过 OpenTelemetry 导出执行和工具记录 | [Langfuse 配置与排查](langfuse.md) |
 | [共享协议](../packages/protocol/src/index.ts) | Zod 定义请求、Run 和事件结构，前后端共享校验与类型 | [事件格式](api.md#sse-断点续传) |

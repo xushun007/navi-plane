@@ -1,7 +1,8 @@
 import { httpEvent, submissionReceipt } from "@navi/protocol/public";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { getRun, submitEvent } from "../infrastructure/postgres/store.ts";
+import { getRun } from "../infrastructure/postgres/session-queries.ts";
+import { submitEvent } from "../infrastructure/postgres/store.ts";
 import { agentCapabilities } from "../modules/scheduling/registry.ts";
 import { localPrincipal } from "./identity.ts";
 

@@ -68,3 +68,16 @@ it("keeps concrete harnesses behind the server registry", () => {
   const runner = readFileSync("apps/agent-server/src/execution/runner.ts", "utf8");
   expect(runner).not.toMatch(/@anthropic-ai|harness\/(claude|fake)\/|bootstrap\/config/);
 });
+
+it("keeps Postgres queries independent of the write store and HTTP on focused read APIs", () => {
+  const root = "apps/control-plane/src";
+  const postgres = `${root}/infrastructure/postgres`;
+  for (const file of globSync(`${postgres}/*.ts`)) {
+    if (file.endsWith(".test.ts")) continue;
+    expect(readFileSync(file, "utf8"), file).not.toMatch(/["']\.\/store\.ts["']/);
+  }
+  for (const file of ["events", "workspace", "capabilities"]) {
+    const source = readFileSync(`${root}/http/${file}.ts`, "utf8");
+    expect(source, file).not.toContain("postgres/store.ts");
+  }
+});

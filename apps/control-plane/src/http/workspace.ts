@@ -7,7 +7,7 @@ import {
   getWorkspace,
   workHistory,
   workspaceVersion,
-} from "../infrastructure/postgres/store.ts";
+} from "../infrastructure/postgres/workspace.ts";
 import { headers, probe } from "../modules/scheduling/registry.ts";
 
 import { sendDownload } from "./download.ts";

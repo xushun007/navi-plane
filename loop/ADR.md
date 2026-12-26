@@ -18,6 +18,7 @@
 | [ADR-012](#adr-012) | PostgreSQL 迁移版本与校验 | 已采纳 | 2026-12-26 |
 | [ADR-013](#adr-013) | 统一会话消息和 HTTP 事件的执行入口 | 已采纳 | 2026-12-26 |
 | [ADR-014](#adr-014) | 分离实例选择、执行授权和适配器解析 | 已采纳 | 2026-12-26 |
+| [ADR-016](#adr-016) | 分开公开查询、执行输入与写事务 | 已采纳 | 2026-12-26 |
 
 ## ADR-001
 
@@ -189,6 +190,20 @@
 **取舍**　允许单独调整排序或注入执行实现。数据库的并发语义、供应商工具注册与原生恢复格式仍需分别验证。维持已有进程和协议，无需引入动态插件加载。
 
 **验证**　[选择策略](../tests/unit/runtime-selection.test.ts)、[事务竞争](../apps/control-plane/src/infrastructure/postgres/leases.test.ts)、[执行适配器](../tests/unit/harness-boundary.test.ts)及[导入约束](../tests/unit/architecture.test.ts)分别覆盖各层职责。
+
+## ADR-016
+
+### 分开公开查询、执行输入与写事务
+
+**已采纳** · 2026-12-26 · FR-05、FR-07、FR-11
+
+**背景**　用户查询凭身份授权，派发前读取凭租约授权。两者混在同一个 Store，重连订阅还要读取并解析整条 Run。
+
+**决策**　[公开查询](../apps/control-plane/src/infrastructure/postgres/session-queries.ts)按租户和所有者过滤。[事件模块](../apps/control-plane/src/infrastructure/postgres/events.ts)只用状态和序号校验游标，分页读取公开事件。[执行输入](../apps/control-plane/src/infrastructure/postgres/run-input.ts)校验租约并装配附件、历史、工作区和技能。[版本查询](../apps/control-plane/src/infrastructure/postgres/artifact-queries.ts)接受调用者的事务，写入方决定是否加锁。工作区检查点比较和提交留在[同一事务](../apps/control-plane/src/infrastructure/postgres/workspace.ts)。
+
+**取舍**　保留 Store 的具名转出以兼容已有调用方。底层模块不再反向依赖 Store。原有锁序、发布事务与数据库结构不变。更换数据库仍需要替代租约、行锁和通知机制。
+
+**验证**　[事件回放](../apps/control-plane/src/infrastructure/postgres/events.test.ts)核对游标字段、租户与用户隔离、跨实例重连和分页。[架构检查](../tests/unit/architecture.test.ts)限制从查询模块反向引入写入入口。
 
 ## 新增和修订
 

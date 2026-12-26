@@ -1,6 +1,7 @@
 import type { Identity } from "@navi/protocol/public";
 import { sql } from "drizzle-orm";
-import { db, type Lease, owned, visible } from "./store.ts";
+import { db } from "./database.ts";
+import { type Lease, owned, visible } from "./guards.ts";
 
 const pending = (id: string) => sql`EXISTS (SELECT FROM jsonb_array_elements(steps) item
  WHERE item->>'id'=${id} AND item->>'tool'='mcp' AND item->>'status'='running'
