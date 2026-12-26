@@ -1,6 +1,6 @@
 # NaviPlane 架构演进
 
-[架构决策记录](ADR.md) · [现有模块与执行链路](../docs/README.md) · [需求与里程碑](../enterprise-agent-infra-requirements.md) · [可靠性红线](LESSIONS.md)
+[演进规划](ROADMAP.md) · [架构决策记录](ADR.md) · [现有模块与执行链路](../docs/README.md) · [需求与里程碑](../enterprise-agent-infra-requirements.md) · [可靠性红线](LESSIONS.md)
 
 本页用于架构评审和选择下一步改动。每轮评审回答三个问题：哪些边界已经稳定？替换一个实现会影响哪些模块？下一步用什么测试证明耦合已经解除？
 
@@ -73,7 +73,7 @@
 | 模块交互 | [派发客户端](../apps/control-plane/src/modules/runs/agent-client.ts)区分明确拒绝与结果未知。入口重投不能导致执行重放 | `a515d4f` 统一 Web 和事件的准入及回放。来源仅用于展示和去重，Basic 账号具有该用户完整权限，自动化宜用独立账号。见 [ADR-013](ADR.md#adr-013) |
 | 核心模块替换 | 附件提取、取消和执行事件可共享。模型凭据及版本匹配由服务端控制 | `89ff214` 将具体实现选择移到 [Harness 注册表](../apps/agent-server/src/harness/registry.ts)，[Runner](../apps/agent-server/src/execution/runner.ts) 可注入其他适配器。见 [ADR-014](ADR.md#adr-014) |
 
-### 剩余耦合与优先级
+### 评估当时的优先级
 
 | 优先顺序 | 当前影响 | 下一步与验收条件 |
 | --- | --- | --- |
@@ -84,6 +84,12 @@
 ### 验证范围
 
 Lint、类型检查、构建、220 项单测、54 项集成测试和 84 项浏览器测试通过。使用独立 PostgreSQL 和本地服务。[事件测试](../tests/integration/http-events.test.ts)覆盖并发重投、身份隔离、实际派发正文和目标。另用离线 Harness 在浏览器核验自动执行、结果显示、刷新与去重。Claude SDK 使用本地 Messages 服务验证，未验证付费模型、真实云沙箱、Qoder 或 Docker Compose 部署。
+
+### 2026-12-26 PostgreSQL 读写边界复核
+
+基于 main `d643db7` 的独立分支 `refactor/store-queries` 以 `19b2fde` 落实 [ADR-016](ADR.md#adr-016)。公开查询、执行输入、工作区和事件分别按用途提供接口，查询模块与写事务共享[权限及租约条件](../apps/control-plane/src/infrastructure/postgres/guards.ts)。SSE 重连只读取状态和序号。准入、执行授权与结果提交仍在 Store 内。后续先依据[规划](ROADMAP.md)验收现有链路，再决定是否继续拆写事务。
+
+Lint、类型检查、构建、231 项单测、54 项隔离 PostgreSQL 集成测试及 89 项浏览器测试通过。未验证三个独立分支组合、真实云资源或付费模型。
 
 ## 如何更新本页
 
