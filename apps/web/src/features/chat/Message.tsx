@@ -30,6 +30,11 @@ export const Message = memo(function Message({
   if (!run)
     return (
       <MessagePrimitive.Root className="user">
+        {userRun?.origin && (
+          <small className="event-origin">
+            HTTP 事件 · {userRun.origin.source} · {userRun.origin.eventId}
+          </small>
+        )}
         {userRun?.artifact?.projectVersion ? (
           <span className="artifact-link">
             <FileCode2 size={15} /> 本轮引用项目 · v{userRun.artifact.projectVersion}

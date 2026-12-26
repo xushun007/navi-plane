@@ -6,6 +6,7 @@
 
 ```mermaid
 flowchart LR
+    External[外部事件] -->|POST /v1/events| Control
     Web[Web] -->|HTTP| Control[Control Plane]
     Control -->|SSE| Web
     Control <-->|任务队列与事件| DB[(PostgreSQL)]
@@ -16,6 +17,8 @@ flowchart LR
 ```
 
 一次对话对应一个 Session，每轮发送创建一个 Run。控制面先保存请求，再分配执行实例。Agent Server 返回正文、思考和工具事件，控制面将状态与事件一起写入 PostgreSQL。浏览器通过 SSE 读取事件，刷新后从已保存的进度继续。
+
+[HTTP 事件触发](http-events.md)复用上述执行链路，支持按来源和事件 ID 去重。
 
 ## 模块与代码入口
 

@@ -102,7 +102,7 @@ describe.skipIf(!database)("versioned PostgreSQL startup", () => {
         (await sql`SELECT version FROM navi_schema_migrations ORDER BY version`).map(
           (row) => row.version,
         ),
-      ).toEqual([1, 2, 3]);
+      ).toEqual([1, 2, 3, 4]);
     }));
 
   it("refuses incompatible data before recording any baseline", () =>

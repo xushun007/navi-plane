@@ -32,6 +32,7 @@ import { agentCapabilities, headers, probe } from "../modules/scheduling/registr
 import { registerCapabilities } from "./capabilities.ts";
 import { sendDownload } from "./download.ts";
 import { registerEvents } from "./events.ts";
+import { registerHttpEvents } from "./http-events.ts";
 import { installIdentity } from "./identity.ts";
 import { registerPreview } from "./preview.ts";
 import { registerSandbox } from "./sandbox.ts";
@@ -200,6 +201,7 @@ app.get("/v1/runs/:id/trace", async (req, reply) => {
   }
   return reply.code(503).type("text/plain").send("暂时无法连接 Langfuse，请稍后重试。");
 });
+registerHttpEvents(app);
 registerTerminal(app);
 registerWorkspace(app);
 registerPreview(app);

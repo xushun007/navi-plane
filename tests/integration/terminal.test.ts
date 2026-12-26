@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import postgres from "postgres";
 import { expect, it, vi } from "vitest";
@@ -323,20 +322,10 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       expect(serviceCalls).toBe(2);
       await release();
 
-      // Old control planes stored an action name and an infinite reservation.
-      const migration = await readFile(
-        new URL(
-          "../../apps/control-plane/src/infrastructure/postgres/migrations/001.sql",
-          import.meta.url,
-        ),
-        "utf8",
-      );
-      await sql`UPDATE sessions SET sandbox=${sql.json({ ...sandbox, pending: "terminal" })},sandbox_until='infinity' WHERE id=${id}`;
-      await sql.begin(async (tx) => {
-        await tx`SET LOCAL client_min_messages TO warning`;
-        await tx.unsafe(migration);
-        await tx.unsafe(migration);
-      });
+      // schema-migrations.test.ts verifies the legacy conversion in an isolated schema.
+      // Never replay an old baseline over the current shared event trigger.
+      await sql`UPDATE sessions SET sandbox=${sql.json({ ...sandbox, pending: { action: "terminal", token: randomUUID() } })},
+        sandbox_until=NULL,sandbox_due=clock_timestamp() WHERE id=${id}`;
       expect(await submit()).toBe("SANDBOX_UNCONFIRMED");
       expect(await reserveTerminal(owner, id)).toBe(409);
       await release();
