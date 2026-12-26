@@ -103,7 +103,7 @@ export const planTitle = z
 export const step = z.object({
   planItem: planTitle.optional(),
   id: z.uuid(),
-  tool: z.enum(["extract", "save", "calculate", "bash", "review", "read", "edit"]),
+  tool: z.enum(["extract", "save", "calculate", "bash", "review", "read", "edit", "skill", "mcp"]),
   status: z.enum(["running", "success", "failed"]),
   name: fileName.optional(),
   started: z.number().int().nonnegative().optional(),

@@ -13,7 +13,12 @@ import type { Principal } from "../../http/identity.ts";
 import { db, type Lease, owned, visible, writable } from "./store.ts";
 
 const binding = sandboxInfo.extend({
-  pending: z.object({ action: sandboxAction.shape.action, token: z.uuid() }).optional(),
+  pending: z
+    .object({
+      action: sandboxAction.shape.action.or(z.enum(["terminal", "service"])),
+      token: z.uuid(),
+    })
+    .optional(),
   lastUsedAt: z.number(),
   observedAt: z.number(),
   activeMs: z.number(),
@@ -193,9 +198,17 @@ export type TerminalClaim = Exclude<Awaited<ReturnType<typeof reserveTerminal>>,
 
 export async function updateTerminal(
   { token, request, saved }: TerminalClaim,
-  action: { type: "checkpoint"; checkpoint: string } | { type: "start" | "renew" | "closed" },
+  action:
+    | { type: "checkpoint"; checkpoint: string }
+    | { type: "start" | "service" | "renew" | "closed" },
 ) {
   const ttl = Math.min(saved.idleSeconds, saved.retentionSeconds);
+  const starting = action.type === "start" || action.type === "service";
+  const bindingUpdate = starting
+    ? sql`jsonb_set(sandbox,'{pending}',${JSON.stringify({ action: action.type === "service" ? "service" : "terminal", token })}::jsonb)`
+    : action.type === "closed"
+      ? sql`sandbox-'pending'`
+      : sql`sandbox`;
   const reservation =
     action.type === "closed"
       ? sql`sandbox_op=NULL,sandbox_until=NULL,sandbox_writer=NULL`
@@ -210,10 +223,10 @@ export async function updateTerminal(
     );
     if (!locked) return false;
     const [row] = await tx.execute(sql`UPDATE sessions s SET ${checkpoint}${reservation},
-      sandbox=jsonb_set(sandbox,'{lastUsedAt}',to_jsonb(${clock})),
+      sandbox=jsonb_set(${bindingUpdate},'{lastUsedAt}',to_jsonb(${clock})),
       sandbox_due=clock_timestamp()+${ttl}::int*interval '1 second'
     WHERE s.id=${request.sessionId} AND s.sandbox_op=${token} AND s.sandbox_until>clock_timestamp()
-      AND ${action.type === "start" ? sql`s.sandbox_writer IS NULL` : sql`s.sandbox_writer=${token}`}
+      AND ${starting ? sql`s.sandbox_writer IS NULL AND s.sandbox->'pending' IS NULL` : sql`s.sandbox_writer=${token}`}
       AND s.sandbox->>'id'=${request.id} AND ${idle} RETURNING s.id`);
     return !!row;
   });
@@ -239,7 +252,13 @@ export async function dispatchSandbox(
 }
 
 export function matchesPending(saved: Binding, info: SandboxInfo) {
-  const expected = { pause: "paused", resume: "running", destroy: "released" };
+  const expected = {
+    pause: "paused",
+    resume: "running",
+    destroy: "released",
+    terminal: "released",
+    service: "released",
+  };
   return (
     !saved.pending || info.state === "released" || info.state === expected[saved.pending.action]
   );
@@ -274,6 +293,7 @@ export async function confirmSandbox(
 }
 export async function abandonSandbox(sessionId: string, token: string) {
   await db.execute(sql`UPDATE sessions SET sandbox_until=NULL,sandbox_op=NULL,
+    sandbox=CASE WHEN sandbox_writer=${token} THEN sandbox-'pending' ELSE sandbox END,
     sandbox_writer=CASE WHEN sandbox_writer=${token} THEN NULL ELSE sandbox_writer END,
     sandbox_due=greatest(sandbox_due,clock_timestamp()+interval '30 seconds')
     WHERE id=${sessionId} AND sandbox_op=${token}`);

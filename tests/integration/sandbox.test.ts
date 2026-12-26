@@ -44,6 +44,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
     let offline = false;
     let noNode = false;
     let disconnect = false;
+    let wrongState = false;
     const server = createServer(async (req, res) => {
       if (req.headers.authorization !== `Bearer ${token}`) return res.writeHead(403).end();
       if (noNode) return res.writeHead(503).end();
@@ -71,6 +72,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       if (req.url !== "/sandbox") return res.writeHead(404).end();
       const { action } = sandboxRequest.parse(body);
       actions.push(action);
+      if (wrongState) return res.end(JSON.stringify({ ...info, state }));
       if (disconnect) return req.socket.destroy();
       if (offline) return res.writeHead(503).end();
       if (action === "pause") {
@@ -184,24 +186,26 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       noNode = false;
       for (const action of ["pause", "resume", "destroy"]) {
         const count = actions.length;
-        disconnect = action === "resume";
-        offline = !disconnect;
+        disconnect = action === "destroy";
+        wrongState = action === "resume";
+        offline = action === "pause";
         expect((await call(action)).statusCode).toBe(503);
         expect(actions.slice(count)).toEqual([action]);
         expect((await call()).json()).toMatchObject({ state: "unknown", unconfirmed: true });
         offline = false;
         disconnect = false;
+        wrongState = false;
         await sql`UPDATE sessions SET sandbox_until=now()-interval '1 second' WHERE id=${session.id}`;
         expect(await submit()).toBe("SANDBOX_UNCONFIRMED");
         expect(await reserveTerminal(users[0], session.id)).toBe(409);
         expect((await call(action === "resume" ? "resume" : "pause")).statusCode).toBe(409);
         await age(7201);
-        await sweepSandboxes();
+        await Promise.all([sweepSandboxes(), sweepSandboxes()]);
         expect((await call()).json()).toMatchObject({ state: "unknown", unconfirmed: true });
         expect(await submit()).toBe("SANDBOX_UNCONFIRMED");
         state = action === "pause" ? "paused" : action === "resume" ? "running" : "released";
         await age(7201);
-        await sweepSandboxes();
+        await Promise.all([sweepSandboxes(), sweepSandboxes()]);
         expect((await readSandbox(users[0], session.id))?.saved?.pending).toBeUndefined();
         expect((await call()).json()).toMatchObject({ state, unconfirmed: false });
         expect(actions.slice(count + 1).every((value) => value === "inspect")).toBe(true);

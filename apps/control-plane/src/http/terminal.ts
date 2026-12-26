@@ -6,6 +6,7 @@ import WebSocket from "ws";
 import { z } from "zod";
 import {
   abandonSandbox,
+  deferInspection,
   reserveTerminal,
   type TerminalClaim,
   updateTerminal,
@@ -113,7 +114,7 @@ async function relay(client: WebSocket, claim: TerminalClaim, endpoint: string) 
     })) {
       if (binary || !Buffer.isBuffer(raw)) return stop("TERMINAL_PROTOCOL");
       const frame = terminalEvent.parse(JSON.parse(raw.toString()));
-      if (frame.type === "error" && frame.code === "TERMINAL_UNCONFIRMED") return stop(frame.code);
+      if (frame.type === "error" && frame.code === "TERMINAL_STOP_UNKNOWN") return stop(frame.code);
       if (frame.type === "saved") return stop("TERMINAL_PROTOCOL");
       if (frame.type === "checkpoint" || frame.type === "closed") {
         if (!(await updateTerminal(claim, frame))) return stop("LEASE_LOST");
@@ -140,7 +141,8 @@ async function relay(client: WebSocket, claim: TerminalClaim, endpoint: string) 
     client.off("close", detach);
     agent.close();
     // After start only confirmed closure or guest release can clear the writer.
-    if (!started) await abandonSandbox(claim.request.sessionId, claim.token);
+    if (started) await deferInspection(claim.request.sessionId, claim.token);
+    else await abandonSandbox(claim.request.sessionId, claim.token);
   }
 }
 

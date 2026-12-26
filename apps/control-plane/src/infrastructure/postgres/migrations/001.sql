@@ -36,6 +36,11 @@ ALTER TABLE sessions ADD COLUMN IF NOT EXISTS sandbox_op uuid;
 -- Retain an unconfirmed writer across cancellation, lease expiry and restart.
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS sandbox_writer uuid;
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS sandbox_until timestamptz;
+-- Upgrade previously quarantined operations without assuming a remote stop.
+UPDATE sessions SET sandbox=jsonb_set(sandbox,'{pending}',
+  jsonb_build_object('action',sandbox->>'pending','token',coalesce(sandbox_op,gen_random_uuid()))),
+  sandbox_op=NULL,sandbox_until=NULL,sandbox_due=clock_timestamp()
+WHERE jsonb_typeof(sandbox->'pending')='string';
 CREATE INDEX IF NOT EXISTS sandbox_due_idx ON sessions(sandbox_due) WHERE sandbox_due IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS sandbox_binding ON sessions((sandbox->>'id'))
   WHERE sandbox->>'state' IN ('running','paused');

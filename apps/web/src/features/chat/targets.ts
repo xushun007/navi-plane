@@ -79,3 +79,30 @@ export function fields(options: Option[], current: Option) {
   }
   return fields;
 }
+
+// Match the run-specific built-ins in the Claude adapter. Older targets omit agent metadata.
+export function boundTools(target: Option, history: boolean, project: boolean) {
+  const { agent } = target;
+  const shell = target.sandbox || agent?.tools.includes("bash");
+  const tools: string[] = [];
+  if (!agent || agent.tools.includes("save_file")) {
+    if (project) tools.push("list_files", "read_file", "edit_file");
+    else tools.push("save_file");
+  }
+  if (shell) tools.push("bash");
+  if (history && (!agent || shell)) tools.push("review_run");
+  return tools;
+}
+
+export function capabilitySummary(target: Option, project: boolean) {
+  const { agent } = target;
+  if (!agent) return "";
+  const skills = agent.skills?.length ?? 0;
+  const servers = agent.mcp?.length ?? 0;
+  const labels = [];
+  if (agent.tools.includes("save_file")) labels.push(project ? "可提议项目修改" : "可生成文件");
+  if (skills) labels.push(`${skills} 个技能`);
+  if (servers) labels.push(`${servers} 个 MCP 服务`);
+  if (!labels.length && !agent.tools.length && !target.sandbox) labels.push("仅文本回复");
+  return labels.map((label) => ` · ${label}`).join("");
+}

@@ -94,9 +94,6 @@
 .thread.empty .dock {
   background: transparent;
 }
-.agent-tools {
-  white-space: nowrap;
-}
 @media (max-width: 440px) {
   .toolbar .agent-icon {
     display: none;
@@ -111,4 +108,61 @@
   .thread.empty .agent-info {
     margin-inline: 4px;
   }
+}
+
+.agent-capabilities {
+  display: grid;
+  gap: 10px;
+  margin-block: 14px;
+  color: #526482;
+  font-size: 13px;
+  line-height: 1.6;
+  max-width: 400px;
+  max-height: min(40dvh, 360px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.agent-capabilities h3 {
+  margin: 0;
+  font-size: 14px;
+  color: #26354c;
+}
+.agent-capabilities > div {
+  min-width: 0;
+  border-left: 2px solid #dce5f8;
+  padding-inline-start: 10px;
+}
+.agent-capabilities strong {
+  color: #334867;
+  font-weight: 550;
+}
+.bound-version {
+  display: inline;
+  margin-inline-start: 8px;
+  color: #66738b;
+  font-size: 12px;
+}
+.bound-version summary {
+  cursor: pointer;
+  display: inline list-item;
+}
+.bound-version span {
+  display: block;
+  user-select: all;
+  font-family: monospace;
+}
+.bound-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+.agent-capabilities .bound-tools code {
+  min-width: 0;
+  margin: 0;
+  padding: 2px 6px;
+  font-size: 12px;
+  border-radius: 5px;
+  color: #335387;
+  background: #eef3fb;
 }

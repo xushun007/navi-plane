@@ -8,11 +8,20 @@ import { ArtifactInput, useArtifactDraft } from "../artifacts/ArtifactDraft";
 import { useArtifactPanel } from "../artifacts/ArtifactWorkspace";
 import { FilePicker, PendingFiles } from "../attachments/Files";
 import { ContextDetails } from "../runs/ContextReport";
-import { runActivity } from "../runs/RunProgress";
+import { runActivity } from "../runs/runActivity";
+import { AgentCapabilities } from "./AgentCapabilities";
 import { AgentPicker } from "./AgentPicker";
 import { Message } from "./Message";
 import { SteerButton, useSteering } from "./Steering";
-import { agentName, harness, preferred, role, summary, targets } from "./targets";
+import {
+  agentName,
+  capabilitySummary,
+  harness,
+  preferred,
+  role,
+  summary,
+  targets,
+} from "./targets";
 import { labels, useChat } from "./useChat";
 
 const prompts = [
@@ -90,6 +99,9 @@ export function Chat({ id, pendingId, details, onSent, target, configured }: Pro
     sync([id, latest?.id, latest?.status, shellSteps, disconnected].join("/"));
   }, [sync, id, latest?.id, latest?.status, shellSteps, disconnected]);
   const empty = !latest;
+  const project = Boolean(
+    running ? latest?.artifact?.projectVersion : draft.reference?.artifact.projectVersion,
+  );
   const steering = useSteering(
     runtime.thread.composer,
     latest,
@@ -118,6 +130,13 @@ export function Chat({ id, pendingId, details, onSent, target, configured }: Pro
         {details && (
           <section id="execution-info" className="details">
             <strong>执行详情</strong>
+            {selected && (
+              <AgentCapabilities
+                target={selected}
+                history={runs.some((run) => run.status !== "RUNNING")}
+                project={project}
+              />
+            )}
             {latest ? (
               <>
                 <p>
@@ -229,15 +248,7 @@ export function Chat({ id, pendingId, details, onSent, target, configured }: Pro
               )}
               <div>
                 {summary(selected)}
-                {selected.agent && (
-                  <span className="agent-tools">
-                    {selected.agent.tools.includes("save_file")
-                      ? " · 可生成文件"
-                      : selected.agent.tools.length === 0
-                        ? " · 仅文本回复"
-                        : ""}
-                  </span>
-                )}
+                {capabilitySummary(selected, project)}
               </div>
             </div>
           )}

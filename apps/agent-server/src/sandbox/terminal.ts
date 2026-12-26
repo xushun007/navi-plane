@@ -71,7 +71,7 @@ export function terminalSession(socket: WebSocket, open: TerminalProvider = open
       if (!unconfirmed && pty && !signal.aborted) await checkpoint(pty);
       clearTimeout(lease);
       lifetime.abort();
-      if (unconfirmed) send({ type: "error", code: "TERMINAL_UNCONFIRMED" });
+      if (unconfirmed) send({ type: "error", code: "TERMINAL_STOP_UNKNOWN" });
       else send({ type: "closed" });
       socket.close();
     });

@@ -6,9 +6,13 @@ import {
   agentProfile,
   defaultHarness,
   matchesTarget,
+  mcpProfile,
+  skillProfile,
   type Target,
 } from "@navi/protocol/public";
 import { z } from "zod";
+import { type McpBinding, mcpDefinitions } from "../capabilities/mcp.ts";
+import { type SkillBinding, skillLoader } from "../capabilities/skills.ts";
 import { rates } from "../harness/claude/usage.ts";
 import { type E2BConfig, parseSandbox, sandboxEnvironment } from "../sandbox/config.ts";
 
@@ -19,6 +23,8 @@ export interface Provider {
   sandbox?: boolean;
   cloud?: E2BConfig;
   githubSessions?: string[];
+  skills?: SkillBinding[];
+  mcp?: McpBinding[];
   agent?: z.infer<typeof definition>;
   pricing?: ReturnType<typeof rates>;
   key: string;
@@ -64,8 +70,16 @@ function environment(): NodeJS.ProcessEnv {
     return process.env;
   try {
     const env = parseEnv(readFileSync(new URL("../../../../.env", import.meta.url), "utf8"));
+    const combined = sandboxEnvironment(env, process.env);
+    const overrides = Object.entries(process.env).filter(([key]) => key.startsWith("NAVI_MCP_"));
+    if (overrides.length) {
+      for (const key of Object.keys(combined))
+        if (key.startsWith("NAVI_MCP_")) delete combined[key];
+      Object.assign(combined, Object.fromEntries(overrides));
+    }
     return {
-      ...sandboxEnvironment(env, process.env),
+      ...combined,
+      NAVI_SKILLS_DIR: process.env.NAVI_SKILLS_DIR ?? env.NAVI_SKILLS_DIR,
       MODEL_REASONING_EFFORT: process.env.MODEL_REASONING_EFFORT ?? env.MODEL_REASONING_EFFORT,
       NAVI_DEFAULT_SANDBOX: process.env.NAVI_DEFAULT_SANDBOX ?? env.NAVI_DEFAULT_SANDBOX,
       NAVI_GITHUB_SESSIONS: process.env.NAVI_GITHUB_SESSIONS ?? env.NAVI_GITHUB_SESSIONS,
@@ -106,12 +120,18 @@ export function describe(provider: Provider | null) {
   };
 }
 
+function unique(names: string[]) {
+  return new Set(names).size === names.length;
+}
+
 const definition = agentProfile
   .extend({
     model: z.string().trim().min(1).max(128),
     instructions: z.string().trim().min(1).max(16000),
     description: agentProfile.shape.description.default(""),
     tools: agentProfile.shape.tools.default([]),
+    skills: z.array(skillProfile.shape.name).min(1).max(16).refine(unique).optional(),
+    mcp: z.array(mcpProfile.shape.name).min(1).max(8).refine(unique).optional(),
   })
   .strict();
 
@@ -143,19 +163,33 @@ export function loadRegistry(env: NodeJS.ProcessEnv = environment()) {
   const agents: AgentTarget[] = [];
   const providers = new Map<string, Provider>();
   if (provider && target) providers.set(target.ref, provider);
+  const servers = mcpDefinitions(env);
+  const loadSkill = skillLoader(env.NAVI_SKILLS_DIR);
   for (const agent of definitions(env.NAVI_AGENTS)) {
     const selected = parseProvider({ ...env, MODEL_NAME: agent.model });
     if (!selected) throw new Error("NAVI_AGENTS requires a valid model endpoint and credential");
     if (agent.model !== provider?.model) selected.pricing = undefined;
     if (agent.tools.includes("bash")) selected.cloud = cloud;
-    const policy = binding(["agent-v1", selected.baseURL, agent], selected.cloud);
+    const { skills: skillNames, mcp: serverNames, ...base } = agent;
+    const skills = skillNames?.map(loadSkill);
+    const mcp = serverNames?.map((name) => {
+      const server = servers.get(name);
+      if (!server) throw new Error("Unknown or disabled Agent MCP server");
+      return server;
+    });
+    const declared = {
+      ...base,
+      ...(skills && { skills: skills.map((s) => s.profile) }),
+      ...(mcp && { mcp: mcp.map((s) => s.profile) }),
+    };
+    const policy = binding(["agent-v1", selected.baseURL, declared], selected.cloud);
     agents.push({
       harness: defaultHarness,
       model: agent.model,
       ...policy,
-      agent: agentProfile.parse(agent),
+      agent: agentProfile.parse(declared),
     });
-    providers.set(policy.ref, { ...selected, agent, githubSessions });
+    providers.set(policy.ref, { ...selected, agent, githubSessions, skills, mcp });
   }
   return {
     capabilities: { target, agents },

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import postgres from "postgres";
 import { expect, it, vi } from "vitest";
@@ -53,7 +54,24 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
     let failSave = false;
     let serviceCalls = 0;
     let failStop = false;
-    const server = createServer((req, res) => {
+    let remote = "running";
+    const actions: string[] = [];
+    const server = createServer(async (req, res) => {
+      if (req.url === "/sandbox" && req.headers.authorization === `Bearer ${token}`) {
+        let raw = "";
+        for await (const chunk of req) raw += chunk;
+        const { action } = JSON.parse(raw);
+        actions.push(action);
+        if (action === "destroy") remote = "released";
+        return res.end(
+          JSON.stringify({
+            id: sandbox.id,
+            state: remote,
+            idleSeconds: 1800,
+            retentionSeconds: 604800,
+          }),
+        );
+      }
       if (req.url === "/services" && req.headers.authorization === `Bearer ${token}`) {
         serviceCalls++;
         if (serviceCalls === 1) return res.end(JSON.stringify({ state: "stopped" }));
@@ -87,7 +105,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
           }
           if (frame.type === "resize") return;
           if (failStop && frame.type === "close") {
-            socket.send(JSON.stringify({ type: "error", code: "TERMINAL_UNCONFIRMED" }));
+            socket.send(JSON.stringify({ type: "error", code: "TERMINAL_STOP_UNKNOWN" }));
             // A contradictory late close must not release the writer.
             socket.send(JSON.stringify({ type: "closed" }));
             return;
@@ -117,12 +135,15 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
     const store = await import("../../apps/control-plane/src/infrastructure/postgres/store.ts");
     const {
       reserveSandbox,
-      confirmSandbox,
+
       readSandbox,
       reserveTerminal,
       updateTerminal,
       dueSandboxes,
     } = await import("../../apps/control-plane/src/infrastructure/postgres/sandbox.ts");
+    const { manageSandbox } = await import(
+      "../../apps/control-plane/src/modules/sandboxes/lifecycle.ts"
+    );
     const origin = await app.listen({ host: "127.0.0.1", port: 0 });
     const { id } = await store.createSession(owner, target);
     const workspaceVersion = randomUUID();
@@ -218,25 +239,30 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       expect(await updateTerminal(claim, { type: "closed" })).toBe(true);
       expect(await updateTerminal(claim, { type: "renew" })).toBe(false);
       async function release() {
-        const reservation = await reserveSandbox(id, {
-          actor: owner,
-          command: { action: "destroy", id: sandbox.id },
+        const destroy = { action: "destroy" as const, id: sandbox.id };
+        await sql`UPDATE sessions SET sandbox_due=now()-interval '1 second' WHERE id=${id}`;
+        const before = actions.length;
+        expect(await manageSandbox(id)).toBe(503);
+        expect(actions.slice(before)).toEqual(["inspect"]);
+        expect(await submit()).toBe("SANDBOX_UNCONFIRMED");
+        expect((await workspace())?.running).toBe(true);
+        expect(await manageSandbox(id, { actor: users[1], command: destroy })).toBe(404);
+        expect(
+          await manageSandbox(id, { actor: owner, command: { ...destroy, id: "other" } }),
+        ).toBe(409);
+        expect(await manageSandbox(id, { actor: owner, command: destroy })).toMatchObject({
+          state: "released",
+          unconfirmed: false,
         });
-        if (typeof reservation === "number") throw Error("Missing destroy reservation");
-        await confirmSandbox(
-          id,
-          reservation.saved,
-          { ...sandbox, state: "released" },
-          false,
-          reservation.token,
-        );
+        expect(actions.slice(before)).toEqual(["inspect", "destroy"]);
+        remote = "running";
       }
       const failed = connect();
       await failed.wait("ready");
       failStop = true;
       failed.socket.send(JSON.stringify({ type: "close" }));
       await failed.wait("error");
-      expect(failed.events.at(-1)).toEqual({ type: "error", code: "TERMINAL_UNCONFIRMED" });
+      expect(failed.events.at(-1)).toEqual({ type: "error", code: "TERMINAL_STOP_UNKNOWN" });
       expect((await workspace())?.ref.workCheckpoint).toBe(checkpoints.at(-1));
       await expire();
       expect(await submit()).toBe("SANDBOX_UNCONFIRMED");
@@ -259,7 +285,8 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       await interrupted.wait("ready");
       for (const agent of ws.clients) agent.terminate();
       await interrupted.wait("error");
-      expect(await submit()).toBe("SESSION_BUSY");
+      await vi.waitFor(async () => expect((await readSandbox(owner, id))?.busy).toBe(false));
+      expect(await submit()).toBe("SANDBOX_UNCONFIRMED");
       await expire();
       expect(await submit()).toBe("SANDBOX_UNCONFIRMED");
       expect(await reserveTerminal(owner, id)).toBe(409);
@@ -288,12 +315,30 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       expect((await readSandbox(owner, id))?.busy).toBe(false);
       expect((await service(0, stop)).json()).toEqual({ state: "unknown" });
       expect(serviceCalls).toBe(2);
-      expect(await submit()).toBe("SESSION_BUSY");
+      expect(await submit()).toBe("SANDBOX_UNCONFIRMED");
       await expire();
       expect(await submit()).toBe("SANDBOX_UNCONFIRMED");
       expect(await reserveTerminal(owner, id)).toBe(409);
       expect((await service(0, stop)).statusCode).toBe(409);
       expect(serviceCalls).toBe(2);
+      await release();
+
+      // Old control planes stored an action name and an infinite reservation.
+      const migration = await readFile(
+        new URL(
+          "../../apps/control-plane/src/infrastructure/postgres/migrations/001.sql",
+          import.meta.url,
+        ),
+        "utf8",
+      );
+      await sql`UPDATE sessions SET sandbox=${sql.json({ ...sandbox, pending: "terminal" })},sandbox_until='infinity' WHERE id=${id}`;
+      await sql.begin(async (tx) => {
+        await tx`SET LOCAL client_min_messages TO warning`;
+        await tx.unsafe(migration);
+        await tx.unsafe(migration);
+      });
+      expect(await submit()).toBe("SANDBOX_UNCONFIRMED");
+      expect(await reserveTerminal(owner, id)).toBe(409);
       await release();
     } finally {
       for (const client of ws.clients) client.terminate();

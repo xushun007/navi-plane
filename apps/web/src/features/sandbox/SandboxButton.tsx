@@ -204,7 +204,7 @@ function SandboxPanel({
               <p>下次执行 Bash 时，将从已保存的工作区文件创建新沙箱。</p>
             )}
             {resource.state === "unknown" && <p>未能确认实例状态，请稍后刷新。</p>}
-            {resource.state !== "released" && (
+            {resource.state !== "released" && !resource.unconfirmed && (
               <p>
                 空闲 {duration(resource.idleSeconds)} 后休眠，连续{" "}
                 {duration(resource.retentionSeconds)} 未使用将释放。
