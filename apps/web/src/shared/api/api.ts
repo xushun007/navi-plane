@@ -19,6 +19,8 @@ async function request(path: string, init?: RequestInit): Promise<unknown> {
   const response = await fetch(`/v1/${path}`, init);
   if (response.status === 409) {
     const body = submissionConflict.parse(await response.json());
+    if (body.code === "SANDBOX_UNCONFIRMED")
+      throw new Error("未发送。上次沙箱操作尚未确认停止，请打开云沙箱面板核对并处理。");
     if (body.code === "STALE_VERSION") throw new StaleVersion();
     if (body.code === "STALE_CONTINUATION") throw new StaleContinuation();
     throw new Error(

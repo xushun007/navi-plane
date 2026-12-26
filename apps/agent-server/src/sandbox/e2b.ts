@@ -79,7 +79,7 @@ export async function manageE2B(config: E2BConfig, { sessionId, id, action }: Sa
   const info = await inspect(config, sessionId, id);
   if (info.state === "released" || action === "inspect") return info;
   if (action === "destroy") {
-    await client.Sandbox.kill(id);
+    if (!(await client.Sandbox.kill(id))) return inspect(config, sessionId, id);
     connections.delete(key(config, sessionId, id));
     return { ...info, state: "released" as const };
   }

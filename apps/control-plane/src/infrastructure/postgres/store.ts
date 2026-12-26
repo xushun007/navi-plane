@@ -171,6 +171,12 @@ export async function loadInput(lease: Lease) {
 // Serialize only the database reservation. Never hold a lock across network I/O.
 export async function dispatch(lease: Lease, nodes: NodeInfo[]) {
   return db.transaction(async (tx) => {
+    // Reserve before exposing a reusable guest or a persistent mount to the agent.
+    // Acquire Session before Run and before the global capacity lock.
+    const [guest] = await tx.execute(sql`SELECT s.id FROM sessions s
+      JOIN runs r ON r."sessionId"=s.id WHERE r.id=${lease.id}
+      AND (s.sandbox->>'state' IN ('running','paused') OR s.target->'cloud'->>'storage'='agenticfs')
+      FOR UPDATE OF s`);
     await tx.execute(sql`SELECT pg_advisory_xact_lock(4311007)`);
     const load = await tx.execute(sql`SELECT "runtimeId", count(*)::int AS active
  FROM runs WHERE status='RUNNING' AND dispatched GROUP BY "runtimeId"`);
@@ -200,7 +206,13 @@ export async function dispatch(lease: Lease, nodes: NodeInfo[]) {
     const rows = await tx.execute(
       sql`UPDATE runs SET dispatched=true,"runtimeId"=${selected.runtimeId},sequence=sequence+1 WHERE ${writable(lease)} AND NOT dispatched RETURNING id`,
     );
-    return rows.length === 1 ? selected : undefined;
+    if (!rows.length) return;
+    if (guest) {
+      const [reserved] = await tx.execute(sql`UPDATE sessions SET sandbox_writer=${lease.id}
+        WHERE id=${guest.id} AND sandbox_writer IS NULL RETURNING id`);
+      if (!reserved) throw Error("Sandbox writer not released");
+    }
+    return selected;
   });
 }
 export async function renew(lease: Lease) {
@@ -414,13 +426,15 @@ export const submit = (
   db.transaction(async (tx) => {
     let id: string;
     let managingSandbox = false;
+    let hasWriter = false;
     if (typeof destination === "string") {
       id = destination;
       const [parent] = await tx.execute(
-        sql`SELECT id,sandbox_until>clock_timestamp() AS reserved FROM sessions s WHERE id=${id} AND ${visible(actor)} FOR UPDATE`,
+        sql`SELECT id,sandbox_writer,sandbox_until>clock_timestamp() AS reserved FROM sessions s WHERE id=${id} AND ${visible(actor)} FOR UPDATE`,
       );
       if (!parent) return null;
       managingSandbox = !!parent.reserved;
+      hasWriter = !!parent.sandbox_writer;
     } else {
       // The unique key serializes concurrent first messages across control planes.
       const [row] =
@@ -455,6 +469,12 @@ export const submit = (
       return { data };
     }
     if (managingSandbox) return "SESSION_BUSY" as const;
+    if (hasWriter) {
+      const [active] = await tx.execute(
+        sql`SELECT FROM runs WHERE "sessionId"=${id} AND status='RUNNING'`,
+      );
+      return active ? ("SESSION_BUSY" as const) : ("SANDBOX_UNCONFIRMED" as const);
+    }
     // The session lock serializes new prompts. A replay above must still return
     // its original receipt even though the accepted continuation is now newer.
     if (continueFrom) {
@@ -544,7 +564,7 @@ export async function succeed(
       await tx.execute(
         sql`UPDATE sessions SET workspace_version=${publication.workspaceVersion},
         harness_state=${publication.harnessState ? JSON.stringify(publication.harnessState) : null}::jsonb,
-        work_checkpoint=NULL WHERE id=${completed.sessionId}`,
+        work_checkpoint=NULL,sandbox_writer=NULL WHERE id=${completed.sessionId}`,
       );
       // The unique active Run and transaction fence publication together.
       if (publication.harnessState)
@@ -770,7 +790,7 @@ export function workspaceVersion(ref: WorkspaceRef) {
 export async function getWorkspace(actor: Principal, id: string) {
   const [row] = await db.execute<WorkspaceRef & { running: boolean; target: unknown }>(sql`
     SELECT s.id AS "sessionId",s.workspace_version AS "workspaceVersion",s.work_checkpoint AS "workCheckpoint",s.target,
-      (coalesce(s.sandbox_until > clock_timestamp(),false) OR EXISTS (SELECT FROM runs WHERE "sessionId"=s.id AND status='RUNNING')) AS running
+      (s.sandbox_writer IS NOT NULL OR coalesce(s.sandbox_until > clock_timestamp(),false) OR EXISTS (SELECT FROM runs WHERE "sessionId"=s.id AND status='RUNNING')) AS running
     FROM sessions s WHERE s.id=${id} AND ${visible(actor)}`);
   if (!row) return;
   const { target, running, ...ref } = row;
@@ -789,7 +809,7 @@ export async function commitWorkspace(actor: Principal, ref: WorkspaceRef, check
     if (!current) return "STALE_VERSION";
     const [saved] = await tx.execute(sql`
       UPDATE sessions SET work_checkpoint=${checkpoint},updated=now()
-      WHERE id=${ref.sessionId} AND (sandbox_until IS NULL OR sandbox_until<=clock_timestamp()) AND NOT EXISTS (
+      WHERE id=${ref.sessionId} AND sandbox_writer IS NULL AND (sandbox_until IS NULL OR sandbox_until<=clock_timestamp()) AND NOT EXISTS (
         SELECT FROM runs WHERE "sessionId"=${ref.sessionId} AND status='RUNNING'
       ) RETURNING id`);
     if (!saved) return "SESSION_BUSY";
