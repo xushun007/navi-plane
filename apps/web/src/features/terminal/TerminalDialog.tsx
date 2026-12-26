@@ -18,7 +18,8 @@ const errors: Record<string, string> = {
   SESSION_BUSY: "会话正忙，请在任务或其他终端结束后重试。",
   TERMINAL_UNAVAILABLE: "无法连接沙箱，请返回资源面板核对运行状态。",
   TERMINAL_IDLE: "终端因空闲断开，请核对工作区文件。",
-  TERMINAL_STOP_UNKNOWN: "无法确认终端已退出。会话已暂停写入，请在沙箱资源面板核对状态。",
+  TERMINAL_STOP_UNKNOWN:
+    "无法确认终端已退出，最近的修改可能未保存。会话已暂停写入，请在沙箱资源面板核对状态。",
   TERMINAL_PROTOCOL: "终端通信异常，请刷新页面后重新连接。",
   TERMINAL_OVERFLOW: "终端数据过多，连接已断开，请核对工作区文件。",
   LEASE_LOST: "会话控制权已变更，请返回资源面板核对状态。",

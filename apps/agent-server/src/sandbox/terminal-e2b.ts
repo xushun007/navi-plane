@@ -7,31 +7,38 @@ import type { TerminalProvider } from "./terminal.ts";
 import { captureCommand, decodeSnapshot } from "./transfer.ts";
 
 export class WorkConflict extends Error {}
-export class TerminalStartUnknown extends Error {}
+export class UnconfirmedPty extends Error {}
 
-// A successful sendSignal only acknowledges delivery. The SDK fills exitCode
-// from an end event, including a non-zero exit after SIGKILL.
-export async function waitForExit(
-  handle: {
-    wait(): Promise<unknown>;
-    readonly exitCode?: number;
-  },
-  stopping = false,
+// E2B rejects wait() for nonzero exits as well as transport failures.
+// Only an actual exit event populates exitCode.
+export async function waitForExit(handle: {
+  wait(): Promise<unknown>;
+  readonly exitCode?: number;
+}) {
+  try {
+    await handle.wait();
+  } catch (error) {
+    if (handle.exitCode === undefined) throw error;
+  }
+}
+
+export async function stopPty(
+  handle: { wait(): Promise<unknown>; readonly exitCode?: number; disconnect(): Promise<void> },
+  kill: () => Promise<unknown>,
 ) {
   let timer: NodeJS.Timeout | undefined;
   try {
-    if (!stopping) await handle.wait();
-    else
-      await Promise.race([
-        handle.wait(),
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(Error("PTY exit unconfirmed")), 10000).unref();
-        }),
-      ]);
-  } catch (error) {
-    if (handle.exitCode === undefined) throw error;
+    await kill();
+    // Signal delivery alone is not an exit confirmation.
+    await Promise.race([
+      waitForExit(handle),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new UnconfirmedPty()), 10000).unref();
+      }),
+    ]);
   } finally {
     clearTimeout(timer);
+    await handle.disconnect();
   }
 }
 
@@ -82,7 +89,7 @@ export const openTerminal: TerminalProvider = async (request: TerminalOpen, outp
       envs: { ...packageEnvironment(config), HISTFILE: "/dev/null" },
     })
     .catch(() => {
-      throw new TerminalStartUnknown();
+      throw new UnconfirmedPty();
     });
   const options = { requestTimeoutMs: 10000, signal };
   return {
@@ -95,13 +102,6 @@ export const openTerminal: TerminalProvider = async (request: TerminalOpen, outp
       return work.save();
     },
     wait: () => waitForExit(handle),
-    async stop() {
-      try {
-        await sandbox.pty.kill(handle.pid, { requestTimeoutMs: 10000 });
-        await waitForExit(handle, true);
-      } finally {
-        await handle.disconnect();
-      }
-    },
+    stop: () => stopPty(handle, () => sandbox.pty.kill(handle.pid, { requestTimeoutMs: 10000 })),
   };
 };

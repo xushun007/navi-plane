@@ -6,8 +6,7 @@ import WebSocket from "ws";
 import { z } from "zod";
 import {
   abandonSandbox,
-  dispatchSandbox,
-  quarantineSandbox,
+  deferInspection,
   reserveTerminal,
   type TerminalClaim,
   updateTerminal,
@@ -64,9 +63,7 @@ async function relay(client: WebSocket, claim: TerminalClaim, endpoint: string) 
   agent.once("open", async () => {
     if (closing || client.readyState !== WebSocket.OPEN) return agent.terminate();
     const now = performance.now();
-    const ok = await dispatchSandbox(claim.request.sessionId, claim.token, "terminal").catch(
-      () => false,
-    );
+    const ok = await updateTerminal(claim, { type: "start" }).catch(() => false);
     if (agent.readyState !== WebSocket.OPEN) return;
     if (!ok || performance.now() - now > 10000) return stop("LEASE_LOST");
     if (closing || client.readyState !== WebSocket.OPEN) return agent.terminate();
@@ -93,6 +90,7 @@ async function relay(client: WebSocket, claim: TerminalClaim, endpoint: string) 
   // agent stops its PTY before another writer can acquire the session.
   const heartbeat = setInterval(async () => {
     if (!clientAlive) client.terminate();
+    if (!started) return;
     if (!agentAlive) return stop("TERMINAL_DISCONNECTED");
     if (client.readyState === WebSocket.OPEN) {
       clientAlive = false;
@@ -142,9 +140,9 @@ async function relay(client: WebSocket, claim: TerminalClaim, endpoint: string) 
     clearInterval(heartbeat);
     client.off("close", detach);
     agent.close();
-    // Never clear the exclusion fence without a confirmed remote exit.
-    if (started) await quarantineSandbox(claim.request.sessionId, claim.token);
-    else await updateTerminal(claim, { type: "closed" });
+    // After start only confirmed closure or guest release can clear the writer.
+    if (started) await deferInspection(claim.request.sessionId, claim.token);
+    else await abandonSandbox(claim.request.sessionId, claim.token);
   }
 }
 

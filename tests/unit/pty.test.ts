@@ -10,7 +10,8 @@ import {
   terminalSession,
 } from "../../apps/agent-server/src/sandbox/terminal.ts";
 import {
-  TerminalStartUnknown,
+  stopPty,
+  UnconfirmedPty,
   verifyWork,
   WorkConflict,
   waitForExit,
@@ -186,42 +187,51 @@ it("expires idle terminals despite renewals and saves before notifying the contr
   expect(pty.stop).toHaveBeenCalledOnce();
 });
 
-it.each(["kill refused", "kill deadline exceeded"])(
-  "does not authorize release or checkpoint when %s",
-  async (reason) => {
-    const pty = fixture();
-    pty.stop.mockRejectedValueOnce(Error(reason));
-    expect(await exchange(async () => pty, [request, { type: "close" }])).toEqual([
-      { type: "ready" },
-      { type: "error", code: "TERMINAL_STOP_UNKNOWN" },
-    ]);
-    expect(pty.checkpoint).not.toHaveBeenCalled();
-  },
-);
-
-it("treats a disconnected wait as unconfirmed unless the process exit is observed", async () => {
-  const gone = async () => {
-    throw Error("lost wait");
-  };
-  await expect(waitForExit({ wait: gone })).rejects.toThrow("lost wait");
-  await expect(waitForExit({ wait: gone, exitCode: 137 })).resolves.toBeUndefined();
+it("never publishes a final checkpoint or closed frame after an unconfirmed stop", async () => {
   const pty = fixture();
-  pty.wait = gone;
-  pty.stop.mockRejectedValueOnce(Error("lost upstream"));
-  const result = await exchange(async () => pty, [request]);
-  expect(result.map((event) => event.type)).not.toContain("closed");
-  expect(result.at(-1)).toEqual({ type: "error", code: "TERMINAL_STOP_UNKNOWN" });
+  pty.stop.mockRejectedValueOnce(Error("private provider error"));
+  const events = await exchange(async () => pty, [request, { type: "close" }]);
+  expect(events).toEqual([{ type: "ready" }, { type: "error", code: "TERMINAL_STOP_UNKNOWN" }]);
   expect(pty.checkpoint).not.toHaveBeenCalled();
 });
-
-it("never releases on an indeterminate PTY start", async () => {
+it("keeps an unknown PTY creation outcome fenced", async () => {
   expect(
     await exchange(async () => {
-      throw new TerminalStartUnknown();
+      throw new UnconfirmedPty();
     }, [request]),
   ).toEqual([{ type: "error", code: "TERMINAL_STOP_UNKNOWN" }]);
 });
 
+it("requires an exit event after kill and distinguishes nonzero exit from lost transport", async () => {
+  const wait = vi.fn(async () => {
+    throw Error("stream lost");
+  });
+  const disconnect = vi.fn(async () => {});
+  await expect(waitForExit({ wait, exitCode: 137 })).resolves.toBeUndefined();
+  await expect(stopPty({ wait, disconnect }, async () => true)).rejects.toThrow("stream lost");
+  vi.useFakeTimers();
+  try {
+    const blocked = stopPty({ wait: () => new Promise(() => {}), disconnect }, async () => true);
+    const check = expect(blocked).rejects.toBeInstanceOf(UnconfirmedPty);
+    await vi.advanceTimersByTimeAsync(10001);
+    await check;
+    expect(disconnect).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("does not publish a snapshot when the wait stream and stop both fail", async () => {
+  const pty = fixture();
+  pty.wait = async () => {
+    throw Error("lost");
+  };
+  pty.stop.mockRejectedValueOnce(Error("kill failed"));
+  const events = await exchange(async () => pty, [request]);
+  expect(events.at(-1)).toEqual({ type: "error", code: "TERMINAL_STOP_UNKNOWN" });
+  expect(pty.checkpoint).not.toHaveBeenCalled();
+  expect(events.some((e) => e.type === "closed")).toBe(false);
+});
 it("checkpoints on a confirmed natural exit before authorizing release", async () => {
   const pty = fixture();
   pty.wait = async () => {};
@@ -231,16 +241,4 @@ it("checkpoints on a confirmed natural exit before authorizing release", async (
     { type: "closed" },
   ]);
   expect(pty.stop).not.toHaveBeenCalled();
-});
-
-it("does not treat an acknowledged kill or an expired wait as proof of exit", async () => {
-  vi.useFakeTimers();
-  try {
-    const hung = waitForExit({ wait: () => new Promise<void>(() => {}) }, true);
-    const check = expect(hung).rejects.toThrow("PTY exit unconfirmed");
-    await vi.advanceTimersByTimeAsync(10000);
-    await check;
-  } finally {
-    vi.useRealTimers();
-  }
 });

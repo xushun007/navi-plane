@@ -61,6 +61,11 @@ export function cloudSession(
     return renew();
   }
   let pending: Promise<unknown> | undefined;
+  // A dropped command stream is not evidence that the process has exited.
+  let unconfirmed = false;
+  function assertSettled() {
+    if (unconfirmed) throw new SandboxFailure("execute");
+  }
   async function reset() {
     const current = guest;
     if (!current) return;
@@ -79,6 +84,7 @@ export function cloudSession(
     attachments: [string, string][],
     progress?: () => void,
   ) {
+    assertSettled();
     const expiry = new AbortController();
     const signal = AbortSignal.any([runSignal, expiry.signal]);
     signal.throwIfAborted();
@@ -94,6 +100,9 @@ export function cloudSession(
         if (active >= config.maxConcurrent) throw new SandboxFailure("capacity");
         active++;
         // Let creation settle even on cancellation so any allocated guest can be released.
+        // Until a first mount is bound, even a lost create response can leave
+        // an instance with access to the session's persistent directory.
+        unconfirmed = !!config.agenticFS && !!binding && !boundId;
         try {
           guest = await create(config, binding && { ...binding, id: boundId });
         } catch (error) {
@@ -106,6 +115,7 @@ export function cloudSession(
         await keepAlive(guest, expiry, signal);
         const staging = guest.reused ? `/tmp/navi-${randomUUID()}.json` : undefined;
         await guest.upload(JSON.stringify({ ...state, attachments }), signal, staging);
+        unconfirmed = !!binding;
         const init = await guest.run(staging ? reconcileCommand(staging) : restoreCommand(), {
           ...common,
           user: "root",
@@ -116,12 +126,14 @@ export function cloudSession(
           binding.report(guest.info);
           boundId = guest.info.id;
         }
+        unconfirmed = false;
       }
       phase = "execute";
       signal.throwIfAborted();
 
       const launch = /^navi-service start ([1-9][0-9]{3,4})$/.exec(command.trim());
       const port = launch ? previewPort.safeParse(Number(launch[1])) : undefined;
+      unconfirmed = !!binding;
       const output = await guest.run(port?.success ? systemdCommand("start", port.data) : command, {
         ...common,
         cwd: "/work",
@@ -129,6 +141,7 @@ export function cloudSession(
         limit: 1048576,
         progress,
       });
+      unconfirmed = false;
       signal.throwIfAborted();
       if (port?.success && output.exitCode === 0 && JSON.parse(output.stdout).state !== "started") {
         return {
@@ -174,6 +187,7 @@ export function cloudSession(
       return task;
     },
     reset,
+    assertSettled,
     async close() {
       lifetime.abort();
       await pending;

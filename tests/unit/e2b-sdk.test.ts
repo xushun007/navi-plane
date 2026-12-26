@@ -193,15 +193,34 @@ it("sends exact domain exceptions with a deny-all baseline and private ingress",
   });
 });
 
+const storage = {
+  accessPoint: "ap-test.fs-test.cn-hangzhou.nas.aliyuncs.com:/",
+  role: "acs:ram::1234567890123456:role/navi",
+  vpcId: "vpc-test",
+  securityGroupId: "sg-test",
+  vSwitchId: "vsw-test",
+};
+
+it("does not allocate a replacement mount while the control plane still knows the old ID", async () => {
+  await withApi(async (config, calls) => {
+    const report = vi.fn();
+    await expect(
+      createE2B(
+        { ...config, agenticFS: storage },
+        {
+          id: "sb-unit",
+          sessionId: crypto.randomUUID(),
+          report,
+        },
+      ),
+    ).rejects.toMatchObject({ reason: "create" });
+    expect(calls.map((call) => call.request)).toEqual(["GET /sandboxes/sb-unit"]);
+    expect(report).not.toHaveBeenCalled();
+  }, 404);
+});
+
 it("sends AgenticFS metadata to E2B for a single session and refuses an unbound mount", async () => {
   await withApi(async (config, calls) => {
-    const storage = {
-      accessPoint: "ap-test.fs-test.cn-hangzhou.nas.aliyuncs.com:/",
-      role: "acs:ram::1234567890123456:role/navi",
-      vpcId: "vpc-test",
-      securityGroupId: "sg-test",
-      vSwitchId: "vsw-test",
-    };
     const opts = { ...config, agenticFS: storage };
     await expect(createE2B(opts)).rejects.toThrow();
     expect(calls).toHaveLength(0);

@@ -130,8 +130,7 @@ function SandboxPanel({
   const paused = resource?.state === "paused";
   const id = resource?.id;
   const busy = resource?.busy;
-  const uncertain = busy && resource?.state === "unknown";
-  const locked = !!error || !!pending || (busy && !uncertain);
+  const locked = !!error || !!pending || busy;
   return (
     <dialog className="sandbox-panel" ref={dialog} aria-label="云沙箱资源" onCancel={close}>
       <div className="sandbox-top">
@@ -150,7 +149,7 @@ function SandboxPanel({
           <X size={18} />
         </Button>
       </div>
-      {resource?.state === "running" && id && (
+      {resource?.state === "running" && !resource.unconfirmed && id && (
         <div className="service-tabs">
           <Button variant="ghost" aria-pressed={!services} onClick={() => showServices(false)}>
             概览
@@ -176,7 +175,7 @@ function SandboxPanel({
         </div>
       )}
       {!resource && !error && <p role="status">正在读取云沙箱…</p>}
-      {services && resource?.state === "running" && id ? (
+      {services && resource?.state === "running" && !resource.unconfirmed && id ? (
         <Services key={id} session={sessionId} id={id} locked={!!busy || !!error} close={close} />
       ) : (
         resource && (
@@ -188,32 +187,38 @@ function SandboxPanel({
             >
               {error ? "状态待核实" : states[resource.state]}
             </div>
+            {resource.unconfirmed && (
+              <p role="alert">
+                上次操作结果尚未确认，已暂停续聊和终端。已保存的工作文件仍保留。
+                {id && resource.state !== "released"
+                  ? "请刷新状态，确认可丢弃临时内容后销毁该实例。"
+                  : "请联系管理员核实云端实例和共享存储。"}
+              </p>
+            )}
             {resource.state === "empty" ? (
               <p>本会话首次调用 Bash 时会创建云沙箱。</p>
             ) : (
               <Details resource={resource} />
             )}
-            {resource.state === "released" && (
+            {resource.state === "released" && !resource.unconfirmed && (
               <p>下次执行 Bash 时，将从已保存的工作区文件创建新沙箱。</p>
             )}
-            {uncertain ? (
-              <p>
-                上一次操作的结果尚未确认，会话已暂停写入。系统会定期核实状态。如需立即移除原实例，可确认销毁。
-              </p>
-            ) : (
-              resource.state === "unknown" && <p>未能确认实例状态，请稍后刷新。</p>
-            )}
-            {resource.state !== "released" && !uncertain && (
+            {resource.state === "unknown" && <p>未能确认实例状态，请稍后刷新。</p>}
+            {resource.state !== "released" && !resource.unconfirmed && (
               <p>
                 空闲 {duration(resource.idleSeconds)} 后休眠，连续{" "}
                 {duration(resource.retentionSeconds)} 未使用将释放。
               </p>
             )}
-            {paused && !error && <p>下次执行 Bash 时会自动唤醒。休眠期间可能产生存储费用。</p>}
-            {busy && !uncertain && <p>会话或沙箱正忙，完成后可管理资源。</p>}
+            {paused && !resource.unconfirmed && !error && (
+              <p>下次执行 Bash 时会自动唤醒。休眠期间可能产生存储费用。</p>
+            )}
+            {busy && <p>会话或沙箱正忙，完成后可管理资源。</p>}
             {id &&
-              (paused || resource.state === "running" || uncertain) &&
-              (confirming === id && (!busy || uncertain) && !error ? (
+              (paused ||
+                resource.state === "running" ||
+                (resource.state === "unknown" && resource.unconfirmed)) &&
+              (confirming === id && !busy && !error ? (
                 <section className="sandbox-confirm" aria-label="销毁确认">
                   <strong>确定销毁此沙箱？</strong>
                   <p>将停止所有进程并丢弃临时文件和依赖。已保存的工作区文件仍会保留。</p>
@@ -244,27 +249,25 @@ function SandboxPanel({
                     <Trash2 size={15} />
                     {pending === "destroy" ? "销毁中…" : "销毁"}
                   </Button>
-                  {!paused && !uncertain && (
+                  {!paused && !resource.unconfirmed && (
                     <Button variant="ghost" disabled={locked} onClick={() => connect(id)}>
                       <SquareTerminal size={15} />
                       打开终端
                     </Button>
                   )}
-                  {!uncertain && (
-                    <Button
-                      disabled={locked}
-                      onClick={() => load({ action: paused ? "resume" : "pause", id })}
-                    >
-                      {paused ? <Play size={15} /> : <Pause size={15} />}
-                      {pending === "pause"
-                        ? "休眠中…"
-                        : pending === "resume"
-                          ? "唤醒中…"
-                          : paused
-                            ? "唤醒"
-                            : "休眠"}
-                    </Button>
-                  )}
+                  <Button
+                    disabled={locked || !!resource.unconfirmed}
+                    onClick={() => load({ action: paused ? "resume" : "pause", id })}
+                  >
+                    {paused ? <Play size={15} /> : <Pause size={15} />}
+                    {pending === "pause"
+                      ? "休眠中…"
+                      : pending === "resume"
+                        ? "唤醒中…"
+                        : paused
+                          ? "唤醒"
+                          : "休眠"}
+                  </Button>
                 </div>
               ))}
           </>

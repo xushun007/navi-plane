@@ -3,6 +3,7 @@ import { serviceAction, serviceReply } from "@navi/protocol/public";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import {
+  deferInspection,
   readSandbox,
   reserveTerminal,
   updateTerminal,
@@ -51,25 +52,27 @@ export function registerServices(app: FastifyInstance) {
     }
     const node = nodes[0];
     if (!node) return reply.code(503).send();
-    // Reuse terminal admission for a bounded operation. Never retry a mutation
-    // or release the reservation early when transport or execution is uncertain.
+    // A lost service reply preserves the writer until guest release.
     const claim = await reserveTerminal(req.principal, sessionId, command.id);
     if (typeof claim === "number") return reply.code(claim).send();
+    if (!(await updateTerminal(claim, { type: "service" }))) return reply.code(409).send();
     const { id, target, workCheckpoint, workspaceVersion } = claim.request;
-    try {
-      const result = await invoke(node.endpoint, {
-        command,
-        id,
-        sessionId,
-        target,
-        workCheckpoint,
-        workspaceVersion,
-      });
-      if (result.state === "unknown" || !(await updateTerminal(claim, { type: "closed" })))
-        return { state: "unknown" };
+    const result = await invoke(node.endpoint, {
+      command,
+      id,
+      sessionId,
+      target,
+      workCheckpoint,
+      workspaceVersion,
+    }).catch(() => undefined);
+    const expected = command.action === "start" ? "started" : "stopped";
+    if (
+      result &&
+      [expected, "conflict", "unavailable"].includes(result.state) &&
+      (await updateTerminal(claim, { type: "closed" }))
+    )
       return result;
-    } catch {
-      return { state: "unknown" };
-    }
+    await deferInspection(sessionId, claim.token);
+    return { state: "unknown" };
   });
 }

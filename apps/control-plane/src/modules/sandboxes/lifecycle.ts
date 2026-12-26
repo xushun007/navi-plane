@@ -3,9 +3,10 @@ import type { Principal } from "../../http/identity.ts";
 import {
   abandonSandbox,
   confirmSandbox,
+  deferInspection,
   dispatchSandbox,
   dueSandboxes,
-  quarantineSandbox,
+  matchesPending,
   readSandbox,
   reserveSandbox,
   resource,
@@ -22,7 +23,7 @@ async function invoke(request: SandboxRequest, endpoint: string) {
   });
   if (!response.ok) {
     await response.body?.cancel();
-    throw Error("Unconfirmed sandbox response");
+    throw Error("Sandbox request failed");
   }
   const info = sandboxInfo.parse(await response.json());
   if (info.id !== request.id) throw new Error("Unexpected sandbox identity");
@@ -32,20 +33,22 @@ async function invoke(request: SandboxRequest, endpoint: string) {
 export async function inspectSandbox(actor: Principal, sessionId: string) {
   const row = await readSandbox(actor, sessionId);
   if (!row) return 404;
-  const { saved, target, busy, now } = row;
+  const { saved, target, busy, now, writer } = row;
   if (!saved || saved.state === "released" || busy)
-    return resource(saved, now, busy, row.uncertain);
+    return resource(saved, now, busy, false, !busy && !!writer);
   const [node] = await candidatesFor(target);
-  if (!node) return resource(saved, now, busy, true);
-  const info = await invoke(
-    { sessionId, target, id: saved.id, action: "inspect" },
-    node.endpoint,
-  ).catch(() => undefined);
-  if (!info) return resource(saved, now, busy, true);
-  const updated = await confirmSandbox(sessionId, saved, info, false);
+  const info =
+    node &&
+    (await invoke({ sessionId, target, id: saved.id, action: "inspect" }, node.endpoint).catch(
+      () => undefined,
+    ));
+  if (!info || !matchesPending(saved, info)) return resource(saved, now, busy, true, !!writer);
+  const updated = await confirmSandbox(sessionId, saved, info, false, undefined, writer);
   if (updated) return updated;
   const fresh = await readSandbox(actor, sessionId);
-  return fresh ? resource(fresh.saved, fresh.now, fresh.busy) : 404;
+  return fresh
+    ? resource(fresh.saved, fresh.now, fresh.busy, false, !fresh.busy && !!fresh.writer)
+    : 404;
 }
 
 export async function manageSandbox(
@@ -55,39 +58,26 @@ export async function manageSandbox(
   const claim = await reserveSandbox(sessionId, manual);
   if (typeof claim === "number") return claim;
   const { saved, token, request } = claim;
-  try {
-    const [node] = await candidatesFor(request.target);
-    if (!node) {
-      if (saved.pending) await quarantineSandbox(sessionId, token);
-      else await abandonSandbox(sessionId, token);
-      return 503;
-    }
-    const action = request.action === "inspect" ? saved.pending : request.action;
-    if (!action) return 409;
-    if (request.action !== "inspect" && !(await dispatchSandbox(sessionId, token, request.action)))
-      return 409;
-    const info = await invoke(request, node.endpoint);
-    // A paused guest may retain its PTY. Only release of that guest proves
-    // a lost terminal can no longer modify its workspace.
-    const expected = action === "pause" ? "paused" : action === "resume" ? "running" : "released";
-    if (info.state !== expected && info.state !== "released") {
-      await quarantineSandbox(sessionId, token);
-      return 503;
-    }
-    const updated = await confirmSandbox(
-      sessionId,
-      { ...saved, pending: action },
-      info,
-      action === "resume",
-      token,
-    );
-    if (!updated || (info.state === "released" && expected !== "released")) return 409;
-    return updated;
-  } catch {
-    // Only a read-only inspection may automatically resolve an unknown dispatch.
-    await quarantineSandbox(sessionId, token);
+  const [node] = await candidatesFor(request.target);
+  if (!node) {
+    await abandonSandbox(sessionId, token);
     return 503;
   }
+  const dispatched =
+    request.action === "inspect"
+      ? saved
+      : await dispatchSandbox(sessionId, saved, { action: request.action, token });
+  if (!dispatched) return 409;
+  const info = await invoke(request, node.endpoint).catch(() => undefined);
+  if (!info || !matchesPending(dispatched, info)) {
+    await deferInspection(sessionId, token);
+    return 503;
+  }
+  const updated = await confirmSandbox(sessionId, dispatched, info, false, token);
+  if (!updated) return 409;
+  if (info.state === "released" && (request.action === "pause" || request.action === "resume"))
+    return 409;
+  return updated;
 }
 
 export async function sweepSandboxes() {

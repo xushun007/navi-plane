@@ -79,7 +79,7 @@ export async function manageE2B(config: E2BConfig, { sessionId, id, action }: Sa
   const info = await inspect(config, sessionId, id);
   if (info.state === "released" || action === "inspect") return info;
   if (action === "destroy") {
-    await client.Sandbox.kill(id);
+    if (!(await client.Sandbox.kill(id))) return inspect(config, sessionId, id);
     connections.delete(key(config, sessionId, id));
     return { ...info, state: "released" as const };
   }
@@ -107,6 +107,9 @@ export async function createE2B(config: E2BConfig, binding?: Binding): Promise<G
       remember(config, binding.sessionId, sandbox);
       return adapter(sandbox, { ...current, state: "running" }, true, config);
     }
+    // A late release observation for this ID must never unlock a replacement
+    // that already mounts the same files but has not reported its ID yet.
+    if (config.agenticFS) throw new SandboxFailure("create");
     binding.report(current);
   }
   if (config.agenticFS && !binding) throw new SandboxFailure("create");

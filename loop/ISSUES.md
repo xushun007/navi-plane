@@ -127,6 +127,20 @@
 - 验收: 检查点发布统一采用 Session → Run 锁顺序，最终写入仍校验 owned(lease)，步骤与检查点保持原子发布。在隔离 PostgreSQL 强制交错实际 updateSteps(checkpoint) 与同 Session 提交，无 40P01，提交正常接受或返回 SESSION_BUSY；回归取消、过期租约、旧 fence、工作文件恢复及 succeed。
 - 验证: 6e59440，隔离 PostgreSQL 强制交错 updateSteps、succeed 与 submit，修复前 Run 可锁行数 0，修复后 1。Lint、类型检查、121 项单测及全新隔离库 35 项集成测试通过。
 
+### LP-019 终端停止结果未知却宣告关闭并解除排他保护
+- 状态: FIXED
+- 位置: `apps/agent-server/src/sandbox/terminal.ts`（close）、`apps/agent-server/src/sandbox/terminal-e2b.ts`（stop）、`apps/control-plane/src/http/terminal.ts`（closed 处理）、`apps/control-plane/src/infrastructure/postgres/sandbox.ts`（updateTerminal）
+- 问题: PTY kill 失败时 finally 仅断开事件连接，不能证明远端进程已退出；terminalSession 捕获 stop 错误后仍发送 closed。控制面将 closed 解释为可释放 sandbox_op/sandbox_until，新 Run 或终端可立即准入，与仍存活的旧进程并发修改同一沙箱。这是上轮已发现、此次补登的 P1，不是实时预览引入。
+- 验收: 明确区分确认退出与停止结果未知；未知时报告错误并关闭传输，但不得发送可释放准入的 closed。经状态核实或保守隔离后才开放新写入，不将断连或等待超时等同于进程退出。覆盖 kill 拒绝/超时且进程仍存活、wait 断连、后续 Run/terminal 被拒绝，以及正常退出先保存检查点再释放。
+- 验证: 2026-12-26，1e9cab8、f03ce3b。PTY 替身验证 kill 失败、超时、信号送达但未退出、自然退出与检查点顺序。隔离 PostgreSQL 和 WebSocket 验证断连、过期写入、服务响应丢失、旧隔离记录重复迁移及销毁恢复。Chrome 验证未确认提示与二次确认销毁。未在真实云实例注入故障。
+
+### LP-020 沙箱远端动作非 2xx 被误判为未执行并释放准入
+- 状态: FIXED
+- 位置: `apps/control-plane/src/modules/sandboxes/lifecycle.ts`（invoke、manageSandbox）、`apps/control-plane/src/infrastructure/postgres/sandbox.ts`（abandonSandbox）、`apps/agent-server/src/index.ts`（/sandbox）、`apps/agent-server/src/sandbox/e2b.ts`（manageE2B）
+- 问题: invoke 将已发出请求的非 2xx 与无候选节点均返回 undefined；manageSandbox 随即 abandonSandbox，清除排他 reservation。Agent 在 pause/destroy 调用或后续状态确认失败时统一返回 503，不能证明动作没有副作用。新 Run/terminal 可立即准入，迟到的暂停或销毁会干扰新执行。这是上轮已发现、此次补登的 P1。
+- 验收: 区分确定未派发、已确认完成和已派发但结果未知；仅确定未派发可立即释放。非 2xx、超时、响应丢失或动作后状态检查失败均保留必要保护，并核实远端状态后再准入，不自动重放未知动作。覆盖远端已接收动作却返回 503、迟到 pause/destroy、新 Run/terminal 拒绝，以及无节点时安全释放。
+- 验证: 2026-12-26，423285e、f03ce3b。隔离 PostgreSQL 与本地 HTTP 节点验证无候选、503、错误状态、响应丢失、迟到休眠和销毁、拒绝新写入和只读核实。Chrome 验证未确认时保留销毁确认流程。未在真实云实例注入故障。
+
 ## P2 — 边界与工程收尾
 
 ### LP-011 SSE 断开检测不可靠

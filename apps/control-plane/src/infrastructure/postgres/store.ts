@@ -47,8 +47,17 @@ export const visible = (actor: Principal) =>
 const visibleRun = (actor: Principal) =>
   sql`EXISTS (SELECT 1 FROM sessions s WHERE s.id=runs."sessionId" AND ${visible(actor)})`;
 const deadline = sql`clock_timestamp()+interval '15 seconds'`;
+// Read-only eligibility checks must not lock Run ahead of Session.
 export const owned = (lease: Lease) =>
   sql`id=${lease.id} AND status='RUNNING' AND fence=${lease.fence} AND lease_until>clock_timestamp()`;
+
+// A plain UPDATE can test the clock before waiting for a tuple lock. Materialize
+// the locked row so the planner cannot push the deadline check below LockRows.
+export const writable = (lease: Lease) => sql`id=(
+  WITH locked AS MATERIALIZED (
+    SELECT id,status,fence,lease_until FROM runs WHERE id=${lease.id} FOR UPDATE
+  ) SELECT id FROM locked WHERE ${owned(lease)}
+)`;
 
 export async function claim(id?: string): Promise<Lease | undefined> {
   const [row] = await db.execute(sql`WITH candidate AS (
@@ -162,6 +171,12 @@ export async function loadInput(lease: Lease) {
 // Serialize only the database reservation. Never hold a lock across network I/O.
 export async function dispatch(lease: Lease, nodes: NodeInfo[]) {
   return db.transaction(async (tx) => {
+    // Reserve before exposing a reusable guest or a persistent mount to the agent.
+    // Acquire Session before Run and before the global capacity lock.
+    const [guest] = await tx.execute(sql`SELECT s.id FROM sessions s
+      JOIN runs r ON r."sessionId"=s.id WHERE r.id=${lease.id}
+      AND (s.sandbox->>'state' IN ('running','paused') OR s.target->'cloud'->>'storage'='agenticfs')
+      FOR UPDATE OF s`);
     await tx.execute(sql`SELECT pg_advisory_xact_lock(4311007)`);
     const load = await tx.execute(sql`SELECT "runtimeId", count(*)::int AS active
  FROM runs WHERE status='RUNNING' AND dispatched GROUP BY "runtimeId"`);
@@ -179,24 +194,30 @@ export async function dispatch(lease: Lease, nodes: NodeInfo[]) {
     // must not revive an expired queue entry or interrupt an authorized run.
     const expired =
       await tx.execute(sql`UPDATE runs SET status='FAILED',failure='unavailable',finished=${now},sequence=sequence+1
-      WHERE ${owned(lease)} AND NOT dispatched AND started<=${now}-180000 RETURNING id`);
+      WHERE ${writable(lease)} AND NOT dispatched AND started<=${now}-180000 RETURNING id`);
     if (expired.length) return;
     const selected = candidates[0]?.node;
     if (!selected) {
       // No authorization was granted. Yield the slot so unrelated runs can progress.
       await tx.execute(sql`UPDATE runs SET fence=fence+1,lease_until=clock_timestamp()+interval '1 second'
- WHERE ${owned(lease)} AND NOT dispatched`);
+ WHERE ${writable(lease)} AND NOT dispatched`);
       return;
     }
     const rows = await tx.execute(
-      sql`UPDATE runs SET dispatched=true,"runtimeId"=${selected.runtimeId},sequence=sequence+1 WHERE ${owned(lease)} AND NOT dispatched RETURNING id`,
+      sql`UPDATE runs SET dispatched=true,"runtimeId"=${selected.runtimeId},sequence=sequence+1 WHERE ${writable(lease)} AND NOT dispatched RETURNING id`,
     );
-    return rows.length === 1 ? selected : undefined;
+    if (!rows.length) return;
+    if (guest) {
+      const [reserved] = await tx.execute(sql`UPDATE sessions SET sandbox_writer=${lease.id}
+        WHERE id=${guest.id} AND sandbox_writer IS NULL RETURNING id`);
+      if (!reserved) throw Error("Sandbox writer not released");
+    }
+    return selected;
   });
 }
 export async function renew(lease: Lease) {
   const rows = await db.execute(
-    sql`UPDATE runs SET lease_until=${deadline} WHERE ${owned(lease)} RETURNING id`,
+    sql`UPDATE runs SET lease_until=${deadline} WHERE ${writable(lease)} RETURNING id`,
   );
   return rows.length === 1;
 }
@@ -266,7 +287,7 @@ export async function pendingSteering(lease: Lease): Promise<SteerInput[]> {
 // backwards or advance the public sequence for a replayed acknowledgement.
 export async function markSteering(lease: Lease, id: string, status: "accepted" | "applied") {
   const rows = await db.execute(sql`WITH writable AS (
-    SELECT id,steering FROM runs WHERE ${owned(lease)} AND dispatched FOR UPDATE
+    SELECT id,steering FROM runs WHERE ${writable(lease)} AND dispatched FOR UPDATE
   ), matched AS (
     SELECT id,ord-1 AS idx,item->>'status' AS previous FROM writable,
       jsonb_array_elements(steering) WITH ORDINALITY AS entries(item,ord)
@@ -284,7 +305,7 @@ export async function markSteering(lease: Lease, id: string, status: "accepted" 
 export async function updatePlan(lease: Lease, plan: Run["plan"]) {
   const rows = await db.execute(sql`WITH writable AS (
     SELECT id, plan, ${JSON.stringify(plan)}::jsonb AS incoming FROM runs
-    WHERE ${owned(lease)} AND dispatched FOR UPDATE
+    WHERE ${writable(lease)} AND dispatched FOR UPDATE
   ), changed AS (
     UPDATE runs SET plan=w.incoming,sequence=sequence+1 FROM writable w
     WHERE runs.id=w.id AND w.plan IS DISTINCT FROM w.incoming
@@ -293,27 +314,27 @@ export async function updatePlan(lease: Lease, plan: Run["plan"]) {
 }
 export async function updateContext(lease: Lease, context: NonNullable<Run["context"]>) {
   const rows = await db.execute(
-    sql`UPDATE runs SET context=${JSON.stringify(context)}::jsonb,sequence=sequence+1 WHERE ${owned(lease)} AND dispatched RETURNING id`,
+    sql`UPDATE runs SET context=${JSON.stringify(context)}::jsonb,sequence=sequence+1 WHERE ${writable(lease)} AND dispatched RETURNING id`,
   );
   return rows.length === 1;
 }
 export async function attachTrace(lease: Lease, trace: NonNullable<Run["trace"]>) {
   const rows = await db.execute(
-    sql`UPDATE runs SET trace=${JSON.stringify(trace)}::jsonb,sequence=sequence+1 WHERE ${owned(lease)} AND dispatched AND trace IS NULL RETURNING id`,
+    sql`UPDATE runs SET trace=${JSON.stringify(trace)}::jsonb,sequence=sequence+1 WHERE ${writable(lease)} AND dispatched AND trace IS NULL RETURNING id`,
   );
   return rows.length === 1;
 }
 export const markThinking = (lease: Lease, durationMs: number | null) =>
   db.execute(
-    sql`UPDATE runs SET thinking=coalesce(thinking,'{}'::jsonb) || ${JSON.stringify({ durationMs })}::jsonb,sequence=sequence+1 WHERE ${owned(lease)}`,
+    sql`UPDATE runs SET thinking=coalesce(thinking,'{}'::jsonb) || ${JSON.stringify({ durationMs })}::jsonb,sequence=sequence+1 WHERE ${writable(lease)}`,
   );
 export const append = async (lease: Lease, chunk: string, field: "delta" | "thinking.delta") =>
   field === "thinking.delta"
     ? db.execute(
-        sql`UPDATE runs SET thinking=jsonb_set(thinking,'{text}',to_jsonb(coalesce(thinking->>'text','') || ${chunk}::text)),sequence=sequence+1 WHERE ${owned(lease)} AND thinking IS NOT NULL RETURNING id`,
+        sql`UPDATE runs SET thinking=jsonb_set(thinking,'{text}',to_jsonb(coalesce(thinking->>'text','') || ${chunk}::text)),sequence=sequence+1 WHERE ${writable(lease)} AND thinking IS NOT NULL RETURNING id`,
       )
     : db.execute(
-        sql`UPDATE runs SET answer=answer || ${chunk}, sequence=sequence+1 WHERE ${owned(lease)} RETURNING id`,
+        sql`UPDATE runs SET answer=answer || ${chunk}, sequence=sequence+1 WHERE ${writable(lease)} RETURNING id`,
       );
 export async function finish(
   lease: Lease,
@@ -321,7 +342,7 @@ export async function finish(
   failure: string | null = null,
 ) {
   await db.execute(
-    sql`UPDATE runs SET status=${status},failure=${failure},finished=${now},sequence=sequence+1 WHERE ${owned(lease)}`,
+    sql`UPDATE runs SET status=${status},failure=${failure},finished=${now},sequence=sequence+1 WHERE ${writable(lease)}`,
   );
 }
 
@@ -360,7 +381,7 @@ export async function download(actor: Principal, sessionId: string, fileId: stri
   return { name: file.name, data };
 }
 export async function updateSteps(lease: Lease, steps: Step[], checkpoint?: string) {
-  const update = sql`UPDATE runs SET steps=${JSON.stringify(steps)}::jsonb,sequence=sequence+1 WHERE ${owned(lease)}`;
+  const update = sql`UPDATE runs SET steps=${JSON.stringify(steps)}::jsonb,sequence=sequence+1 WHERE ${writable(lease)}`;
   if (!checkpoint) {
     await db.execute(update);
     return;
@@ -376,7 +397,7 @@ export async function updateSteps(lease: Lease, steps: Step[], checkpoint?: stri
       await tx.execute(sql`UPDATE runs SET steps=${JSON.stringify(steps)}::jsonb, sequence=sequence+1,
         work_base=CASE WHEN work_end IS NULL THEN ${session.workspace_version}::uuid ELSE work_base END,
         work_start=CASE WHEN work_end IS NULL THEN ${session.work_checkpoint}::uuid ELSE work_start END,
-        work_end=${checkpoint},"workChanges"=true WHERE ${owned(lease)} RETURNING "sessionId"`);
+        work_end=${checkpoint},"workChanges"=true WHERE ${writable(lease)} RETURNING "sessionId"`);
     if (changed)
       await tx.execute(
         sql`UPDATE sessions SET work_checkpoint=${checkpoint} WHERE id=${changed.sessionId}`,
@@ -405,13 +426,15 @@ export const submit = (
   db.transaction(async (tx) => {
     let id: string;
     let managingSandbox = false;
+    let hasWriter = false;
     if (typeof destination === "string") {
       id = destination;
       const [parent] = await tx.execute(
-        sql`SELECT id,sandbox_until>clock_timestamp() AS reserved FROM sessions s WHERE id=${id} AND ${visible(actor)} FOR UPDATE`,
+        sql`SELECT id,sandbox_writer,sandbox->'pending' AS pending,sandbox_until>clock_timestamp() AS reserved FROM sessions s WHERE id=${id} AND ${visible(actor)} FOR UPDATE`,
       );
       if (!parent) return null;
       managingSandbox = !!parent.reserved;
+      hasWriter = !!parent.sandbox_writer || !!parent.pending;
     } else {
       // The unique key serializes concurrent first messages across control planes.
       const [row] =
@@ -446,6 +469,12 @@ export const submit = (
       return { data };
     }
     if (managingSandbox) return "SESSION_BUSY" as const;
+    if (hasWriter) {
+      const [active] = await tx.execute(
+        sql`SELECT FROM runs WHERE "sessionId"=${id} AND status='RUNNING'`,
+      );
+      return active ? ("SESSION_BUSY" as const) : ("SANDBOX_UNCONFIRMED" as const);
+    }
     // The session lock serializes new prompts. A replay above must still return
     // its original receipt even though the accepted continuation is now newer.
     if (continueFrom) {
@@ -526,7 +555,7 @@ export async function succeed(
     // Recheck the lease after file I/O. Only committed metadata exposes a file.
     await persistFiles(String(bound.id), outputs);
     const [completed] = await tx.execute(
-      sql`UPDATE runs SET status='SUCCEEDED',files=files || ${JSON.stringify(outputs.map((output) => output.info))}::jsonb,usage=${usage ? JSON.stringify(usage) : null}::jsonb,finished=${now},sequence=sequence+1 WHERE ${owned(lease)} RETURNING "sessionId"`,
+      sql`UPDATE runs SET status='SUCCEEDED',files=files || ${JSON.stringify(outputs.map((output) => output.info))}::jsonb,usage=${usage ? JSON.stringify(usage) : null}::jsonb,finished=${now},sequence=sequence+1 WHERE ${writable(lease)} RETURNING "sessionId"`,
     );
     if (completed) await insertFiles(tx, lease.id, outputs);
     if (completed && revision)
@@ -535,7 +564,7 @@ export async function succeed(
       await tx.execute(
         sql`UPDATE sessions SET workspace_version=${publication.workspaceVersion},
         harness_state=${publication.harnessState ? JSON.stringify(publication.harnessState) : null}::jsonb,
-        work_checkpoint=NULL WHERE id=${completed.sessionId}`,
+        work_checkpoint=NULL,sandbox_writer=NULL WHERE id=${completed.sessionId}`,
       );
       // The unique active Run and transaction fence publication together.
       if (publication.harnessState)
@@ -761,7 +790,7 @@ export function workspaceVersion(ref: WorkspaceRef) {
 export async function getWorkspace(actor: Principal, id: string) {
   const [row] = await db.execute<WorkspaceRef & { running: boolean; target: unknown }>(sql`
     SELECT s.id AS "sessionId",s.workspace_version AS "workspaceVersion",s.work_checkpoint AS "workCheckpoint",s.target,
-      (coalesce(s.sandbox_until > clock_timestamp(),false) OR EXISTS (SELECT FROM runs WHERE "sessionId"=s.id AND status='RUNNING')) AS running
+      (s.sandbox_writer IS NOT NULL OR s.sandbox->'pending' IS NOT NULL OR coalesce(s.sandbox_until > clock_timestamp(),false) OR EXISTS (SELECT FROM runs WHERE "sessionId"=s.id AND status='RUNNING')) AS running
     FROM sessions s WHERE s.id=${id} AND ${visible(actor)}`);
   if (!row) return;
   const { target, running, ...ref } = row;
@@ -780,7 +809,7 @@ export async function commitWorkspace(actor: Principal, ref: WorkspaceRef, check
     if (!current) return "STALE_VERSION";
     const [saved] = await tx.execute(sql`
       UPDATE sessions SET work_checkpoint=${checkpoint},updated=now()
-      WHERE id=${ref.sessionId} AND (sandbox_until IS NULL OR sandbox_until<=clock_timestamp()) AND NOT EXISTS (
+      WHERE id=${ref.sessionId} AND sandbox_writer IS NULL AND sandbox->'pending' IS NULL AND (sandbox_until IS NULL OR sandbox_until<=clock_timestamp()) AND NOT EXISTS (
         SELECT FROM runs WHERE "sessionId"=${ref.sessionId} AND status='RUNNING'
       ) RETURNING id`);
     if (!saved) return "SESSION_BUSY";

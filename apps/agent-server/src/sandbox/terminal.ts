@@ -1,7 +1,7 @@
 import { type TerminalEvent, type TerminalOpen, terminalOpen } from "@navi/protocol/internal";
 import { terminalClient } from "@navi/protocol/public";
 import type { WebSocket } from "ws";
-import { openTerminal, TerminalStartUnknown, WorkConflict } from "./terminal-e2b.ts";
+import { openTerminal, UnconfirmedPty, WorkConflict } from "./terminal-e2b.ts";
 
 interface Pty {
   idleSeconds: number;
@@ -23,7 +23,7 @@ export function terminalSession(socket: WebSocket, open: TerminalProvider = open
   let opening = false;
   let closing = false;
   let exited = false;
-  let startUnknown = false;
+  let unconfirmed = false;
   const lifetime = new AbortController();
   const { signal } = lifetime;
   let queue = Promise.resolve();
@@ -61,21 +61,18 @@ export function terminalSession(socket: WebSocket, open: TerminalProvider = open
     clearTimeout(renewal);
     if (code) send({ type: "error", code });
     void queue.then(async () => {
-      let confirmed = !startUnknown;
       if (pty && !exited) {
         try {
           await pty.stop();
         } catch {
-          confirmed = exited;
+          unconfirmed = !exited;
         }
       }
-      // "closed" authorizes another writer. Disconnecting the event stream
-      // neither proves process exit nor makes a final snapshot safe.
-      if (!confirmed) send({ type: "error", code: "TERMINAL_STOP_UNKNOWN" });
-      else if (pty && !signal.aborted) await checkpoint(pty);
+      if (!unconfirmed && pty && !signal.aborted) await checkpoint(pty);
       clearTimeout(lease);
       lifetime.abort();
-      if (confirmed) send({ type: "closed" });
+      if (unconfirmed) send({ type: "error", code: "TERMINAL_STOP_UNKNOWN" });
+      else send({ type: "closed" });
       socket.close();
     });
   }
@@ -140,8 +137,8 @@ export function terminalSession(socket: WebSocket, open: TerminalProvider = open
         await processMessage(value);
       })
       .catch((error) => {
-        if (error instanceof TerminalStartUnknown) {
-          startUnknown = true;
+        if (error instanceof UnconfirmedPty) {
+          unconfirmed = true;
           return close();
         }
         close(
