@@ -17,6 +17,7 @@
 | [ADR-011](#adr-011) | 派发未启动回执与写入占用释放 | 已采纳 | 2026-12-26 |
 | [ADR-012](#adr-012) | PostgreSQL 迁移版本与校验 | 已采纳 | 2026-12-26 |
 | [ADR-013](#adr-013) | 统一会话消息和 HTTP 事件的执行入口 | 已采纳 | 2026-12-26 |
+| [ADR-014](#adr-014) | 分离实例选择、执行授权和适配器解析 | 已采纳 | 2026-12-26 |
 
 ## ADR-001
 
@@ -174,6 +175,20 @@
 **取舍**　入口限定为可信调用方提交的文本事件。现有身份与版本绑定足以完成通用 HTTP 触发，暂不引入队列服务、平台专用验签、回调或自动重放。调用方可轮询 Run 或使用现有 SSE。幂等覆盖逻辑提交，不承诺外部工具恰好执行一次。
 
 **验证**　[事件集成测试](../tests/integration/http-events.test.ts) 覆盖并发、版本离线、身份隔离、冲突、同一会话续接及事件回放。操作方式见[接口文档](../docs/http-events.md)。
+
+## ADR-014
+
+### 分离实例选择、执行授权和适配器解析
+
+**已采纳** · 2026-12-26 · Control Plane、Agent Server
+
+**背景**　[ADR-013](#adr-013) 让多个入口共享执行链路。调整负载策略时容易触及授权事务，新增 Harness 也需要修改处理附件和取消的 Runner。
+
+**决策**　[选择函数](../apps/control-plane/src/domain/scheduling.ts)按节点活跃数与数据库预留数的较大值计算容量占比，跳过满载节点，同分保留轮转顺序。数据库事务仍负责锁、预留及截止时间校验。Agent Server 的[注册表](../apps/agent-server/src/harness/registry.ts)按可信配置解析目标和技能，向 Runner 提供执行函数。只有显式空目标使用离线执行器，绑定失效时拒绝执行。
+
+**取舍**　允许单独调整排序或注入执行实现。数据库的并发语义、供应商工具注册与原生恢复格式仍需分别验证。维持已有进程和协议，无需引入动态插件加载。
+
+**验证**　[选择策略](../tests/unit/runtime-selection.test.ts)、[事务竞争](../apps/control-plane/src/infrastructure/postgres/leases.test.ts)、[执行适配器](../tests/unit/harness-boundary.test.ts)及[导入约束](../tests/unit/architecture.test.ts)分别覆盖各层职责。
 
 ## 新增和修订
 

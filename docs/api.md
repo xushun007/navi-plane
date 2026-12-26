@@ -32,6 +32,8 @@ curl -sS "$base/submission" -H "Idempotency-Key: $key"
 | GET /v1/capabilities | 查询当前模型的名称及 ref，配置缺失时 target 为 null |
 | GET / POST /v1/sessions | 列出或创建会话。提交 `{"ref":"<target.ref>"}` 绑定当前模型，省略 ref 使用离线演示 |
 | GET /v1/sessions/:id/runs | 查询历史和当前状态 |
+| POST /v1/events | [认证事件提交与去重](http-events.md)，返回 Run 和 Session ID |
+| GET /v1/runs/:id | 查询当前用户可见的 Run 状态与结果，见[事件回执](http-events.md) |
 | POST /v1/runs | 首条消息，携带 Idempotency-Key。正文和附件格式与会话内提交相同，可选 ref 绑定模型 |
 | GET /v1/submission | 请求头携带 Idempotency-Key，首发省略 sessionId，续发用查询参数 sessionId。返回 id、sessionId 或 null |
 | POST /v1/sessions/:id/runs | 发送 `{"text":"计算 24 × 7"}`，可选 files 数组中每项包含 name 和 Base64 编码的 data，请求头 Idempotency-Key 为 UUID |
