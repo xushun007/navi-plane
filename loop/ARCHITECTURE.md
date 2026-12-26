@@ -6,7 +6,7 @@
 
 ## 当前基线
 
-2026-12-26，基于 main `cc240a8`，评估至 feat/http-event-ingress `89ff214`。V1 保留 Web、Control Plane、Agent Server 三个应用及 PostgreSQL。优先在应用内部明确职责，沿用现有部署方式。依据见 [ADR-001](ADR.md#adr-001)。
+2026-12-26，基于 main `cc240a8`，评估至 feat/http-event-ingress `89ff214`。后续在 `b4b011a` 基线上落实 [ADR-015](ADR.md#adr-015)。V1 保留 Web、Control Plane、Agent Server 三个应用及 PostgreSQL。优先在应用内部明确职责，沿用现有部署方式。依据见 [ADR-001](ADR.md#adr-001)。
 
 | 交互 | 谁负责 | 替换实现时必须保持的行为 |
 | --- | --- | --- |
@@ -73,13 +73,16 @@
 | 模块交互 | [派发客户端](../apps/control-plane/src/modules/runs/agent-client.ts)区分明确拒绝与结果未知。入口重投不能导致执行重放 | `a515d4f` 统一 Web 和事件的准入及回放。来源仅用于展示和去重，Basic 账号具有该用户完整权限，自动化宜用独立账号。见 [ADR-013](ADR.md#adr-013) |
 | 核心模块替换 | 附件提取、取消和执行事件可共享。模型凭据及版本匹配由服务端控制 | `89ff214` 将具体实现选择移到 [Harness 注册表](../apps/agent-server/src/harness/registry.ts)，[Runner](../apps/agent-server/src/execution/runner.ts) 可注入其他适配器。见 [ADR-014](ADR.md#adr-014) |
 
-### 评估当时的优先级
+### 沙箱清理路由复核
+
+[ADR-015](ADR.md#adr-015) 已将[沙箱检查、休眠和销毁](../apps/control-plane/src/modules/sandboxes/lifecycle.ts)与原 Agent 版本分开。原版本离线时，同一提供方配置的节点可接手清理，不能借此唤醒或续聊。旧记录和密钥轮换按[升级说明](../docs/scheduling.md#agent-下线后的沙箱清理)处理。E2B SDK 仍是具体实现，跨提供方替换尚未验证。
+
+### 剩余耦合与优先级
 
 | 优先顺序 | 当前影响 | 下一步与验收条件 |
 | --- | --- | --- |
-| 1. 沙箱生命周期 | [生命周期管理](../apps/control-plane/src/modules/sandboxes/lifecycle.ts)按原执行目标寻找节点。旧版本全部下线后，即使还有具备管理权限的节点，检查和释放也可能无法执行。此项为代码路径推断，尚未在云端复现 | 将资源管理路由与模型版本分开，校验租户、资源归属和提供方权限。模拟下线后，授权节点可清理，越权请求被拒绝，旧会话仍不能改用其他版本执行 |
-| 2. Harness 和 Web 能力 | 工具注册与 MCP 仍直接导入 Claude SDK，追踪依赖 Claude 上下文统计类型。[Web](../apps/web/src/features/chat/targets.ts) 已读取 Harness 名称，但 boundTools 仍推导工具列表，可能与执行端不一致 | 分离工具实现与 SDK 注册，公开实际可用能力。第二种实现需通过同一套流式输出、停止、文件提交测试，并核对界面和实际发给模型的工具 |
-| 3. PostgreSQL | HTTP 和业务模块仍有 13 个生产文件直接导入 PostgreSQL 实现。[Store](../apps/control-plane/src/infrastructure/postgres/store.ts) 承担输入组装、版本管理和状态提交，锁、迁移及通知依赖 PostgreSQL | 先提取只读查询，按用例收窄接口。保留会话锁序和原子发布，验证失租拒写、事务回滚、跨实例订阅和快照回放一致性 |
+| 1. Harness 和 Web 能力 | 工具注册与 MCP 仍直接导入 Claude SDK，追踪依赖 Claude 上下文统计类型。[Web](../apps/web/src/features/chat/targets.ts) 已读取 Harness 名称，但 boundTools 仍推导工具列表，可能与执行端不一致 | 分离工具实现与 SDK 注册，公开实际可用能力。第二种实现需通过同一套流式输出、停止、文件提交测试，并核对界面和实际发给模型的工具 |
+| 2. PostgreSQL | HTTP 和业务模块仍有 13 个生产文件直接导入 PostgreSQL 实现。[Store](../apps/control-plane/src/infrastructure/postgres/store.ts) 承担输入组装、版本管理和状态提交，锁、迁移及通知依赖 PostgreSQL | 先提取只读查询，按用例收窄接口。保留会话锁序和原子发布，验证失租拒写、事务回滚、跨实例订阅和快照回放一致性 |
 
 ### 验证范围
 

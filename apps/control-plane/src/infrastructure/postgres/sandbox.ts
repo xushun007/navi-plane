@@ -85,7 +85,7 @@ export function resource(
       retentionSeconds: defaultSandboxRetentionSeconds,
       activeMs: 0,
     });
-  const { observedAt, pending, ...data } = saved;
+  const { observedAt, pending, sandboxScope, ...data } = saved;
   const activeMs = elapsed(saved, unknown ? observedAt : now);
   // Mainland default compute reference rate. Excludes storage, traffic and discounts.
   const estimatedCny =
@@ -171,7 +171,13 @@ export async function reserveSandbox(
   const expired = now >= saved.lastUsedAt + saved.retentionSeconds * 1000;
   const action =
     manual?.command.action ?? (saved.pending ? "inspect" : expired ? "destroy" : "pause");
-  const request: SandboxRequest = { sessionId, target: selected, id: saved.id, action };
+  const request: SandboxRequest = {
+    sessionId,
+    target: selected,
+    id: saved.id,
+    action,
+    sandboxScope: saved.sandboxScope,
+  };
   return { token, saved, request };
 }
 
@@ -282,7 +288,20 @@ export async function confirmSandbox(
     if (!locked || (!token && locked.sandbox_writer !== expectedWriter)) return;
     const [time] = await tx.execute(sql`SELECT ${clock} AS ms`);
     const now = Number(time.ms);
-    const current = observe(saved, info, now, used || saved.pending?.action === "resume");
+    // A cleanup node can have different defaults. Only actual use refreshes policy.
+    const refreshed = used || saved.pending?.action === "resume";
+    const current = observe(
+      saved,
+      refreshed
+        ? info
+        : {
+            ...info,
+            idleSeconds: saved.idleSeconds,
+            retentionSeconds: saved.retentionSeconds,
+          },
+      now,
+      refreshed,
+    );
     const released = info.state === "released";
     const [row] = await tx.execute(sql`UPDATE sessions s SET ${persist(current)}
       ${released ? sql`,sandbox_writer=NULL` : sql``}

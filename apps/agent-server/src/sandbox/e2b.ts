@@ -6,7 +6,7 @@ import {
 } from "@navi/protocol/internal";
 import type { Sandbox } from "e2b";
 import { storageMetadata } from "./agenticfs.ts";
-import { type E2BConfig, packageEnvironment } from "./config.ts";
+import { type E2BConfig, packageEnvironment, sandboxScope } from "./config.ts";
 import { SandboxFailure } from "./failure.ts";
 import type { Guest } from "./session.ts";
 
@@ -48,6 +48,7 @@ async function inspect(
   const { E2B, SandboxNotFoundError } = await import("e2b");
   const client = new E2B(options(config));
   const policy = {
+    sandboxScope: sandboxScope(config),
     id,
     idleSeconds: config.idleSeconds,
     retentionSeconds: config.retentionSeconds ?? defaultSandboxRetentionSeconds,

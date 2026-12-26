@@ -18,6 +18,7 @@
 | [ADR-012](#adr-012) | PostgreSQL 迁移版本与校验 | 已采纳 | 2026-12-26 |
 | [ADR-013](#adr-013) | 统一会话消息和 HTTP 事件的执行入口 | 已采纳 | 2026-12-26 |
 | [ADR-014](#adr-014) | 分离实例选择、执行授权和适配器解析 | 已采纳 | 2026-12-26 |
+| [ADR-015](#adr-015) | 沙箱清理独立于执行版本 | 已采纳 | 2026-12-26 |
 | [ADR-016](#adr-016) | 分开公开查询、执行输入与写事务 | 已采纳 | 2026-12-26 |
 
 ## ADR-001
@@ -190,6 +191,20 @@
 **取舍**　允许单独调整排序或注入执行实现。数据库的并发语义、供应商工具注册与原生恢复格式仍需分别验证。维持已有进程和协议，无需引入动态插件加载。
 
 **验证**　[选择策略](../tests/unit/runtime-selection.test.ts)、[事务竞争](../apps/control-plane/src/infrastructure/postgres/leases.test.ts)、[执行适配器](../tests/unit/harness-boundary.test.ts)及[导入约束](../tests/unit/architecture.test.ts)分别覆盖各层职责。
+
+## ADR-015
+
+### 沙箱清理独立于执行版本
+
+**已采纳** · 2026-12-26 · M06、FR-11、FR-15
+
+**背景**　模型或工具配置变化会改变执行目标。只查找原目标会使旧实例无人清理。任意选择云节点又可能把其他账号的未找到响应误判为已释放。
+
+**决策**　[Agent Server](../apps/agent-server/src/sandbox/config.ts) 用 E2B 密钥对带版本的提供方、API 地址和域名计算 HMAC。标识仅进入内部探测、沙箱事件、管理请求与数据库绑定。[控制面](../apps/control-plane/src/modules/sandboxes/lifecycle.ts)按该标识路由检查、休眠和销毁，核对回执的标识与实例 ID。节点再次验证配置，操作前检查实例的 naviSession 元数据。原有用户、租户、占用和待核实动作约束继续生效。
+
+**取舍**　标识用于匹配配置，服务间鉴权仍靠 AGENT_TOKEN。唤醒同时要求原目标，其他执行能力不扩权。旧记录需原目标核实，换密钥也会改变管理标识。详见[升级与清理](../docs/scheduling.md#agent-下线后的沙箱清理)。
+
+**验证**　[配置隔离](../tests/unit/sandbox-config.test.ts)、[SDK 归属验证](../tests/unit/e2b-sdk.test.ts)、[隔离库生命周期测试](../tests/integration/sandbox.test.ts)覆盖原版本下线、越权、旧绑定和并发回收。真实云端待验证。
 
 ## ADR-016
 

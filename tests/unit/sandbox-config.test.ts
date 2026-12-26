@@ -200,3 +200,36 @@ it("uses package indexes only when the required hosts are allowed", () => {
     PIP_INDEX_URL: "https://pypi.org/simple",
   });
 });
+
+it("keeps cleanup independent of the model but fences credentials, endpoints and resume", () => {
+  const original = loadRegistry({ ...local, ...cloud });
+  const target = original.capabilities.target;
+  const sandboxScope = original.sandboxScope;
+  if (!target || !sandboxScope) throw Error("Missing cloud binding");
+  expect(JSON.stringify(original.capabilities)).not.toContain(sandboxScope);
+  const request = {
+    sessionId: "owned",
+    id: "guest",
+    target,
+    sandboxScope,
+    action: "destroy" as const,
+  };
+  const replacement = loadRegistry(cloud);
+  expect(replacement.resolve(target)).toBeNull();
+  for (const action of ["inspect", "pause", "destroy"] as const)
+    expect(replacement.resolveSandbox({ ...request, action })).toEqual(parseSandbox(cloud));
+  expect(replacement.resolveSandbox({ ...request, action: "resume" })).toBeUndefined();
+  expect(replacement.resolveSandbox({ ...request, sandboxScope: undefined })).toBeUndefined();
+  expect(original.resolveSandbox({ ...request, sandboxScope: undefined })).toEqual(
+    parseSandbox(cloud),
+  );
+  expect(original.resolveSandbox({ ...request, action: "resume" })).toEqual(parseSandbox(cloud));
+  for (const change of [
+    { SANDBOX_API_KEY: "other" },
+    { SANDBOX_API_URL: "https://other.example" },
+    { SANDBOX_DOMAIN: "other.example" },
+  ]) {
+    const other = loadRegistry({ ...local, ...cloud, ...change });
+    expect(other.resolveSandbox(request)).toBeUndefined();
+  }
+});
