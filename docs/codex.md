@@ -46,12 +46,36 @@ uv run --no-project --python .local/lite/bin/python --env-file .local/litellm.en
 
 [网关配置](../deploy/codex/litellm.yaml)使用别名 navi-codex，关闭配置层的自动重试。LiteLLM 会丢弃上游不支持的参数，本次观察到 prompt_cache_key 被丢弃。切换模型后需要重新验证工具、缓存和推理强度。凭据和请求正文都不应写入调试日志。
 
+## 跨运行时的工作台
+
+在配置了 Codex 的节点上，将以下条目加入现有 `NAVI_AGENTS` 数组。示例需要已安装的 `review-guide` 和在 [MCP 策略](capabilities.md) 中配置的 `checked` 服务。未绑定的技能和工具不会传入模型。
+
+```json
+{
+  "id": "runtime-workspace",
+  "name": "智能工作台",
+  "harness": "codex",
+  "model": "navi-codex",
+  "instructions": "根据用户目标执行任务，依据真实工具结果回答。",
+  "tools": ["bash", "save_file"],
+  "skills": ["review-guide"],
+  "mcp": ["checked"]
+}
+```
+
+在另一个节点使用相同 ID、工具和扩展，修改 `harness` 为 `claude` 并填写该服务的模型名。新建会话选择「智能工作台 → 高级设置」即可选择 Harness。每个节点内同一 ID 只能注册一次。启用云沙箱的节点会将 Bash 绑定到云端 Linux，普通节点使用 just-bash。同时注册两类节点后，可在高级设置里选择沙箱。已有会话固定在原绑定。
+
+- Bash 复用平台的命令策略、检查点、变更记录与 Session 级云资源。不会调用 Codex 宿主 Shell。云端首次执行命令时才创建或连接实例。
+- 外部 MCP 的连接和单次授权由平台管理。Codex 直接收到授权范围内的动态工具定义，使用 `ext__` 别名避开原生保留前缀，审批与审计仍使用服务名和工具名。Claude 可按配置使用 ToolSearch。
+- 两个运行时都支持显式 `/review-guide`、模型按需加载和禁用指定版本。命名 Agent 只使用管理员绑定的 Skills。个人技能包仍限通用助手。
+- 完成时的首段正文耗时从执行实例分配后计起，包含工具调用与审批等待。上游合并推理事件时，界面不会将近零的事件间隔展示成精确思考耗时。
+
 ## 能力与边界
 
 - 每次 Run 使用私有 HOME、CODEX_HOME 和临时线程，检查服务端确认 `isolatedDynamicTools` 后才发送用户输入。仅传递必要的进程环境，不继承登录态、宿主工具、插件、MCP 或 Shell。
 - 同一 Session 复用平台工作区快照和 PostgreSQL 历史。历史最多选取首轮和近期共 16 轮，受 48 KiB 补充历史预算和数据库回答预览长度限制。界面上报实际恢复数量与截断情况。临时线程不保存 Codex 原生 rollout。历史附件不会被自动重发。
 - 支持输入附件、文本增量、思考状态、任务计划事件映射、执行中追加指令和停止。追加时绑定活动 turnId，收到匹配的用户消息完成事件后才标记已应用。停止后不发布候选成果。
-- 普通任务仅提供 save_file。选中项目时改为 list_files、read_file、edit_file，复用平台草稿和用户审核。暂未开放 Bash、云沙箱、个人 Skill、外部 MCP 和原生审批。不能在同一会话跨 Harness 切换。
+- 内置 Codex 保留原文件权限，仅提供 save_file。选中项目时改为 list_files、read_file、edit_file，复用平台草稿和用户审核。原生审批请求默认拒绝。不能在同一会话跨 Harness 切换。
 - Langfuse 按 Run 记录 codex-app-server 观察和工具步骤。终态用量取临时线程累计值，缓存读取从输入中扣除再单列。执行中追加指令可能产生额外上游请求，用量与账单需分别核对。
 
 ## 验证

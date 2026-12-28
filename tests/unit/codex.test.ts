@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { expect, it } from "vitest";
 import { loadRegistry } from "../../apps/agent-server/src/bootstrap/config.ts";
 import { codexTools } from "../../apps/agent-server/src/harness/codex/tools.ts";
+import { openRuntime } from "../../apps/agent-server/src/tools/runtime.ts";
 
 const settings = {
   MODEL_BASE_URL: "https://claude.example/anthropic",
@@ -37,17 +38,27 @@ it("isolates credentials and pins Codex routing independently of Claude", () => 
 });
 it("exposes only draft tools for project edits and rejects unexpected and repeated calls", async () => {
   const projectSource = [{ name: "demo.ts", content: "const x = 1;" }];
-  const tools = codexTools(
+  const signal = new AbortController().signal;
+  const registry = loadRegistry(settings);
+  const target = registry.capabilities.agents[0];
+  const provider = registry.resolve(target);
+  if (!provider) throw Error("Missing provider");
+  const runtime = await openRuntime(
     {
       projectSource,
       sessionId: randomUUID(),
       text: "edit",
-      target: null,
+      target,
       workspaceVersion: null,
       harnessState: null,
     },
-    new AbortController().signal,
+    provider,
+    { cwd: "", checkpoint: async () => randomUUID() },
+    [],
+    signal,
   );
+  await using _scope = { [Symbol.asyncDispose]: runtime.close };
+  const tools = codexTools(runtime, signal);
   expect(tools.specs.map((s) => s.name)).toEqual(["list_files", "read_file", "edit_file"]);
   const call = {
     callId: "a",

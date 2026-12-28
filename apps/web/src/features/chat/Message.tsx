@@ -85,6 +85,13 @@ export const Message = memo(function Message({
             {run.status === "SUCCEEDED" && <CheckCircle2 size={13} />}
             {labels[run.status]}
             {run.finished !== null && ` · ${((run.finished - run.started) / 1000).toFixed(2)} s`}
+            {run.context?.firstOutputMs != null && (
+              <span title="从分配执行实例到收到首段正文，包含工具执行和用户确认等待时间">
+                {" "}
+                · 首段正文 {(run.context.firstOutputMs / 1000).toFixed(1)} 秒
+              </span>
+            )}
+            {run.steps.length > 0 && <span> · {run.steps.length} 个执行步骤</span>}
             {!run.usage && <ModelProgress run={run} />}
           </small>
         )}

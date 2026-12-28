@@ -27,7 +27,8 @@ NAVI_AGENTS='[{"id":"editor","name":"文字编辑","description":"润色草稿�
 | --- | --- |
 | `id` | 同一实例内唯一，1–64 位，以英文字母或数字开头，后续允许字母、数字、点、下划线和连字符 |
 | `name` / `description` | 公开显示名和可选说明，分别最多 64 和 240 字符 |
-| `model` | 该模型服务支持的模型名，1–128 字符。只有与 `MODEL_NAME` 一致时才沿用 `MODEL_PRICING` |
+| `harness` | 可选 `claude`（默认）或 `codex`。分别使用 `MODEL_*` 和 [`NAVI_CODEX_*`](codex.md) 连接配置 |
+| `model` | 服务支持的模型名，1–128 字符。与对应连接的模型名一致时沿用该连接的计价配置 |
 | `instructions` | 受信任的系统指令，1–16000 字符，在基础规则之后提供给模型 |
 | `tools` | 默认 `[]`。按需组合 `save_file` 和 `bash`，禁止重复。各模式都能读取上传附件 |
 | `skills` / `mcp` | 可选的技能名和 MCP 服务名数组。见 [配置与验证](capabilities.md) |

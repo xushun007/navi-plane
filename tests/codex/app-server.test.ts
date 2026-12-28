@@ -7,6 +7,8 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, it, vi } from "vitest";
 import { loadRegistry } from "../../apps/agent-server/src/bootstrap/config.ts";
+import { exampleServer } from "../../apps/agent-server/src/examples/mcp.ts";
+import { decide } from "../../apps/agent-server/src/execution/approvals.ts";
 import { execute } from "../../apps/agent-server/src/execution/runner.ts";
 import { SteeringInbox } from "../../apps/agent-server/src/execution/steering.ts";
 import { type AgentEvent, agentEvent } from "../../packages/protocol/src/internal.ts";
@@ -36,6 +38,7 @@ it("bridges Codex to Anthropic through LiteLLM with scoped tools, history, steer
     undefined,
     "save_file",
   );
+  const mcp = exampleServer();
   const paths: string[] = [];
   const keys: unknown[] = [];
   server.prependListener("request", (req) => {
@@ -158,6 +161,83 @@ it("bridges Codex to Anthropic through LiteLLM with scoped tools, history, steer
     expect(history.at(-1)?.type).toBe("done");
     expect(requests[initial]).toContain("marker-42");
     expect(requests[initial]).toContain(correction.text);
+    const baseline = requests.length;
+    expect(baseline).toBe(initial + 1);
+    const url = `http://127.0.0.1:${await listen(mcp)}/mcp`;
+    vi.stubEnv(
+      "NAVI_MCP_SERVERS",
+      JSON.stringify([{ name: "sample", url, tools: ["lookup"], requireApproval: ["lookup"] }]),
+    );
+    vi.stubEnv(
+      "NAVI_AGENTS",
+      JSON.stringify([
+        {
+          id: "workspace",
+          harness: "codex",
+          name: "Workspace",
+          model: "navi-codex",
+          instructions: "Follow user requests.",
+          tools: ["bash", "save_file"],
+          skills: ["review-guide"],
+          mcp: ["sample"],
+        },
+      ]),
+    );
+    const workspace = loadRegistry().capabilities.agents.find((a) => a.agent.id === "workspace");
+    if (!workspace) throw new Error("Missing workspace");
+    for (const approve of [true, false]) {
+      const runId = randomUUID();
+      const trace: AgentEvent[] = [];
+      const offset = requests.length;
+      for await (const event of execute(
+        { ...input, sessionId: randomUUID(), runId, target: workspace, text: "runtime-regression" },
+        controller,
+      )) {
+        trace.push(agentEvent.parse(event));
+        if (event.type === "step" && event.step.approval?.status === "pending") {
+          expect(decide(runId, event.step.id, approve)).toBe(true);
+        }
+      }
+      expect(trace).toContainEqual(
+        expect.objectContaining({
+          type: "step",
+          step: expect.objectContaining({ tool: "skill", name: "review-guide", status: "success" }),
+        }),
+      );
+      expect(trace).toContainEqual(
+        expect.objectContaining({
+          type: "step",
+          workCheckpoint: expect.any(String),
+          step: expect.objectContaining({ tool: "bash", exitCode: 0, changesTotal: 1 }),
+        }),
+      );
+      expect(trace).toContainEqual(
+        expect.objectContaining({
+          type: "step",
+          step: expect.objectContaining({
+            tool: "mcp",
+            name: "sample.lookup",
+            status: approve ? "success" : "failed",
+          }),
+        }),
+      );
+      expect(requests.slice(offset).join("").includes("Navi Plane coordinates")).toBe(approve);
+      expect(trace.find((e) => e.type === "done")?.artifacts).toEqual([
+        { name: "report.md", content: "hello\n" },
+      ]);
+    }
+    const disabledSkills = workspace.agent.skills?.map((s) => s.version);
+    const disabled: AgentEvent[] = [];
+    for await (const event of execute(
+      { ...input, sessionId: randomUUID(), target: workspace, disabledSkills, text: "No tools" },
+      controller,
+    ))
+      disabled.push(event);
+    expect(disabled.at(-1)?.type).toBe("done");
+    expect(requests.at(-1)).not.toContain("review-guide");
+    expect(
+      JSON.parse(requests.at(-1) ?? "{}").tools.map((t: { name: string }) => t.name),
+    ).not.toContain("Skill");
     mode = "cancel";
     const cancelled: AgentEvent[] = [];
     try {
@@ -168,9 +248,9 @@ it("bridges Codex to Anthropic through LiteLLM with scoped tools, history, steer
     expect(controller.signal.aborted).toBe(true);
     expect(cancelled.some((e) => e.type === "done")).toBe(false);
     expect(await readdir(join(data, sessionId, "attempts"))).toEqual([]);
-    expect(paths).toEqual(Array(initial + 2).fill("/anthropic/v1/messages"));
-    expect(keys).toEqual(Array(initial + 2).fill("upstream-only"));
-    for (const raw of requests) {
+    expect(paths).toEqual(Array(requests.length).fill("/anthropic/v1/messages"));
+    expect(keys).toEqual(Array(requests.length).fill("upstream-only"));
+    for (const raw of [...requests.slice(0, baseline), ...requests.slice(-1)]) {
       expect(JSON.parse(raw).tools.map((t: { name: string }) => t.name)).toEqual(["save_file"]);
       expect(raw.includes(key)).toBe(false);
     }
@@ -183,6 +263,8 @@ it("bridges Codex to Anthropic through LiteLLM with scoped tools, history, steer
     const timer = setTimeout(() => child.kill("SIGKILL"), 3000);
     await closed;
     clearTimeout(timer);
+    mcp.closeAllConnections();
+    await mcp[Symbol.asyncDispose]();
     server.closeAllConnections();
     await server[Symbol.asyncDispose]();
     await rm(root, { recursive: true, force: true });

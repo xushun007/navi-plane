@@ -177,6 +177,7 @@ function defaultGrant(raw?: string) {
 
 const definition = agentProfile
   .extend({
+    harness: z.enum(["claude", "codex"]).optional(),
     model: z.string().trim().min(1).max(128),
     instructions: z.string().trim().min(1).max(16000),
     description: agentProfile.shape.description.default(""),
@@ -222,25 +223,10 @@ export function loadRegistry(env: NodeJS.ProcessEnv = environment()) {
   const providers = new Map<string, Provider>();
   if (active && target) providers.set(target.ref, active);
   if (legacy && provider) providers.set(legacy.ref, provider);
-  for (const agent of definitions(env.NAVI_AGENTS)) {
-    const selected = parseProvider({ ...env, MODEL_NAME: agent.model });
-    if (!selected) throw new Error("NAVI_AGENTS requires a valid model endpoint and credential");
-    if (agent.model !== provider?.model) selected.pricing = undefined;
-    if (agent.tools.includes("bash")) selected.cloud = cloud;
-    const { skills, mcp, ...base } = agent;
-    const bindings = bind({ skills, mcp });
-    const declared = { ...base, ...profiles(bindings) };
-    const policy = binding(["agent-v1", selected.baseURL, declared], selected.cloud);
-    agents.push({
-      harness: defaultHarness,
-      model: agent.model,
-      ...policy,
-      agent: agentProfile.parse(declared),
-    });
-    providers.set(policy.ref, { ...selected, agent, githubSessions, ...bindings });
-  }
+  const configured = definitions(env.NAVI_AGENTS);
+  let codex: Provider | null = null;
   if (env.NAVI_CODEX_MODEL || env.NAVI_CODEX_BASE_URL || env.NAVI_CODEX_API_KEY) {
-    const codex = parseProvider({
+    codex = parseProvider({
       MODEL_NAME: env.NAVI_CODEX_MODEL,
       MODEL_BASE_URL: env.NAVI_CODEX_BASE_URL,
       MODEL_API_KEY: env.NAVI_CODEX_API_KEY,
@@ -251,23 +237,53 @@ export function loadRegistry(env: NodeJS.ProcessEnv = environment()) {
       !codex ||
       codex.effort === "max" ||
       !new URL(codex.baseURL).pathname.endsWith("/v1") ||
-      agents.some((a) => a.agent.id === "codex")
+      configured.some((a) => a.id === "codex")
     ) {
       throw new Error("Invalid NAVI_CODEX configuration or duplicate agent id");
     }
+  }
+  for (const agent of configured) {
+    const useCodex = agent.harness === "codex";
+    const selected = useCodex
+      ? codex && { ...codex, model: agent.model }
+      : parseProvider({ ...env, MODEL_NAME: agent.model });
+    if (!selected) throw new Error("NAVI_AGENTS requires a valid model endpoint and credential");
+    if (agent.model !== (useCodex ? codex : provider)?.model) selected.pricing = undefined;
+    if (agent.tools.includes("bash")) selected.cloud = cloud;
+    const { skills, mcp, harness, ...base } = agent;
+    const bindings = bind({ skills, mcp });
+    const declared = { ...base, ...profiles(bindings) };
+    const policy = binding(
+      useCodex
+        ? ["agent-codex-v1", selected.baseURL, selected.effort, declared]
+        : ["agent-v1", selected.baseURL, declared],
+      selected.cloud,
+    );
+    agents.push({
+      harness: harness === "codex" ? codexHarness : defaultHarness,
+      model: agent.model,
+      ...policy,
+      agent: agentProfile.parse(declared),
+    });
+    providers.set(policy.ref, { ...selected, agent, githubSessions, ...bindings });
+  }
+  if (codex) {
     const policy = binding(["codex-isolated-v1", codex.model, codex.baseURL, codex.effort]);
+    const agent: z.infer<typeof definition> = {
+      model: codex.model,
+      instructions: "",
+      id: "codex",
+      name: "Codex",
+      description: "隔离工具 · 数据库历史恢复 · 文件生成与项目修改提案",
+      tools: ["save_file"],
+    };
     agents.push({
       harness: codexHarness,
       model: codex.model,
       ...policy,
-      agent: {
-        id: "codex",
-        name: "Codex",
-        description: "隔离工具 · 数据库历史恢复 · 文件生成与项目修改提案",
-        tools: ["save_file"],
-      },
+      agent: agentProfile.parse(agent),
     });
-    providers.set(policy.ref, codex);
+    providers.set(policy.ref, { ...codex, agent });
   }
   function resolve(requested: NonNullable<Target>) {
     const active = providers.get(requested.ref);

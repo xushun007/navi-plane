@@ -86,10 +86,22 @@ export function messagesFixture(
                 { id: "toolu_mcp", name: "mcp__sample__lookup", input: { term: "Navi" } },
               ].find((tool) => !raw.includes(tool.id))
             : undefined;
+    const runtimeCall = raw.includes("runtime-regression")
+      ? [
+          { id: "toolu_skill", name: "Skill", input: { skill: "review-guide" } },
+          { id: "toolu_bash", name: "bash", input: { command: "echo hello > /work/report.md" } },
+          { id: "toolu_mcp", name: "ext__sample__lookup", input: { term: "Navi" } },
+          {
+            id: "toolu_save",
+            name: "save_file",
+            input: { name: "report.md", sourcePath: "/work/report.md" },
+          },
+        ].find((t) => !raw.includes(t.id))
+      : undefined;
     const scripted =
       withBash && planCall?.id === "toolu_plan_done"
         ? undefined
-        : (planCall ?? projectCall ?? capabilityCall);
+        : (planCall ?? projectCall ?? capabilityCall ?? runtimeCall);
     const revising = raw.includes("html-revision-request");
     const shell =
       !raw.includes("restore-file-request") &&

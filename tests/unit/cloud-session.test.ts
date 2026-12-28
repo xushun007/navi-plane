@@ -2,9 +2,13 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
+import { loadRegistry } from "../../apps/agent-server/src/bootstrap/config.ts";
+import { codexTools } from "../../apps/agent-server/src/harness/codex/tools.ts";
+import * as e2b from "../../apps/agent-server/src/sandbox/e2b.ts";
 import { cloudSession, type Guest } from "../../apps/agent-server/src/sandbox/session.ts";
 import { captureCommand, restoreCommand } from "../../apps/agent-server/src/sandbox/transfer.ts";
 import { bashSession } from "../../apps/agent-server/src/tools/bash/bash.ts";
+import { openRuntime } from "../../apps/agent-server/src/tools/runtime.ts";
 import { readWorkFile } from "../../apps/agent-server/src/workspace/work-file.ts";
 
 function deferred<T>() {
@@ -249,5 +253,93 @@ it("blocks publication and retries after losing the first shared mount response"
     expect(create).toHaveBeenCalledTimes(1);
   } finally {
     await session.close();
+  }
+});
+
+it("binds Codex Bash to the scoped cloud guest and checkpoints through the shared runtime", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "navi-codex-cloud-"));
+  const { guest, controller } = fixture();
+  const agent = {
+    id: "dev",
+    name: "Dev",
+    harness: "codex",
+    model: "test",
+    instructions: "Help.",
+    tools: ["bash"],
+    skills: ["review-guide"],
+  };
+  const settings = {
+    NAVI_CODEX_MODEL: "test",
+    NAVI_CODEX_BASE_URL: "https://model.example/v1",
+    NAVI_CODEX_API_KEY: "test",
+    NAVI_AGENTS: JSON.stringify([agent]),
+  };
+  const registry = loadRegistry({
+    ...settings,
+    SANDBOX_PROVIDER: "e2b",
+    SANDBOX_API_KEY: "fake",
+    SANDBOX_API_URL: "https://api.agent.example",
+    SANDBOX_DOMAIN: "agent.example",
+  });
+  const target = registry.capabilities.agents[0];
+  const provider = registry.resolve(target);
+  if (!provider?.cloud) throw Error("Missing cloud");
+  expect(loadRegistry(settings).resolve(target)).toBeNull();
+  expect(registry.resolve({ ...target, harness: "Claude Agent SDK" })).toBeNull();
+  expect(() => loadRegistry({ ...settings, NAVI_CODEX_API_KEY: "" })).toThrow();
+  const sessionId = crypto.randomUUID();
+  const info = {
+    id: "sbx-existing",
+    sandboxScope: registry.sandboxScope,
+    state: "running" as const,
+    idleSeconds: 1800,
+    retentionSeconds: 604800,
+  };
+  const create = vi.spyOn(e2b, "createE2B").mockResolvedValue({ ...guest, info, reused: true });
+  const checkpoint = vi.fn(async () => crypto.randomUUID());
+  try {
+    const runtime = await openRuntime(
+      {
+        target,
+        sessionId,
+        sandboxId: info.id,
+        sandboxScope: registry.sandboxScope,
+        workspaceVersion: null,
+        harnessState: null,
+        text: "/review-guide inspect",
+      },
+      provider,
+      { cwd, checkpoint },
+      [],
+      controller.signal,
+    );
+    try {
+      expect(runtime.selected?.profile.name).toBe("review-guide");
+      const tools = codexTools(runtime, controller.signal);
+      expect(tools.specs.map((t) => t.name)).toEqual(["bash", "Skill"]);
+      expect(create).not.toHaveBeenCalled();
+      const events = [];
+      for await (const event of tools.invoke(
+        { tool: "bash", callId: "one", arguments: { command: "pwd" } },
+        () => {},
+      ))
+        events.push(event);
+      expect(create).toHaveBeenCalledWith(
+        provider.cloud,
+        expect.objectContaining({ sessionId, id: info.id }),
+      );
+      expect(events).toContainEqual({ type: "sandbox", sandbox: info });
+      expect(events.at(-1)).toMatchObject({
+        type: "step",
+        step: { tool: "bash", command: "pwd", status: "success" },
+      });
+      expect(checkpoint).toHaveBeenCalledTimes(1);
+      expect(await readWorkFile(cwd, "a.txt")).toBe("42");
+    } finally {
+      await runtime.close();
+    }
+  } finally {
+    create.mockRestore();
+    await rm(cwd, { recursive: true, force: true });
   }
 });

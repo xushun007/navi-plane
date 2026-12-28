@@ -20,7 +20,9 @@ export function Reasoning({ text }: ReasoningMessagePartProps) {
   const label = active
     ? "正在思考"
     : duration != null
-      ? `已思考 ${(duration / 1000).toFixed(1)} 秒`
+      ? duration < 50
+        ? "已思考（用时未知）"
+        : `已思考 ${(duration / 1000).toFixed(1)} 秒`
       : run?.status === "SUCCEEDED"
         ? "已思考"
         : "思考已中断";

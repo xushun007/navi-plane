@@ -32,12 +32,6 @@ export const resolveHarness: ResolveHarness = (input) => {
     (!selected.cloud || !input.sandboxScope || input.sandboxScope !== registry.sandboxScope)
   )
     return;
-  if (input.target.harness === codexHarness) {
-    if (input.personalSkill || input.sandboxId || input.harnessState || input.workCheckpoint)
-      return;
-    return (context) => codex(input, selected, context);
-  }
-  if ((input.target.harness ?? defaultHarness) !== defaultHarness) return;
   const disabled = new Set(input.disabledSkills);
   const provider =
     selected.skills && disabled.size
@@ -46,6 +40,11 @@ export const resolveHarness: ResolveHarness = (input) => {
           skills: selected.skills.filter((skill) => !disabled.has(skill.profile.version)),
         }
       : selected;
+  if (input.target.harness === codexHarness) {
+    if (input.personalSkill || input.harnessState) return;
+    return (context) => codex(input, provider, context);
+  }
+  if ((input.target.harness ?? defaultHarness) !== defaultHarness) return;
   return ({ controller, documents, observer, steering }) =>
     claude(input, controller, provider, documents, observer, steering);
 };

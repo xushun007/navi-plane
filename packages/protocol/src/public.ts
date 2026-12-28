@@ -210,6 +210,7 @@ export const traceRef = z.object({
 export const traceLink = z.object({ url: z.url({ protocol: /^https?$/ }) });
 // Only counts and the recovery method can leave the Agent. No prompt or SDK path.
 export const contextReport = z.strictObject({
+  firstOutputMs: count.optional(),
   source: z.enum(["new", "sdk", "sdk+postgres", "postgres"]),
   priorTurns: count,
   missingTurns: count,

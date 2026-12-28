@@ -1,4 +1,4 @@
-import { bodyLimit, type Step } from "@navi/protocol/public";
+import { bodyLimit, type ContextReport, type Step } from "@navi/protocol/public";
 import type { FastifyBaseLogger } from "fastify";
 import {
   append,
@@ -74,6 +74,7 @@ export async function execute(lease: Lease, logger: FastifyBaseLogger) {
     log.info("run.dispatched");
     stage = "connect";
     deadlines = watchExecution(controller);
+    const dispatchedAt = performance.now();
     const response = await startExecution(node, input, controller.signal);
     if (response.type === "not_started") {
       log.info({ reason: response.reason }, "agent.not_started");
@@ -86,9 +87,20 @@ export async function execute(lease: Lease, logger: FastifyBaseLogger) {
     const steps = new Map<string, Step>();
     let currentItem: string | undefined;
     let hasAnswer = false;
+    let context: ContextReport | undefined;
+    let firstOutputMs: number | undefined;
+    async function recordContext(report: ContextReport) {
+      // Measure at the control plane. Later usage and compaction reports must retain this value.
+      context = { ...report, firstOutputMs };
+      return updateContext(lease, context);
+    }
     for await (const event of response.events) {
       deadlines.onEvent();
       if (event.type === "delta" || event.type === "thinking.delta") {
+        if (event.type === "delta" && firstOutputMs === undefined && event.text) {
+          firstOutputMs = Math.round(performance.now() - dispatchedAt);
+          if (context && !(await recordContext(context))) return;
+        }
         await deltas.feed(event.type, event.text);
         if (event.type === "delta") hasAnswer = true;
         continue;
@@ -117,7 +129,7 @@ export async function execute(lease: Lease, logger: FastifyBaseLogger) {
         continue;
       }
       if (event.type === "context") {
-        if (!(await updateContext(lease, event.context))) return;
+        if (!(await recordContext(event.context))) return;
         continue;
       }
       if (event.type === "trace") {
