@@ -12,7 +12,10 @@ services:
       timeout: 3s
       retries: 20
   agent: &agent
-    build: .
+    build:
+      context: .
+      args:
+        NAVI_INSTALL_CODEX: ${NAVI_INSTALL_CODEX:-false}
     init: true
     working_dir: /app/apps/agent-server
     command: ["node", "--import", "tsx", "src/index.ts"]
@@ -27,6 +30,11 @@ services:
       LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
       LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
       LANGFUSE_CAPTURE_CONTENT: ${LANGFUSE_CAPTURE_CONTENT:-}
+      NAVI_CODEX_MODEL: ${NAVI_CODEX_MODEL:-}
+      NAVI_CODEX_BASE_URL: ${NAVI_CODEX_BASE_URL:-}
+      NAVI_CODEX_API_KEY: ${NAVI_CODEX_API_KEY:-}
+      NAVI_CODEX_EFFORT: ${NAVI_CODEX_EFFORT:-}
+      NAVI_CODEX_PRICING: ${NAVI_CODEX_PRICING:-}
       NAVI_AGENTS: ${NAVI_AGENTS:-}
       NAVI_DEFAULT_CAPABILITIES: ${NAVI_DEFAULT_CAPABILITIES:-}
       NAVI_SKILLS_DIR: ${NAVI_SKILLS_DIR:-}

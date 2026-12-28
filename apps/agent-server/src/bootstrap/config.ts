@@ -14,7 +14,7 @@ import {
 import { z } from "zod";
 import { type McpBinding, mcpDefinitions } from "../capabilities/mcp.ts";
 import { type SkillBinding, skillLoader } from "../capabilities/skills.ts";
-import { rates } from "../harness/claude/usage.ts";
+import { rates } from "../harness/usage.ts";
 import {
   type E2BConfig,
   parseSandbox,
@@ -22,6 +22,7 @@ import {
   sandboxScope,
 } from "../sandbox/config.ts";
 
+export const codexHarness = "Codex App Server";
 const reasoningEffort = z.enum(["low", "medium", "high", "xhigh", "max"]);
 
 export interface Provider {
@@ -82,6 +83,14 @@ function environment(): NodeJS.ProcessEnv {
       for (const key of Object.keys(combined))
         if (key.startsWith("NAVI_MCP_")) delete combined[key];
       Object.assign(combined, Object.fromEntries(overrides));
+    }
+    const codexOverrides = Object.entries(process.env).filter(
+      ([key]) => key.startsWith("NAVI_CODEX_") && key !== "NAVI_CODEX_BIN",
+    );
+    if (codexOverrides.length) {
+      for (const key of Object.keys(combined))
+        if (key.startsWith("NAVI_CODEX_")) delete combined[key];
+      Object.assign(combined, Object.fromEntries(codexOverrides));
     }
     return {
       ...combined,
@@ -229,6 +238,36 @@ export function loadRegistry(env: NodeJS.ProcessEnv = environment()) {
       agent: agentProfile.parse(declared),
     });
     providers.set(policy.ref, { ...selected, agent, githubSessions, ...bindings });
+  }
+  if (env.NAVI_CODEX_MODEL || env.NAVI_CODEX_BASE_URL || env.NAVI_CODEX_API_KEY) {
+    const codex = parseProvider({
+      MODEL_NAME: env.NAVI_CODEX_MODEL,
+      MODEL_BASE_URL: env.NAVI_CODEX_BASE_URL,
+      MODEL_API_KEY: env.NAVI_CODEX_API_KEY,
+      MODEL_REASONING_EFFORT: env.NAVI_CODEX_EFFORT,
+      MODEL_PRICING: env.NAVI_CODEX_PRICING,
+    });
+    if (
+      !codex ||
+      codex.effort === "max" ||
+      !new URL(codex.baseURL).pathname.endsWith("/v1") ||
+      agents.some((a) => a.agent.id === "codex")
+    ) {
+      throw new Error("Invalid NAVI_CODEX configuration or duplicate agent id");
+    }
+    const policy = binding(["codex-isolated-v1", codex.model, codex.baseURL, codex.effort]);
+    agents.push({
+      harness: codexHarness,
+      model: codex.model,
+      ...policy,
+      agent: {
+        id: "codex",
+        name: "Codex",
+        description: "隔离工具 · 数据库历史恢复 · 文件生成与项目修改提案",
+        tools: ["save_file"],
+      },
+    });
+    providers.set(policy.ref, codex);
   }
   function resolve(requested: NonNullable<Target>) {
     const active = providers.get(requested.ref);

@@ -1,6 +1,6 @@
 # Agent 注册与版本绑定
 
-[文档导航](README.md) · [模型配置](models.md) · [多实例调度](scheduling.md)
+[文档导航](README.md) · [模型配置](models.md) · [多实例调度](scheduling.md) · [Codex App Server](codex.md)
 
 ## 注册与使用
 

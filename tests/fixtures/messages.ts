@@ -2,6 +2,7 @@ import { createServer } from "node:http";
 export function messagesFixture(
   beforeReply?: (index: number) => Promise<void>,
   cache?: { cache_read_input_tokens: number; cache_creation_input_tokens: number },
+  saveTool = "mcp__navi__save_file",
 ) {
   const requests: string[] = [];
   const server = createServer(async (req, res) => {
@@ -105,11 +106,7 @@ export function messagesFixture(
           type: "tool_use",
           name:
             scripted?.name ??
-            (review
-              ? "mcp__history__review_run"
-              : shell
-                ? "mcp__shell__bash"
-                : "mcp__navi__save_file"),
+            (review ? "mcp__history__review_run" : shell ? "mcp__shell__bash" : saveTool),
           id: toolId,
           input: {},
         },

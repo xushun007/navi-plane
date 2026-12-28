@@ -16,13 +16,14 @@ import { serviceLogger } from "@navi/protocol/logging";
 import { approvalDecision, bodyLimit, mcpCheck, steerInput, traceRef } from "@navi/protocol/public";
 import Fastify from "fastify";
 import { z } from "zod";
-import { loadRegistry } from "./bootstrap/config.ts";
+import { codexHarness, loadRegistry } from "./bootstrap/config.ts";
 import { registerSkillSource } from "./capabilities/github.ts";
 import { probeMcp } from "./capabilities/mcp.ts";
 import { decide } from "./execution/approvals.ts";
 import { installDrain } from "./execution/drain.ts";
 import { execute } from "./execution/runner.ts";
 import { SteeringInbox } from "./execution/steering.ts";
+import { checkCodex } from "./harness/codex/server.ts";
 import { initTracing } from "./observability/tracing.ts";
 import { manageE2B } from "./sandbox/e2b.ts";
 import { lookupPreview, previewSocket } from "./sandbox/preview.ts";
@@ -30,7 +31,8 @@ import { manageService } from "./sandbox/services.ts";
 import { terminalSession } from "./sandbox/terminal.ts";
 import { workspaceHandler } from "./workspace/api.ts";
 
-loadRegistry(); // Validate trusted definitions before accepting traffic.
+// Validate the experimental isolation contract before advertising the adapter.
+if (loadRegistry().capabilities.agents.some((a) => a.harness === codexHarness)) await checkCodex();
 const runtimeId = randomUUID();
 const capacity = z.coerce
   .number()

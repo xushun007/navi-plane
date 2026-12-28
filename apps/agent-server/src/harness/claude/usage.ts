@@ -1,59 +1,11 @@
-import { z } from "zod";
+import { type Counts, completedCounts, type rates, summarize } from "../usage.ts";
 
-const pricing = z.object({
-  currency: z.enum(["USD", "CNY"]),
-  input: z.number().nonnegative(),
-  output: z.number().nonnegative(),
-  read: z.number().nonnegative().optional(),
-  write: z.number().nonnegative().optional(),
-});
-let warnedAboutPricing = false;
-export function rates(value?: string) {
-  if (!value) return;
-  try {
-    return pricing.parse(JSON.parse(value));
-  } catch {
-    // Registry reloads on capability probes and requests. Never log raw configuration.
-    if (!warnedAboutPricing) {
-      console.warn("Invalid MODEL_PRICING. Cost estimation disabled.");
-      warnedAboutPricing = true;
-    }
-    return undefined;
-  }
-}
-const tokens = z.number().int().nonnegative();
-const completedCounts = z.object({
-  input_tokens: tokens,
-  output_tokens: tokens,
-  cache_read_input_tokens: tokens.nullish(),
-  cache_creation_input_tokens: tokens.nullish(),
-});
+export { rates, summarize } from "../usage.ts";
 
-type Counts = z.infer<typeof completedCounts>;
 type Delta = Omit<Counts, "input_tokens"> & { input_tokens?: number | null };
-
-export function summarize(counts: Counts, price?: z.infer<typeof pricing>) {
-  const { input_tokens: input, output_tokens: output } = counts;
-  const read = counts.cache_read_input_tokens ?? 0;
-  const write = counts.cache_creation_input_tokens ?? 0;
-  const cost =
-    price && (!read || price.read != null) && (!write || price.write != null)
-      ? {
-          currency: price.currency,
-          amount:
-            (input * price.input +
-              output * price.output +
-              read * (price.read ?? 0) +
-              write * (price.write ?? 0)) /
-            1e6,
-        }
-      : null;
-  return { input, output, read, write, cost };
-}
-
 // Deltas are cumulative within one message. Only commit complete, metered messages;
 // the SDK result remains authoritative for final run usage.
-export function modelUsage(price?: z.infer<typeof pricing>) {
+export function modelUsage(price?: ReturnType<typeof rates>) {
   const seen = new Set<string>();
   let totals = { calls: 0, input: 0, output: 0, read: 0, write: 0, limitHits: 0 };
   let current: { id: string; start?: Counts; final?: Counts; limited: boolean } | undefined;

@@ -1,0 +1,14 @@
+model_list:
+  - model_name: navi-codex
+    litellm_params:
+      model: os.environ/NAVI_LITELLM_MODEL
+      api_base: os.environ/NAVI_LITELLM_BASE_URL
+      api_key: os.environ/NAVI_LITELLM_API_KEY
+      num_retries: 0
+litellm_settings:
+  drop_params: true
+  telemetry: false
+  num_retries: 0
+  turn_off_message_logging: true
+general_settings:
+  master_key: os.environ/NAVI_LITELLM_MASTER_KEY

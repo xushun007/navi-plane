@@ -13,7 +13,8 @@ import type { AgentEvent, Execution } from "@navi/protocol/internal";
 import type { Usage } from "@navi/protocol/public";
 import { TracerProvider } from "@opentelemetry/sdk-trace";
 
-import type { ContextStats } from "../harness/claude/context.ts";
+import { codexHarness } from "../bootstrap/config.ts";
+import type { ContextStats } from "../harness/context.ts";
 
 function config() {
   const keys = ["LANGFUSE_BASE_URL", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY"];
@@ -138,7 +139,7 @@ function startRun(input: Execution, capture: boolean, log: TraceLogger) {
         thinking = "";
         calls++;
         generation = root.startObservation(
-          "claude-agent-sdk",
+          input.target?.harness === codexHarness ? "codex-app-server" : "claude-agent-sdk",
           {
             model,
             metadata: { ...metadata, call: calls },

@@ -1,9 +1,10 @@
 import type { AgentEvent, Execution } from "@navi/protocol/internal";
-import type { SteerInput } from "@navi/protocol/public";
+import { defaultHarness, type SteerInput } from "@navi/protocol/public";
 import type { DocumentPart } from "../attachments/extract.ts";
-import { loadRegistry } from "../bootstrap/config.ts";
+import { codexHarness, loadRegistry } from "../bootstrap/config.ts";
 import type { ModelObserver } from "../observability/tracing.ts";
 import { claude } from "./claude/claude.ts";
+import { codex } from "./codex/codex.ts";
 import { fake } from "./fake/fake.ts";
 
 export interface HarnessContext {
@@ -31,6 +32,12 @@ export const resolveHarness: ResolveHarness = (input) => {
     (!selected.cloud || !input.sandboxScope || input.sandboxScope !== registry.sandboxScope)
   )
     return;
+  if (input.target.harness === codexHarness) {
+    if (input.personalSkill || input.sandboxId || input.harnessState || input.workCheckpoint)
+      return;
+    return (context) => codex(input, selected, context);
+  }
+  if ((input.target.harness ?? defaultHarness) !== defaultHarness) return;
   const disabled = new Set(input.disabledSkills);
   const provider =
     selected.skills && disabled.size
