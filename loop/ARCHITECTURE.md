@@ -6,7 +6,7 @@
 
 ## 当前基线
 
-2026-12-26，基于 main `cc240a8`，评估至 feat/http-event-ingress `89ff214`。后续在 `b4b011a` 基线上落实 [ADR-015](ADR.md#adr-015)。V1 保留 Web、Control Plane、Agent Server 三个应用及 PostgreSQL。优先在应用内部明确职责，沿用现有部署方式。依据见 [ADR-001](ADR.md#adr-001)。
+2026-12-26，基于 main `f216a97`，详见 [ARCH-008](#arch-008)。V1 保留 Web、Control Plane、Agent Server 和 PostgreSQL。下一步先验证跨实例恢复和存储边界，再用真实需求决定替换哪个实现。历史判断以各节注明的基线为准。
 
 | 交互 | 谁负责 | 替换实现时必须保持的行为 |
 | --- | --- | --- |
@@ -129,6 +129,37 @@ Lint、类型检查、构建、231 项单测、54 项隔离 PostgreSQL 集成测
 | P1 按需 | [Agent 配置](../apps/agent-server/src/bootstrap/config.ts)包含环境策略，[Claude 适配器](../apps/agent-server/src/harness/claude/claude.ts)仍负责工作区、沙箱与工具组装 | 用真实项目或第二种实现确认 Environment、Sandbox Provider 和 Harness 的公共边界。以授权、取消、文件发布和恢复契约测试证明可替换性 |
 
 保持 TypeScript、PostgreSQL 和现有三应用部署。仅在真实任务暴露等待、恢复或容量瓶颈后评估更细粒度调度、Temporal 或外部队列。具体顺序见[路线图](ROADMAP.md)。
+
+<a id="arch-008"></a>
+## ARCH-008
+
+### 2026-12-26 从单项能力验收到故障后的完整恢复
+
+基线 `f216a97`。本轮审阅代码和已有验收记录，未重跑云端或付费测试。本轮已采纳[恢复验收](ADR.md#adr-019)、[模块替换](ADR.md#adr-020)与[模型网关准入](ADR.md#adr-021)三项决策。具体实施和验收进度单独跟踪。
+
+**判断**　三个应用的部署边界适合当前规模。Session 保存用户关系和版本引用，Run 持有一次执行的授权，Runtime 提供可失效的执行能力，沙箱可按独立策略回收。下一阶段的关键问题是，替换任一执行节点后，用户还能继续哪些操作，哪些结果需要人工核实。
+
+与 [ARCH-007](#arch-007) 相比，已有实例的归属核验、预览跳转和工具展示已经落地。Web 和 Claude 适配器共用[内置工具选择规则](../packages/protocol/src/public.ts)，服务端根据受信配置独立授权。[M08 验收](../docs/m08-acceptance.md)已有数据库迁移、文件校验、真实技能读取和审批记录。[M09 实验](../docs/model-gateway.md)已验证真实模型续接及文件保存。仍缺少将这些能力放在同一次节点故障中验证的证据。
+
+#### 哪些边界可替换
+
+| 边界 | 已有能力 | 替换成本和下一步 |
+| --- | --- | --- |
+| Web 与触发入口 | REST、SSE、HTTP 事件，提交和执行分离 | 较低。新增入口沿用身份、幂等、恢复游标和取消语义 |
+| Control Plane 与 Runtime | [节点选择](../apps/control-plane/src/domain/scheduling.ts)与[事务授权](../apps/control-plane/src/infrastructure/postgres/leases.ts)分离 | 同能力实例可互换。变更调度算法保留会话锁、容量预留与过期写入测试。先测探测延迟和全局预留锁等待，再评估扩容方案 |
+| 模型与网关 | 同协议模型可配置，网关可作为候选端点 | 中等。端点参与版本绑定。已有会话保留原路由。双网关实验预算 10、实际用量 24，不能承诺硬上限 |
+| Harness | [入口](../apps/agent-server/src/harness/registry.ts)统一了事件流，离线 Fake 与真实 Claude 各有路径 | 较高。真实目标仍统一调用 Claude，[适配器](../apps/agent-server/src/harness/claude/claude.ts)同时组装工作目录、工具、审批和 SDK。第二种真实实现先通过取消、检查点、文件发布与上下文恢复测试 |
+| Sandbox | [Guest](../apps/agent-server/src/sandbox/session.ts)覆盖命令和文件操作，清理已能脱离原模型 | 较高。终端、预览、服务和生命周期仍直接依赖 E2B。先按操作验证能否只读探测、显式唤醒及确认停止，再决定接口 |
+| 数据与工作区 | PostgreSQL 决定可见版本，文件卷保留内容，SDK 卷保留原生记录 | 数据库替换成本高，当前接受这一取舍。优先验证同批备份恢复及缺卷降级。AgenticFS 直写另行验收 |
+
+#### 下一轮验收顺序
+
+1. **P0，部署与恢复。** 在隔离环境完成一轮包含文件和工具调用的任务，退出 A，在 B 续聊。分别保留和移除原生记录，再注入执行中断和旧节点迟到写入。对照模型实际输入、数据库事件、文件版本与浏览器提示。已派发且结果未知的操作不得自动重放。依据见 [T06–T10](../enterprise-agent-infra-requirements.md#91-p0-端到端验收)、[备份要求](../docs/development.md#数据与备份)。
+2. **P0，云端开放前。** 用两个不同归属的节点复核 [ADR-018](ADR.md#adr-018)，确认错误节点无执行或清理请求、原归属恢复后复用实例。若启用 [AgenticFS](../docs/sandbox.md#agenticfs-持久目录)，分别验证沙箱释放后的数据保留及访问边界。当前共享接入点限同一信任域，跨租户开放前须隔离角色、接入点和执行池。
+3. **P1，区分进程重启与实例释放。** [预览](../apps/agent-server/src/sandbox/e2b.ts)和[服务列表、日志](../apps/agent-server/src/sandbox/services.ts)依赖进程内连接缓存。全部相关进程重启后，即使沙箱运行中也可能不可用。验证缓存丢失、实例休眠、归属不符三种情况。只读探测不得隐式唤醒或延长计费，界面应提供与原因一致的恢复操作。
+4. **按业务触发。** 首个真实任务按 [ADR-017](ADR.md#adr-017)记录输入版本、交付证据和人工验收。Qoder 继续独立验证。尚无证据需要引入外部队列、工作流引擎或独立调度服务。
+
+**恢复的边界**　[原生记录缺失](../apps/agent-server/src/harness/claude/context.ts)时，当前实现最多选取首轮和最近 15 轮，单轮成功答复从数据库取前 1500 字符，补充历史受 48 KiB 限制。浏览器可查的完整记录可能超过模型收到的上下文。验收要检查缺失提示和具体保留内容，不能仅凭下一轮返回成功判定恢复完整。
 
 ## 如何更新本页
 
