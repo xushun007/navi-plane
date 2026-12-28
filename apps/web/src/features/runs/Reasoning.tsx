@@ -4,7 +4,7 @@ import { Brain, ChevronDown, LoaderCircle } from "lucide-react";
 import { createContext, useContext, useId, useLayoutEffect, useRef, useState } from "react";
 
 export const RunContext = createContext<Run | null>(null);
-export function Reasoning({ text }: ReasoningMessagePartProps) {
+export function Reasoning({ text }: Pick<ReasoningMessagePartProps, "text">) {
   const run = useContext(RunContext);
   const duration = run?.thinking?.durationMs;
   const active = run?.status === "RUNNING" && duration === null;

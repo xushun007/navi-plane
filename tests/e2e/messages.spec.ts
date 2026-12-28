@@ -459,3 +459,42 @@ test("keeps live work and failures in view and restores recorded step timings", 
   await expect(panel.getByText("1.2 秒")).toBeVisible();
   await expect(panel.locator(".spin")).toHaveCount(0);
 });
+
+test("keeps a timing-only reasoning event visible without inventing a duration", async ({
+  page,
+}) => {
+  const sessionId = crypto.randomUUID();
+  await page.route("**/v1/sessions", (route) =>
+    route.fulfill({ json: [{ id: sessionId, title: "计时", target: null }] }),
+  );
+  await page.route(`**/v1/sessions/${sessionId}/runs`, (route) =>
+    route.fulfill({
+      json: [
+        {
+          id: crypto.randomUUID(),
+          sessionId,
+          started: Date.now() - 10000,
+          finished: Date.now(),
+          status: "SUCCEEDED",
+          sequence: 3,
+          text: "测试",
+          answer: "完成",
+          thinking: { durationMs: 1, text: "" },
+          context: {
+            source: "new",
+            priorTurns: 0,
+            missingTurns: 0,
+            recoveredTurns: 0,
+            omittedTurns: 0,
+            truncatedAnswers: 0,
+            transcriptMissing: false,
+            firstOutputMs: 6100,
+          },
+        },
+      ],
+    }),
+  );
+  await page.goto(`/#${sessionId}`);
+  await expect(page.locator(".phase")).toHaveText("已思考（用时未知）");
+  await expect(page.locator(".assistant")).toContainText("首段正文 6.1 秒");
+});

@@ -20,7 +20,7 @@ function messagesFor(item: Run): ThreadMessageLike[] {
       id: item.id,
       role: "assistant",
       content: [
-        ...(item.thinking ? [{ type: "reasoning" as const, text: item.thinking.text }] : []),
+        ...(item.thinking?.text ? [{ type: "reasoning" as const, text: item.thinking.text }] : []),
         ...(item.answer ? [{ type: "text" as const, text: item.answer }] : []),
       ],
     },

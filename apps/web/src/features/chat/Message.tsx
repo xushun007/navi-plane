@@ -69,6 +69,7 @@ export const Message = memo(function Message({
       <Execution run={run} disconnected={disconnected} />
       <RunContext.Provider value={run}>
         <div className="content">
+          {run.thinking && !run.thinking.text && <Reasoning text="" />}
           <MessagePrimitive.Parts components={{ Text: Markdown, Reasoning }} />
         </div>
       </RunContext.Provider>
