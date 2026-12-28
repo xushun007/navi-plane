@@ -1,0 +1,83 @@
+name: Daily architecture review
+on:
+  schedule:
+    - cron: '0 0 * * *' # Asia/Shanghai 08:00
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: architecture-review
+  cancel-in-progress: false
+
+jobs:
+  assess:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: review
+        ports:
+          - 5432:5432
+        options: --health-cmd "pg_isready -U postgres" --health-interval 3s --health-timeout 5s --health-retries 10
+    outputs:
+      setup: ${{ steps.install.outcome }}
+      boundaries: ${{ steps.boundaries.outcome }}
+      build: ${{ steps.build.outcome }}
+      persistence: ${{ steps.persistence.outcome }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - id: install
+        run: |
+          npm install --global pnpm@11.16.0
+          pnpm install --frozen-lockfile
+      - id: boundaries
+        run: |
+          python3 tests/architecture_review_test.py
+          pnpm exec vitest run tests/unit/architecture.test.ts tests/unit/harness-boundary.test.ts
+      - id: build
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: pnpm build
+      - id: persistence
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        env:
+          NAVI_TEST_DATABASE_URL: postgres://postgres:review@localhost:5432/postgres
+        run: |
+          pnpm exec vitest run --no-file-parallelism tests/integration/{schema-migrations,identity,workspace-catalog,workspace-handoff}.test.ts
+
+  record:
+    needs: assess
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Record results for the assessed revision only
+        env:
+          REVIEW_SETUP: ${{ needs.assess.outputs.setup }}
+          REVIEW_BOUNDARIES: ${{ needs.assess.outputs.boundaries }}
+          REVIEW_BUILD: ${{ needs.assess.outputs.build }}
+          REVIEW_PERSISTENCE: ${{ needs.assess.outputs.persistence }}
+        run: |
+          python3 scripts/architecture-review.py
+          git diff --check -- loop/ARCHITECTURE.md
+          git diff --quiet -- loop/ARCHITECTURE.md && exit 0
+          git config user.name 'NaviPlane architecture review'
+          git config user.email 'xsshun@gmail.com'
+          git add -- loop/ARCHITECTURE.md
+          git commit -m "docs: record daily architecture review for ${GITHUB_SHA:0:12}"
+          git fetch origin main
+          git rebase FETCH_HEAD
+          git push origin HEAD:main
