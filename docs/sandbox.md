@@ -1,6 +1,6 @@
 # 云端 Linux 沙箱
 
-[Agent 配置](agents.md) · [会话工作区](workspace.md) · [运行与调度](scheduling.md)
+[Agent 配置](agents.md) · [会话工作区](workspace.md) · [运行与调度](scheduling.md) · [阿里云沙箱与 AgenticFS 快速搭建](aliyun-sandbox.md)
 
 ## 接入阿里云 Agent Sandbox 极速版
 
