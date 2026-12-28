@@ -490,9 +490,9 @@ const parallelTask = run
 export const parallelPair = z.object({ key: z.uuid(), a: parallelTask, b: parallelTask });
 export type ParallelPair = z.infer<typeof parallelPair>;
 
-export const taskScope = z.enum(["all", "active", "history"]);
-export type TaskScope = z.infer<typeof taskScope>;
-export const taskSummary = run
+export const executionScope = z.enum(["all", "active", "history"]);
+export type ExecutionScope = z.infer<typeof executionScope>;
+export const executionSummary = run
   .pick({
     id: true,
     sessionId: true,
@@ -507,5 +507,61 @@ export const taskSummary = run
     steps: z.number().int().nonnegative(),
     title: z.string(),
   });
-export type TaskSummary = z.infer<typeof taskSummary>;
+export type ExecutionSummary = z.infer<typeof executionSummary>;
+export const executionPage = z.object({ items: executionSummary.array(), more: z.boolean() });
+
+const taskText = (max: number) =>
+  z
+    .string()
+    .trim()
+    .min(1)
+    .max(max)
+    .refine((s) => !/[\0\p{Cs}]/u.test(s));
+export const taskSpec = z.strictObject({
+  goal: taskText(300),
+  inputVersion: taskText(120),
+  deliverable: taskText(150),
+  criteria: taskText(200),
+  sessionId: z.uuid().optional(),
+});
+export type TaskSpec = z.infer<typeof taskSpec>;
+const revision = z.number().int().nonnegative();
+export const taskAction = z.discriminatedUnion("action", [
+  z.strictObject({
+    action: z.literal("run"),
+    revision,
+    instruction: taskText(160),
+    ref: z.string().length(64).nullish(),
+  }),
+  z.strictObject({
+    action: z.enum(["accept", "reject"]),
+    revision,
+    runId: z.uuid(),
+    note: taskText(500),
+  }),
+  z.strictObject({ action: z.literal("cancel"), revision, note: taskText(500) }),
+]);
+export type TaskAction = z.infer<typeof taskAction>;
+export const taskSummary = z.object({
+  id: z.uuid(),
+  spec: taskSpec,
+  sessionId: z.uuid().nullable(),
+  workspaceId: z.uuid().nullable(),
+  revision,
+  status: z.enum(["DRAFT", "RUNNING", "REVIEW", "CHANGES", "BLOCKED", "DELIVERED", "CANCELLED"]),
+  updated: z.string(),
+  count: z.number().int(),
+  cancellation: z.string().nullable(),
+});
 export const taskPage = z.object({ items: taskSummary.array(), more: z.boolean() });
+export const taskDetail = taskSummary.extend({
+  attempts: z.array(
+    run.pick({ id: true, status: true, started: true }).extend({
+      instruction: z.string(),
+      decision: z.enum(["accept", "reject"]).nullable(),
+      note: z.string().nullable(),
+      reviewedAt: z.string().nullable(),
+    }),
+  ),
+});
+export type TaskDetail = z.infer<typeof taskDetail>;

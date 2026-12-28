@@ -1,0 +1,153 @@
+import { randomUUID } from "node:crypto";
+import { expect, it, vi } from "vitest";
+import { taskDetail } from "../../packages/protocol/src/public.ts";
+
+it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
+  "keeps business tasks independent, scopes admission, and accepts only the reviewed attempt",
+  async () => {
+    const actor = { tenantId: randomUUID(), ownerId: "one" };
+    const accounts = [
+      actor,
+      { ...actor, ownerId: "two" },
+      { ...actor, tenantId: randomUUID() },
+    ].map((x, i) => ({ ...x, username: `account${i}`, password: randomUUID() }));
+    vi.stubEnv("DATABASE_URL", process.env.NAVI_TEST_DATABASE_URL);
+    vi.stubEnv("NAVI_USERS", JSON.stringify(accounts));
+    vi.stubEnv("AGENT_TOKEN", randomUUID());
+    vi.stubEnv("AGENT_URLS", "http://127.0.0.1:1");
+    vi.stubEnv("LOG_LEVEL", "silent");
+    const { app } = await import("../../apps/control-plane/src/http/app.ts");
+    const store = await import("../../apps/control-plane/src/storage.ts");
+    function call(path: string, payload?: object, key: string = randomUUID(), user = 0) {
+      const account = accounts[user];
+      return app.inject({
+        method: payload ? "POST" : "GET",
+        url: `/v1/tasks${path}`,
+        headers: {
+          authorization: `Basic ${Buffer.from(`${account.username}:${account.password}`).toString("base64")}`,
+          "idempotency-key": key,
+        },
+        payload,
+      });
+    }
+    try {
+      const chat = await store.submit(actor, null, "ordinary", randomUUID());
+      if (!chat || typeof chat === "string") throw Error();
+      expect((await call("")).json().items).toEqual([]);
+      const spec = { goal: "审查", criteria: "证据明确", inputVersion: "v1", deliverable: "报告" };
+      const creation = randomUUID();
+      const initial = await call("", spec, creation);
+      expect(initial.statusCode).toBe(200);
+      const id = initial.json().id;
+      expect((await call("", spec, creation)).json().id).toBe(id);
+      expect((await call("", { ...spec, goal: "changed" }, creation)).statusCode).toBe(409);
+      const path = `/${id}`;
+      const read = async () => taskDetail.parse((await call(path)).json());
+      expect(await read()).toMatchObject({ sessionId: null, status: "DRAFT", attempts: [] });
+      const actions = `${path}/actions`;
+      const run = { action: "run", revision: 0, instruction: "检查" };
+      for (const who of [1, 2]) {
+        expect((await call(path, undefined, randomUUID(), who)).statusCode).toBe(404);
+        expect((await call(actions, run, randomUUID(), who)).statusCode).toBe(404);
+        expect(
+          (await call("", { ...spec, sessionId: chat.data.sessionId }, randomUUID(), who))
+            .statusCode,
+        ).toBe(404);
+      }
+      const k = randomUUID();
+      const race = await Promise.all([call(actions, run, k), call(actions, run, k)]);
+      expect(race.map((x) => x.statusCode)).toEqual([200, 200]);
+      expect((await call(actions, run)).statusCode).toBe(409);
+      expect((await call(actions, { ...run, instruction: "other" }, k)).statusCode).toBe(409);
+      async function complete() {
+        const task = await read();
+        expect(task.status).toBe("RUNNING");
+        const runId = task.attempts[0].id;
+        const lease = await store.claim(runId);
+        if (!lease) throw Error();
+        expect((await store.getRun(actor, runId))?.text).toContain(spec.criteria);
+        await store.append(lease, "report", "delta");
+        expect(await store.succeed(lease, null)).toBe(true);
+        expect((await read()).status).toBe("REVIEW");
+        return runId;
+      }
+      const first = await complete();
+      const session = (await read()).sessionId;
+      if (!session) throw Error();
+      const aside = await store.submit(actor, session, "unrelated conversation", randomUUID());
+      if (!aside || typeof aside === "string") throw Error();
+      await store.cancelRun(actor, aside.data.id);
+      expect(await read()).toMatchObject({ count: 1, status: "REVIEW", attempts: [{ id: first }] });
+      expect((await call(actions, { ...run, revision: 1 })).statusCode).toBe(409);
+      const reject = { action: "reject", revision: 1, runId: first, note: "缺少行号" };
+      expect((await call(actions, reject)).statusCode).toBe(200);
+      expect((await read()).status).toBe("CHANGES");
+      expect((await call(actions, { ...run, revision: 2 })).statusCode).toBe(200);
+      const second = await complete();
+      const accept = { action: "accept", revision: 3, runId: first, note: "已核对" };
+      expect((await call(actions, accept)).statusCode).toBe(409);
+      const decisions = await Promise.all([
+        call(actions, { ...accept, runId: second }),
+        call(actions, { ...accept, runId: second }),
+      ]);
+      expect(decisions.map((x) => x.statusCode).sort()).toEqual([200, 409]);
+      expect(await read()).toMatchObject({
+        status: "DELIVERED",
+        count: 2,
+        attempts: [
+          { id: second, decision: "accept" },
+          { id: first, decision: "reject" },
+        ],
+      });
+      expect((await call(actions, { ...run, revision: 4 })).statusCode).toBe(409);
+      const bound = (await call("", { ...spec, sessionId: chat.data.sessionId })).json();
+      const boundPath = `/${bound.id}`;
+      expect((await call(`${boundPath}/actions`, run)).statusCode).toBe(409);
+      await store.cancelRun(actor, chat.data.id);
+      expect((await call(`${boundPath}/actions`, run)).statusCode).toBe(200);
+      const [attempt] = (await call(boundPath)).json().attempts;
+      await store.cancelRun(actor, attempt.id);
+      expect((await call(boundPath)).json().status).toBe("BLOCKED");
+      expect(
+        (await call(`${boundPath}/actions`, { revision: 1, action: "cancel", note: "结束" }))
+          .statusCode,
+      ).toBe(200);
+      expect((await call(boundPath)).json().status).toBe("CANCELLED");
+      expect((await call("")).json().items).toHaveLength(2);
+      const cloud = await store.createSession(actor, {
+        ref: "c".repeat(64),
+        model: "cloud",
+        sandbox: true,
+        cloud: { allowInternet: false },
+      });
+      const workspace = (await store.getWorkspace(actor, cloud.id))?.workspace;
+      if (!workspace) throw Error("missing workspace");
+      const linked = (await call("", { ...spec, sessionId: cloud.id })).json();
+      expect((await call(`/${linked.id}`)).json()).toMatchObject({
+        workspaceId: workspace.id,
+        status: "DRAFT",
+      });
+      await store.changeWorkspace(actor, workspace.id, "archive");
+      expect((await call(`/${linked.id}/actions`, run)).json()).toEqual({
+        code: "WORKSPACE_ARCHIVED",
+      });
+      expect((await call(`/${linked.id}`)).json().revision).toBe(0);
+      vi.resetModules();
+      const restarted = await import("../../apps/control-plane/src/storage.ts");
+      try {
+        expect(await restarted.getTask(actor, id)).toMatchObject({
+          status: "DELIVERED",
+          revision: 4,
+        });
+        expect(await restarted.getTask(accounts[1], id)).toBeUndefined();
+      } finally {
+        await restarted.closeStore();
+      }
+    } finally {
+      await app.close();
+      await store.closeStore();
+      vi.unstubAllEnvs();
+    }
+  },
+  25000,
+);

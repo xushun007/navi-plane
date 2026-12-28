@@ -1,11 +1,11 @@
 import type { Identity as Principal } from "@navi/protocol/public";
 import {
+  type ExecutionScope,
+  type ExecutionSummary,
+  executionPage,
   run,
   session,
   submissionReceipt,
-  type TaskScope,
-  type TaskSummary,
-  taskPage,
 } from "@navi/protocol/public";
 import { sql } from "drizzle-orm";
 import { db } from "./database.ts";
@@ -43,10 +43,10 @@ export async function receipt(actor: Principal, key: string, sessionId?: string)
 }
 
 // Keep the cross-session feed small. Details use the normal owner-checked Run route.
-export async function listTasks(
+export async function listExecutions(
   actor: Principal,
-  scope: TaskScope,
-  before?: Pick<TaskSummary, "started" | "id">,
+  scope: ExecutionScope,
+  before?: Pick<ExecutionSummary, "started" | "id">,
 ) {
   const limit = 30;
   const status =
@@ -64,5 +64,5 @@ export async function listTasks(
    FROM sessions s JOIN runs r ON r."sessionId"=s.id
    WHERE ${visible(actor)} ${status} ${cursor}
    ORDER BY r.started DESC,r.id DESC LIMIT ${limit + 1}`);
-  return taskPage.parse({ items: rows.slice(0, limit), more: rows.length > limit });
+  return executionPage.parse({ items: rows.slice(0, limit), more: rows.length > limit });
 }

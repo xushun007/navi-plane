@@ -52,15 +52,15 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       const first = created[0];
       const path = `/sessions/${first.sessionId}`;
       const task = `/runs/${first.id}`;
-      const feed = await call(0, "/tasks?scope=active");
+      const feed = await call(0, "/executions?scope=active");
       expect(feed.headers["cache-control"]).toContain("no-store");
       expect(feed.json()).toMatchObject({
         items: [{ id: first.id, dispatched: false }],
         more: false,
       });
       expect(feed.json().items[0]).not.toHaveProperty("answer");
-      expect((await call(0, "/tasks?before=1")).statusCode).toBe(400);
-      expect((await call(0, "/tasks?scope=history")).json().items).toEqual([]);
+      expect((await call(0, "/executions?before=1")).statusCode).toBe(400);
+      expect((await call(0, "/executions?scope=history")).json().items).toEqual([]);
       const lease = await store.claim(first.id);
       if (!lease) throw new Error("Expected a queued run");
       await store.dispatch(lease, [
@@ -72,7 +72,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
           target: null,
         },
       ]);
-      expect((await call(0, "/tasks")).json().items).toMatchObject([
+      expect((await call(0, "/executions")).json().items).toMatchObject([
         { id: first.id, dispatched: true },
       ]);
       expect(await store.attachTrace(lease, { id: "a".repeat(32), project: "b".repeat(64) })).toBe(
@@ -95,12 +95,12 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       ).toBe(true);
       const [completed] = run.array().parse((await call(0, `${path}/runs`)).json());
       expect(completed.files).toHaveLength(2);
-      expect((await call(0, "/tasks?scope=history")).json().items).toMatchObject([
+      expect((await call(0, "/executions?scope=history")).json().items).toMatchObject([
         { id: first.id, status: "SUCCEEDED" },
       ]);
-      expect((await call(0, `/tasks?before=${first.started}&id=${first.id}`)).json().items).toEqual(
-        [],
-      );
+      expect(
+        (await call(0, `/executions?before=${first.started}&id=${first.id}`)).json().items,
+      ).toEqual([]);
       for (const resource of [
         `${path}/runs`,
         `${task}/events`,
@@ -145,14 +145,14 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       } finally {
         await store.cancelRun(accounts[0], submitted.data.id);
       }
-      const past = (await call(0, "/tasks?scope=history")).json();
+      const past = (await call(0, "/executions?scope=history")).json();
       expect(past.items).toMatchObject([
         { id: submitted.data.id, status: "CANCELLED" },
         { id: first.id },
       ]);
       const older = await call(
         0,
-        `/tasks?scope=history&before=${submitted.data.started}&id=${submitted.data.id}`,
+        `/executions?scope=history&before=${submitted.data.started}&id=${submitted.data.id}`,
       );
       expect(older.json().items).toMatchObject([{ id: first.id }]);
       // Restart must preserve the scoped idempotency index.

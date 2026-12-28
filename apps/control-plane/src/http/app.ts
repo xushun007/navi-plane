@@ -3,13 +3,13 @@ import { serviceLogger } from "@navi/protocol/logging";
 import {
   approvalDecision,
   bodyLimit,
+  executionScope,
   feedback,
   firstPrompt,
   identity,
   projectDecision,
   sessionPrompt,
   steerInput,
-  taskScope,
   traceLink,
 } from "@navi/protocol/public";
 import Fastify from "fastify";
@@ -23,8 +23,8 @@ import {
   enqueueSteering,
   getRun,
   history,
+  listExecutions,
   listSessions,
-  listTasks,
   projectVersions,
   receipt,
   recordDecision,
@@ -41,6 +41,7 @@ import { installIdentity } from "./identity.ts";
 import { registerPreview } from "./preview.ts";
 import { registerSandbox } from "./sandbox.ts";
 import { registerServices } from "./services.ts";
+import { registerTasks } from "./tasks.ts";
 import { registerTerminal } from "./terminal.ts";
 import { registerWorkspace } from "./workspace.ts";
 
@@ -65,20 +66,21 @@ app.setErrorHandler((error, _req, reply) => {
 
 app.get("/v1/me", (req) => identity.parse(req.principal));
 app.get("/v1/sessions", (req) => listSessions(req.principal));
-const tasksQuery = z.strictObject({
-  scope: taskScope.default("all"),
+const executionsQuery = z.strictObject({
+  scope: executionScope.default("all"),
   before: z.coerce.number().nonnegative().optional(),
   id: z.uuid().optional(),
 });
-app.get("/v1/tasks", (req, reply) => {
-  const { scope, before, id } = tasksQuery.parse(req.query);
+app.get("/v1/executions", (req, reply) => {
+  const { scope, before, id } = executionsQuery.parse(req.query);
   if ((before === undefined) !== (id === undefined)) return reply.code(400).send();
-  return listTasks(
+  return listExecutions(
     req.principal,
     scope,
     before !== undefined && id ? { started: before, id } : undefined,
   );
 });
+registerTasks(app);
 registerCapabilities(app);
 app.get("/v1/runtimes", async () =>
   (await probe()).map((node, index) => ({

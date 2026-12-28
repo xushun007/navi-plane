@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 test.use({ channel: "chrome", baseURL: process.env.NAVI_E2E_URL ?? "http://127.0.0.1:4173" });
-test("lists owned tasks, reconciles a lost cancellation and opens a verified run", async ({
+test("lists owned executions, reconciles a lost cancellation and opens a verified run", async ({
   page,
 }) => {
   const make = (text: string, status: string) => ({
@@ -42,7 +42,7 @@ test("lists owned tasks, reconciles a lost cancellation and opens a verified run
       return route.fulfill({
         json: [live, done].map(({ sessionId: id, title }) => ({ id, title, target: null })),
       });
-    if (path === "/v1/tasks") {
+    if (path === "/v1/executions") {
       if (first) {
         first = false;
         return route.abort();
@@ -65,22 +65,67 @@ test("lists owned tasks, reconciles a lost cancellation and opens a verified run
   });
   await page.goto("/");
   await page.getByRole("button", { name: "任务中心" }).click();
+  await page.getByRole("button", { name: "执行记录" }).click();
   const dialog = page.getByRole("dialog", { name: "任务中心" });
-  await expect(dialog.getByRole("alert")).toContainText("读取任务失败");
-  await dialog.getByRole("button", { name: "刷新任务" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("读取执行记录失败");
+  await dialog.getByRole("button", { name: "刷新执行记录" }).click();
   await expect(dialog.getByText("排队中")).toBeVisible();
-  await dialog.getByText("取消任务").click();
+  await dialog.getByText("取消执行").click();
   await expect(dialog.getByText("已取消")).toBeVisible();
   expect(cancellations).toBe(1);
   await dialog.getByText("进行中").click();
-  await expect(dialog.getByText("暂无符合条件的任务")).toBeVisible();
+  await expect(dialog.getByText("暂无符合条件的执行记录")).toBeVisible();
   await dialog.getByText("已结束").click();
   await page.setViewportSize({ width: 375, height: 800 });
   const card = dialog.getByRole("article").filter({ hasText: "检查应用" });
-  await card.getByText("任务详情").click();
+  await card.getByText("执行详情").click();
   await card.getByText(/交付验证/).click();
   await expect(card.getByText(/命令成功/)).toBeVisible();
   await card.getByText("打开会话").click();
   await expect(dialog).toBeHidden();
   await expect(page).toHaveURL(new RegExp(done.sessionId));
+});
+
+test("creates an independent task, rejects the first attempt and accepts the second", async ({
+  page,
+  request,
+}) => {
+  test.skip(process.env.NAVI_TASK_DEMO !== "1", "Requires an isolated local Fake Harness database");
+  test.setTimeout(60000);
+  const capabilities = await request.get("/v1/capabilities");
+  expect(capabilities.ok()).toBe(true);
+  expect((await capabilities.json()).target).toBeNull();
+  const goal = `验收 ${crypto.randomUUID().slice(0, 8)}`;
+  await page.goto("/");
+  const dialog = page.getByRole("dialog", { name: "任务中心" });
+  const button = (name: string) => dialog.getByRole("button", { name, exact: true });
+  await page.getByRole("button", { name: "任务中心" }).click();
+  await button("新建任务").click();
+  for (const [label, value] of [
+    ["任务目标", goal],
+    ["输入版本", "revision-1"],
+    ["预期交付物", "报告"],
+    ["验收标准", "说明依据"],
+  ]) {
+    await dialog.getByRole("textbox", { name: label, exact: true }).fill(value);
+  }
+  await button("保存任务").click();
+  await expect(dialog.getByText("待执行 · 0 次执行")).toBeVisible();
+  await dialog.getByLabel("本轮指令或取消原因").fill("开始检查");
+  await button("开始执行").click();
+  await expect(dialog.getByText("待验收 · 1 次执行")).toBeVisible({ timeout: 18000 });
+  await dialog.getByLabel("验收意见与证据").fill("请补充说明");
+  await button("退回修改").click();
+  await expect(dialog.getByText("已退回 · 1 次执行")).toBeVisible();
+  await dialog.getByLabel("本轮指令或取消原因").fill("补充说明");
+  await button("再次执行").click();
+  await expect(dialog.getByText("待验收 · 2 次执行")).toBeVisible({ timeout: 18000 });
+  await page.reload();
+  await page.getByRole("button", { name: "任务中心" }).click();
+  await dialog.getByRole("article").filter({ hasText: goal }).getByText("查看任务").click();
+  await expect(dialog.getByText(/退回修改 · 请补充说明/)).toBeVisible();
+  await dialog.getByLabel("验收意见与证据").fill("验收第二轮输出");
+  await button("验收通过并交付").click();
+  await expect(dialog.getByText("已交付 · 2 次执行")).toBeVisible();
+  await expect(button("再次执行")).toHaveCount(0);
 });

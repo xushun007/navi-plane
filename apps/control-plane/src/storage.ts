@@ -57,8 +57,8 @@ export {
 export {
   getRun,
   history,
+  listExecutions,
   listSessions,
-  listTasks,
   receipt,
 } from "./infrastructure/postgres/session-queries.ts";
 export { activate, readRevision, revisions } from "./infrastructure/postgres/skills.ts";
@@ -68,6 +68,7 @@ export {
   pendingSteering,
 } from "./infrastructure/postgres/steering.ts";
 export { submit, submitEvent } from "./infrastructure/postgres/submission.ts";
+export { changeTask, createTask, getTask, tasks } from "./infrastructure/postgres/tasks.ts";
 export { commitWorkspace, getWorkspace, workHistory } from "./infrastructure/postgres/workspace.ts";
 export {
   changeWorkspace,

@@ -1,24 +1,25 @@
-import type { Run, TaskScope, TaskSummary } from "@navi/protocol/public";
+import type { ExecutionScope, ExecutionSummary, Run, Session, Target } from "@navi/protocol/public";
 import { RefreshCw, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../../shared/api/api";
 import { Button } from "../../shared/ui/Button";
 import { RunVerification } from "../verification/RunVerification";
+import { TaskBoard } from "./TaskBoard";
 import "./tasks.css";
 
 const scopes = { all: "全部", active: "进行中", history: "已结束" };
 const labels = { SUCCEEDED: "已完成", FAILED: "失败", CANCELLED: "已取消", INTERRUPTED: "已中断" };
 const date = new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle: "medium" });
 
-function Detail({ task }: { task: TaskSummary }) {
+function Detail({ execution }: { execution: ExecutionSummary }) {
   const [item, set] = useState<Run>();
   const [error, fail] = useState(false);
-  const { id, sessionId, status } = task;
+  const { id, sessionId, status } = execution;
   useEffect(() => {
     const controller = new AbortController();
     api
-      .task(id, AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]))
+      .execution(id, AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]))
       .then((run) => {
         if (run.id !== id || run.sessionId !== sessionId) throw new Error();
         if (!controller.signal.aborted) set(run);
@@ -50,9 +51,9 @@ function Detail({ task }: { task: TaskSummary }) {
 
 type Select = (id: string) => void;
 
-function Feed({ scope, select }: { scope: TaskScope; select: Select }) {
+function Feed({ scope, select }: { scope: ExecutionScope; select: Select }) {
   const [pages, move] = useState<string[]>([]);
-  const [data, show] = useState<Awaited<ReturnType<typeof api.tasks>>>();
+  const [data, show] = useState<Awaited<ReturnType<typeof api.executions>>>();
   const [error, fail] = useState(false);
   const [detail, expand] = useState("");
   const [pending, busy] = useState("");
@@ -65,7 +66,7 @@ function Feed({ scope, select }: { scope: TaskScope; select: Select }) {
     let timer: number | undefined;
     async function refresh() {
       try {
-        const rows = await api.tasks(
+        const rows = await api.executions(
           query,
           AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
         );
@@ -73,7 +74,9 @@ function Feed({ scope, select }: { scope: TaskScope; select: Select }) {
         show(rows);
         fail(false);
         warn((id) =>
-          rows.items.some((task) => task.id === id && task.status !== "RUNNING") ? "" : id,
+          rows.items.some((execution) => execution.id === id && execution.status !== "RUNNING")
+            ? ""
+            : id,
         );
         if (scope !== "history") timer = window.setTimeout(refresh, 5000);
       } catch {
@@ -111,64 +114,64 @@ function Feed({ scope, select }: { scope: TaskScope; select: Select }) {
         <span>第 {pages.length + 1} 页 · 按提交时间排序</span>
         <Button variant="ghost" disabled={!!pending} onClick={() => reload((n) => n + 1)}>
           <RefreshCw size={14} />
-          刷新任务
+          刷新执行记录
         </Button>
       </div>
       {unknown && (
         <p role="alert">
-          任务 {unknown.slice(0, 8)} 的取消结果未确认，请核对最新状态，系统不会自动重试。
+          执行 {unknown.slice(0, 8)} 的取消结果未确认，请核对最新状态，系统不会自动重试。
         </p>
       )}
       {error ? (
-        <p role="alert">读取任务失败，已有记录可能过期。请刷新任务。</p>
+        <p role="alert">读取执行记录失败，已有记录可能过期。请刷新执行记录。</p>
       ) : !data ? (
-        <p role="status">正在读取任务…</p>
+        <p role="status">正在读取执行记录…</p>
       ) : !data.items.length ? (
-        <p>暂无符合条件的任务</p>
+        <p>暂无符合条件的执行记录</p>
       ) : null}
       <div className="task-list">
-        {data?.items.map((task) => {
-          const active = task.status === "RUNNING";
+        {data?.items.map((execution) => {
+          const active = execution.status === "RUNNING";
           return (
-            <article key={task.id}>
+            <article key={execution.id}>
               <div className="task-nav">
-                <strong data-status={task.status}>
-                  {task.status === "RUNNING"
-                    ? task.dispatched
+                <strong data-status={execution.status}>
+                  {execution.status === "RUNNING"
+                    ? execution.dispatched
                       ? "已派发"
                       : "排队中"
-                    : labels[task.status]}
+                    : labels[execution.status]}
                 </strong>
                 <small>
-                  {date.format(task.started)} · {task.steps} 步
+                  {date.format(execution.started)} · {execution.steps} 步
                 </small>
               </div>
-              <div className="task-prompt">{task.text}</div>
+              <div className="task-prompt">{execution.text}</div>
               <small>
-                {task.title} · {task.id.slice(0, 8)}
+                {execution.title} · {execution.id.slice(0, 8)}
               </small>
               <div className="task-buttons">
                 <Button
                   variant="ghost"
-                  aria-expanded={detail === task.id}
-                  onClick={() => expand(detail === task.id ? "" : task.id)}
+                  aria-expanded={detail === execution.id}
+                  onClick={() => expand(detail === execution.id ? "" : execution.id)}
                 >
-                  {detail === task.id ? "收起详情" : "任务详情"}
+                  {detail === execution.id ? "收起详情" : "执行详情"}
                 </Button>
-                <Button variant="ghost" onClick={() => select(task.sessionId)}>
+                <Button variant="ghost" onClick={() => select(execution.sessionId)}>
                   打开会话
                 </Button>
                 {active && (
                   <Button
                     variant="outline"
                     disabled={!!pending || error}
-                    onClick={() => void cancel(task.id)}
+                    onClick={() => void cancel(execution.id)}
                   >
-                    {pending === task.id ? "取消中…" : "取消任务"}
+                    {pending === execution.id ? "取消中…" : "取消执行"}
                   </Button>
                 )}
               </div>
-              {detail === task.id && <Detail key={task.status} task={task} />}
+              {detail === execution.id && <Detail key={execution.status} execution={execution} />}
             </article>
           );
         })}
@@ -198,9 +201,20 @@ function Feed({ scope, select }: { scope: TaskScope; select: Select }) {
   );
 }
 
-export function TaskCenter({ select, close }: { select: Select; close: () => void }) {
+export function TaskCenter({
+  select,
+  close,
+  sessions,
+  target,
+}: {
+  select: Select;
+  close: () => void;
+  sessions: Session[];
+  target: Target;
+}) {
+  const [runs, setRuns] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
-  const [scope, filter] = useState<TaskScope>("all");
+  const [scope, filter] = useState<ExecutionScope>("all");
   useEffect(() => {
     dialog.current?.showModal();
   }, []);
@@ -213,26 +227,47 @@ export function TaskCenter({ select, close }: { select: Select; close: () => voi
         </Button>
       </div>
       <div className="task-buttons">
-        {(["all", "active", "history"] as const).map((key) => (
-          <Button
-            key={key}
-            variant="ghost"
-            aria-pressed={scope === key}
-            onClick={() => filter(key)}
-          >
-            {scopes[key]}
-          </Button>
-        ))}
+        <Button variant="ghost" aria-pressed={!runs} onClick={() => setRuns(false)}>
+          业务任务
+        </Button>
+        <Button variant="ghost" aria-pressed={runs} onClick={() => setRuns(true)}>
+          执行记录
+        </Button>
       </div>
+      {!runs ? (
+        <TaskBoard
+          sessions={sessions}
+          target={target}
+          select={(id) => {
+            dialog.current?.close();
+            select(id);
+          }}
+        />
+      ) : (
+        <>
+          <div className="task-buttons">
+            {(["all", "active", "history"] as const).map((key) => (
+              <Button
+                key={key}
+                variant="ghost"
+                aria-pressed={scope === key}
+                onClick={() => filter(key)}
+              >
+                {scopes[key]}
+              </Button>
+            ))}
+          </div>
 
-      <Feed
-        key={scope}
-        scope={scope}
-        select={(id) => {
-          dialog.current?.close();
-          select(id);
-        }}
-      />
+          <Feed
+            key={scope}
+            scope={scope}
+            select={(id) => {
+              dialog.current?.close();
+              select(id);
+            }}
+          />
+        </>
+      )}
     </dialog>,
     document.body,
   );

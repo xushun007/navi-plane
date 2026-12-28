@@ -2,6 +2,7 @@ import {
   type ArtifactRef,
   activity,
   capabilities,
+  executionPage,
   identity,
   mcpResult,
   type Run,
@@ -16,7 +17,6 @@ import {
   steeringItem,
   submissionConflict,
   submissionReceipt,
-  taskPage,
 } from "@navi/protocol/public";
 
 export class StaleVersion extends Error {}
@@ -98,9 +98,9 @@ export const api = {
         body: JSON.stringify({ version, enabled }),
       }),
     ),
-  tasks: async (query: string, signal: AbortSignal) =>
-    taskPage.parse(await request(`tasks?${query}`, { signal, cache: "no-store" })),
-  task: async (id: string, signal: AbortSignal) =>
+  executions: async (query: string, signal: AbortSignal) =>
+    executionPage.parse(await request(`executions?${query}`, { signal, cache: "no-store" })),
+  execution: async (id: string, signal: AbortSignal) =>
     run.parse(await request(`runs/${id}`, { signal, cache: "no-store" })),
   me: async () => identity.parse(await request("me")),
   list: async () => session.array().parse(await request("sessions")),

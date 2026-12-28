@@ -205,7 +205,17 @@ function Workspace({ actor }: { actor: Identity }) {
           </aside>
         </>
       )}
-      {tasks && <TaskCenter select={select} close={() => showTasks(false)} />}
+      {tasks && (
+        <TaskCenter
+          sessions={sessions}
+          target={configured.target}
+          select={(id) => {
+            refresh();
+            select(id);
+          }}
+          close={() => showTasks(false)}
+        />
+      )}
       <main>
         <header>
           <Button

@@ -85,3 +85,26 @@
 .task-center button:disabled {
   opacity: 0.55;
 }
+.business-form {
+  display: grid;
+  gap: 12px;
+  padding: 8px 2px;
+}
+.business-form label {
+  display: grid;
+  gap: 5px;
+  font-weight: 500;
+}
+.business-form :is(input, textarea, select) {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 9px;
+  font: inherit;
+  background: white;
+  color: inherit;
+}
+.business-form .button {
+  justify-self: start;
+}
