@@ -9,15 +9,7 @@ import { insertFiles, persistFiles, prepareFile } from "./files.ts";
 import { visible } from "./guards.ts";
 import { snapshotSkills } from "./skills.ts";
 
-export const createSession = async (actor: Principal, target: Target) =>
-  session.parse(
-    (
-      await db.execute(
-        sql`INSERT INTO sessions(tenant_id,owner_id,title,target,personal_skills) VALUES (${actor.tenantId},${actor.ownerId},'新会话',${target ? JSON.stringify(target) : null}::jsonb,${snapshotSkills(actor, target)}) RETURNING *, personal_skills AS "personalSkills"`,
-      )
-    )[0],
-  );
-
+import { archived, bindCloudSession } from "./workspace-catalog.ts";
 export function submit(
   actor: Principal,
   destination: string | Target,
@@ -99,6 +91,7 @@ async function admit(
     const parent = session.parse(row);
     if (parent.target?.ref !== destination?.ref) return "KEY_CONFLICT" as const;
     id = parent.id;
+    await bindCloudSession(tx, actor, id, parent.target);
   }
   const [existing] = await tx.execute(
     sql`SELECT * FROM runs WHERE "sessionId"=${id} AND request_key=${key}`,
@@ -113,6 +106,7 @@ async function admit(
       return "KEY_CONFLICT" as const;
     return { data };
   }
+  if (await archived(tx, id)) return "WORKSPACE_ARCHIVED" as const;
   if (managingSandbox) return "SESSION_BUSY" as const;
   if (hasWriter) {
     const [active] = await tx.execute(

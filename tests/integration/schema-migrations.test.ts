@@ -91,10 +91,16 @@ describe.skipIf(!database)("versioned PostgreSQL startup", () => {
       await migrate(other, dir);
       const version = "a".repeat(64);
       await sql`INSERT INTO disabled_skills VALUES ('tenant', 'owner', ${version})`;
+      const [cloud] =
+        await sql`INSERT INTO sessions(tenant_id,owner_id,title,target) VALUES ('tenant','owner','existing','{"cloud":{"allowInternet":false},"sandbox":true}') RETURNING id`;
+      await sql`INSERT INTO sessions(tenant_id,owner_id,title) VALUES ('tenant','owner','local')`;
       // The previous deployment included disabled_skills but had no migration ledger.
       await sql`DROP TABLE navi_schema_migrations`;
       await migrate(sql);
       await migrate(other);
+      expect(await sql`SELECT session_id,status FROM workspaces`).toEqual([
+        { session_id: cloud.id, status: "active" },
+      ]);
       expect(await sql`SELECT * FROM disabled_skills`).toEqual([
         { tenant_id: "tenant", owner_id: "owner", version },
       ]);
@@ -102,7 +108,7 @@ describe.skipIf(!database)("versioned PostgreSQL startup", () => {
         (await sql`SELECT version FROM navi_schema_migrations ORDER BY version`).map(
           (row) => row.version,
         ),
-      ).toEqual([1, 2, 3, 4, 5, 6]);
+      ).toEqual([1, 2, 3, 4, 5, 6, 7]);
     }));
 
   it("refuses incompatible data before recording any baseline", () =>
