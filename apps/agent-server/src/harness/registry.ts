@@ -25,6 +25,11 @@ export const resolveHarness: ResolveHarness = (input) => {
     return ({ controller, documents }) => fake(input.text, controller.signal, documents);
   }
   const registry = loadRegistry();
+  if (
+    input.target.cloud?.storage === "agenticfs" &&
+    (!input.storageScope || input.storageScope !== registry.storageScope)
+  )
+    return;
   const selected = registry.resolve(input.target);
   if (!selected) return;
   if (

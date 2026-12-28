@@ -110,6 +110,7 @@ export const execution = prompt
     runId: z.uuid().optional(),
     runtimeId: z.uuid().optional(),
     sandboxScope,
+    storageScope: sandboxScope,
     sandboxId: sandboxAction.shape.id.optional(),
     sessionId: z.uuid(),
     target,
@@ -166,6 +167,7 @@ export type AgentEvent = z.infer<typeof agentEvent>;
 
 export const executionProtocol = "workspace-v4-mount";
 export const runtimeHealth = capabilities.extend({
+  storageScope: sandboxScope,
   skillPackages: z.literal(true).optional(),
   sandboxScope,
   skillImport: z.literal(true).optional(),
@@ -244,6 +246,7 @@ export const volumeLookup = sandboxRequest
   .omit({ action: true })
   .extend({
     sandboxScope: sandboxScope.unwrap(),
+    storageScope: sandboxScope,
     path: workPath.optional(),
   })
   .strict();

@@ -28,7 +28,11 @@ export async function startExecution(node: NodeInfo, input: Execution, signal: A
     method: "POST",
     headers: { ...headers, [dispatchHeader]: dispatchId },
     redirect: "error",
-    body: JSON.stringify({ ...input, runtimeId: node.runtimeId }),
+    body: JSON.stringify({
+      ...input,
+      runtimeId: node.runtimeId,
+      storageScope: input.target?.cloud?.storage === "agenticfs" ? node.storageScope : undefined,
+    }),
     signal,
   });
   if (!response.body) throw new Error("Missing agent response");

@@ -156,6 +156,7 @@ app.get("/capabilities", async () => {
   return {
     ...registry.capabilities,
     sandboxScope: registry.sandboxScope,
+    storageScope: registry.storageScope,
     skillPackages: true,
     skillPolicy: true,
     skillImport: true,
@@ -269,6 +270,11 @@ app.post("/execute", async (req, reply) => {
     );
   }
   if (requested !== runtimeId) return reject("replaced");
+  if (
+    parsed.data.target?.cloud?.storage === "agenticfs" &&
+    (!parsed.data.storageScope || parsed.data.storageScope !== loadRegistry().storageScope)
+  )
+    return reject("replaced");
   if (parsed.data.sandboxId) {
     const { target, sandboxScope } = parsed.data;
     if (!target || !loadRegistry().resolveBound({ target, sandboxScope }))

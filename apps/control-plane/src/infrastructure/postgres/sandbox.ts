@@ -48,13 +48,15 @@ export async function recordSandbox(lease: Lease, info: SandboxInfo) {
 }
 
 export async function readSandbox(actor: Principal, sessionId: string) {
-  const [row] = await db.execute(sql`SELECT s.sandbox,s.target,s.sandbox_writer,${clock} AS ms,
+  const [row] =
+    await db.execute(sql`SELECT s.sandbox,s.target,s.sandbox_writer,(SELECT storage_scope FROM workspaces WHERE session_id=s.id) AS storage_scope,${clock} AS ms,
     NOT (${idle} AND ${free}) AS busy FROM sessions s WHERE s.id=${sessionId} AND ${visible(actor)}`);
   if (!row) return;
   const selected = target.parse(row.target);
   if (!selected?.cloud) return;
   return {
     saved: binding.nullable().parse(row.sandbox),
+    storageScope: typeof row.storage_scope === "string" ? row.storage_scope : undefined,
     target: selected,
     now: Number(row.ms),
     busy: !!row.busy,

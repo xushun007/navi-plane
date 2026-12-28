@@ -240,6 +240,11 @@
 - **修复与防复发**　复用时从 Session 读取标识，派发授权在行锁内复核，节点访问前验证本地配置。连接缓存按配置隔离，写回校验实例 ID、归属及写入权。清理仍可由同配置的其他版本执行。旧绑定只能通过正向检查补录，查无实例不能证明已释放。
 - **回归**　[sandbox](../tests/integration/sandbox.test.ts) 验证 B 未收到派发、A 恢复后沿用原 ID、错误回执被拒及旧记录处理。[terminal](../tests/integration/terminal.test.ts) 覆盖终端、预览、服务拒绝跨配置访问。[sandbox-config](../tests/unit/sandbox-config.test.ts) 覆盖密钥轮换。真实双账号验收待完成。
 
+### LP-022 补充，释放计算后仍需核对持久卷
+
+- 2026-12-28 隔离 PostgreSQL 复现。原实例暂停时不同 Scope 的节点被拒绝，释放后同一节点却可被派发。旧派发只核对存活实例，存储归属没有独立保存。未观察到真实云端数据串读。
+- 在 Workspace 中保留存储归属，派发时锁定记录并校验。执行节点复核存储标识，独立读取服务按同一标识校验。回归覆盖 sandbox.test.ts、schema-migrations.test.ts、sandbox-config.test.ts 和 mounted-workspace.test.ts。
+
 ## LP-021 实时预览必须保留同应用跳转
 
 - **现象与证据**　Chrome 通过本地预览网关访问返回 302 的首页，应用只收到 `/`，未收到 `/app/`。端口探测成功仍可能看到空白页。

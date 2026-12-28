@@ -94,12 +94,14 @@ describe.skipIf(!database)("versioned PostgreSQL startup", () => {
       const [cloud] =
         await sql`INSERT INTO sessions(tenant_id,owner_id,title,target) VALUES ('tenant','owner','existing','{"cloud":{"allowInternet":false},"sandbox":true}') RETURNING id`;
       await sql`INSERT INTO sessions(tenant_id,owner_id,title) VALUES ('tenant','owner','local')`;
+      const previous = "c".repeat(64);
+      await sql`UPDATE sessions SET target='{"cloud":{"allowInternet":false,"storage":"agenticfs"},"sandbox":true}',sandbox=${sql.json({ state: "released", sandboxScope: previous })}::jsonb WHERE id=${cloud.id}`;
       // The previous deployment included disabled_skills but had no migration ledger.
       await sql`DROP TABLE navi_schema_migrations`;
       await migrate(sql);
       await migrate(other);
-      expect(await sql`SELECT session_id,status FROM workspaces`).toEqual([
-        { session_id: cloud.id, status: "active" },
+      expect(await sql`SELECT session_id,status,storage_scope FROM workspaces`).toEqual([
+        { session_id: cloud.id, status: "active", storage_scope: previous },
       ]);
       expect(await sql`SELECT * FROM disabled_skills`).toEqual([
         { tenant_id: "tenant", owner_id: "owner", version },
@@ -108,7 +110,7 @@ describe.skipIf(!database)("versioned PostgreSQL startup", () => {
         (await sql`SELECT version FROM navi_schema_migrations ORDER BY version`).map(
           (row) => row.version,
         ),
-      ).toEqual([1, 2, 3, 4, 5, 6, 7]);
+      ).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
     }));
 
   it("refuses incompatible data before recording any baseline", () =>

@@ -300,3 +300,21 @@ it("binds new workspaces to /work and routes split layouts only as exact continu
     expect(registry.resolve({ ...previous, cloud: current.cloud })).toBeNull();
   }
 });
+
+it("pins AgenticFS separately from compute when the operator declares a stable storage ID", () => {
+  const env = { ...local, ...cloud, SANDBOX_AGENTICFS_VOLUME: "navi-test-fs" };
+  expect(loadRegistry(env).storageScope).toBe(loadRegistry(env).sandboxScope);
+  const stable = { ...env, SANDBOX_STORAGE_ID: "team-1.volume-1" };
+  const first = loadRegistry(stable);
+  const rotated = loadRegistry({ ...stable, SANDBOX_API_KEY: "another-key" });
+  expect(first.sandboxScope).not.toBe(rotated.sandboxScope);
+  expect(first.storageScope).toBe(rotated.storageScope);
+  expect(JSON.stringify(first.capabilities)).not.toContain(first.storageScope);
+  expect(loadRegistry({ ...stable, SANDBOX_STORAGE_ID: "team-2.volume-1" }).storageScope).not.toBe(
+    first.storageScope,
+  );
+  expect(loadRegistry({ ...stable, SANDBOX_AGENTICFS_VOLUME: "other" }).storageScope).not.toBe(
+    first.storageScope,
+  );
+  expect(() => loadRegistry({ ...stable, SANDBOX_STORAGE_ID: "" })).toThrow();
+});

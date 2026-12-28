@@ -72,6 +72,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
           JSON.stringify({
             target: retired ? null : volumeOnline ? volumeTarget : target,
             sandboxScope: advertisedScope,
+            storageScope: advertisedScope,
             executionProtocol,
             runtimeId,
             capacity: 4,
@@ -396,6 +397,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       expect((await store.loadInput(last))?.sandboxId).toBeUndefined();
       await store.finish(last, "INTERRUPTED");
       const node = {
+        storageScope: sandboxScope,
         sandboxScope,
         runtimeId,
         endpoint: "http://localhost",
@@ -532,6 +534,39 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       }
       expect(reads).toEqual(Array(6).fill(live.id));
       expect(actions).toHaveLength(beforeReads);
+      // A released guest no longer pins compute, but must still pin storage.
+      const storage = "d".repeat(64);
+      const rotated = {
+        ...node,
+        target: volumeTarget,
+        runtimeId: randomUUID(),
+        sandboxScope: "e".repeat(64),
+        storageScope: storage,
+      };
+      const startVolume = async () => {
+        const r = await store.submit(users[0], live.id, "next", randomUUID());
+        if (!r || typeof r === "string") throw Error("missing volume run");
+        const l = await store.claim(r.data.id);
+        if (!l) throw Error("missing volume lease");
+        return l;
+      };
+      const deniedVolume = await startVolume();
+      expect(await store.dispatch(deniedVolume, [rotated])).toBeUndefined();
+      await store.cancelRun(users[0], deniedVolume.id);
+      const adopt = await startVolume();
+      const original = { ...node, target: volumeTarget, storageScope: storage };
+      expect(await store.dispatch(adopt, [rotated, original])).toBe(original);
+      await store.finish(adopt, "FAILED", "parse");
+      expect((await readSandbox(users[0], live.id))?.storageScope).toBe(storage);
+      const retryVolume = await startVolume();
+      expect(
+        await store.dispatch(retryVolume, [{ ...original, storageScope: "f".repeat(64) }, rotated]),
+      ).toBe(rotated);
+      await store.cancelRun(users[0], retryVolume.id);
+      await sql`UPDATE sessions SET sandbox=jsonb_set(sandbox,'{state}','"paused"') WHERE id=${live.id}`;
+      const stillBound = await startVolume();
+      expect(await store.dispatch(stillBound, [rotated])).toBeUndefined();
+      await store.cancelRun(users[0], stillBound.id);
     } finally {
       unblock();
       other.close();
