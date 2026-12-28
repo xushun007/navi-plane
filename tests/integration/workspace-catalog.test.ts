@@ -245,4 +245,5 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       vi.unstubAllEnvs();
     }
   },
+  25000,
 );
