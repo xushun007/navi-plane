@@ -1,5 +1,13 @@
 import { count, timing } from "./common.ts";
-import { artifactRef, fileInfo, planTitle, sessionInputs, step, uploads } from "./files.ts";
+import {
+  artifact,
+  artifactRef,
+  fileInfo,
+  planTitle,
+  sessionInputs,
+  step,
+  uploads,
+} from "./files.ts";
 
 export * from "./files.ts";
 export * from "./registry.ts";
@@ -517,13 +525,25 @@ const taskText = (max: number) =>
     .min(1)
     .max(max)
     .refine((s) => !/[\0\p{Cs}]/u.test(s));
-export const taskSpec = z.strictObject({
-  goal: taskText(300),
-  inputVersion: taskText(120),
-  deliverable: taskText(150),
-  criteria: taskText(200),
-  sessionId: z.uuid().optional(),
-});
+export const taskSpec = z
+  .strictObject({
+    goal: taskText(300),
+    inputVersion: taskText(120),
+    deliverable: taskText(150),
+    criteria: taskText(200),
+    sessionId: z.uuid().optional(),
+    stages: z.array(taskText(160)).nonempty().optional(),
+    startAt: z.iso
+      .datetime({ precision: 3 })
+      .refine((x) => !x.startsWith("0000"))
+      .optional(),
+    maxRuns: z.int32().positive().optional(),
+    autoAccept: z
+      .strictObject({ name: artifact.shape.name, sha256: z.hash("sha256").toLowerCase() })
+      .optional(),
+  })
+  .refine((s) => !s.startAt || Boolean(s.sessionId && s.stages))
+  .refine((s) => !s.maxRuns || s.maxRuns >= (s.stages?.length ?? 1));
 export type TaskSpec = z.infer<typeof taskSpec>;
 const revision = z.number().int().nonnegative();
 export const taskAction = z.discriminatedUnion("action", [
@@ -548,7 +568,20 @@ export const taskSummary = z.object({
   sessionId: z.uuid().nullable(),
   workspaceId: z.uuid().nullable(),
   revision,
-  status: z.enum(["DRAFT", "RUNNING", "REVIEW", "CHANGES", "BLOCKED", "DELIVERED", "CANCELLED"]),
+  stage: z.int().positive(),
+  dueAt: z.string().nullable(),
+  dispatchError: z.string().nullable(),
+  status: z.enum([
+    "SCHEDULED",
+    "CHECKING",
+    "DRAFT",
+    "RUNNING",
+    "REVIEW",
+    "CHANGES",
+    "BLOCKED",
+    "DELIVERED",
+    "CANCELLED",
+  ]),
   updated: z.string(),
   count: z.number().int(),
   cancellation: z.string().nullable(),
@@ -557,6 +590,9 @@ export const taskPage = z.object({ items: taskSummary.array(), more: z.boolean()
 export const taskDetail = taskSummary.extend({
   attempts: z.array(
     run.pick({ id: true, status: true, started: true }).extend({
+      stage: z.int().positive(),
+      scheduled: z.boolean(),
+      verification: z.enum(["matched", "mismatch"]).nullable(),
       instruction: z.string(),
       decision: z.enum(["accept", "reject"]).nullable(),
       note: z.string().nullable(),

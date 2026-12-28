@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { expect, it, vi } from "vitest";
 import { taskDetail } from "../../packages/protocol/src/public.ts";
 
@@ -114,6 +114,96 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       ).toBe(200);
       expect((await call(boundPath)).json().status).toBe("CANCELLED");
       expect((await call("")).json().items).toHaveLength(2);
+      const tick = () =>
+        store.tickTask((a) => a.tenantId === actor.tenantId && a.ownerId === actor.ownerId);
+      const name = "report.md";
+      const autoAccept = { name, sha256: createHash("sha256").update("verified").digest("hex") };
+      const policy = {
+        ...spec,
+        sessionId: session,
+        stages: ["核对输入", "生成报告"],
+        maxRuns: 2,
+        startAt: new Date(0).toISOString(),
+        autoAccept,
+      };
+      for (const invalid of [
+        { maxRuns: 1 },
+        { sessionId: undefined },
+        { stages: [] },
+        { startAt: "never" },
+      ]) {
+        expect((await call("", { ...policy, ...invalid })).statusCode).toBe(400);
+      }
+      const later = (
+        await call("", { ...policy, startAt: new Date(Date.now() + 3600000).toISOString() })
+      ).json().id;
+      await tick();
+      expect(await store.getTask(actor, later)).toMatchObject({ status: "SCHEDULED", count: 0 });
+      expect((await call(`/${later}/actions`, run)).json().code).toBe("TASK_SCHEDULED");
+      expect(
+        (await call(`/${later}/actions`, { action: "cancel", revision: 0, note: "撤销" }))
+          .statusCode,
+      ).toBe(200);
+      const planned = (await call("", policy)).json().id;
+      const inspect = () => store.getTask(actor, planned);
+      await Promise.all([tick(), tick()]);
+      expect(await inspect()).toMatchObject({
+        count: 1,
+        stage: 1,
+        attempts: [{ instruction: "核对输入", scheduled: true }],
+      });
+      async function finishStage(taskId: string, content: string) {
+        const attempt = (await store.getTask(actor, taskId))?.attempts[0];
+        if (!attempt) throw Error("missing stage");
+        const lease = await store.claim(attempt.id);
+        if (!lease) throw Error("missing lease");
+        expect((await store.getRun(actor, attempt.id))?.text).toContain(attempt.instruction);
+        expect(await store.succeed(lease, null, undefined, [{ name, content }])).toBe(true);
+        return attempt.id;
+      }
+      const stage1 = await finishStage(planned, "verified");
+      await tick();
+      expect((await inspect())?.status).toBe("REVIEW");
+      expect(
+        (await call(`/${planned}/actions`, { ...accept, revision: 1, runId: stage1 })).statusCode,
+      ).toBe(200);
+      expect(await inspect()).toMatchObject({ stage: 2, status: "SCHEDULED" });
+      await tick();
+      expect(await inspect()).toMatchObject({
+        count: 2,
+        attempts: [{ stage: 2, instruction: "生成报告" }, { stage: 1 }],
+      });
+      await finishStage(planned, "verified");
+      expect((await inspect())?.status).toBe("CHECKING");
+      await Promise.all([tick(), tick()]);
+      expect(await inspect()).toMatchObject({ status: "DELIVERED", revision: 4 });
+      expect((await inspect())?.attempts[0].verification).toBe("matched");
+      const single = { ...policy, stages: ["一次"], maxRuns: 1 };
+      const mismatch = (await call("", single)).json().id;
+      await tick();
+      const busy = (await call("", single)).json().id;
+      await tick();
+      expect(await store.getTask(actor, busy)).toMatchObject({
+        status: "BLOCKED",
+        dispatchError: "SESSION_BUSY",
+        count: 0,
+      });
+      const bad = await finishStage(mismatch, "unexpected");
+      await tick();
+      expect(await store.getTask(actor, mismatch)).toMatchObject({
+        status: "REVIEW",
+        attempts: [{ verification: "mismatch", decision: null }],
+      });
+      const limited = `/${mismatch}/actions`;
+      expect((await call(limited, { ...reject, revision: 2, runId: bad })).statusCode).toBe(200);
+      expect((await call(limited, { ...run, revision: 3 })).json().code).toBe("BUDGET_EXHAUSTED");
+      const revoked = (await call("", single)).json().id;
+      await store.tickTask(() => false);
+      expect(await store.getTask(actor, revoked)).toMatchObject({
+        dispatchError: "OWNER_DISABLED",
+        count: 0,
+      });
+      expect((await store.getTask(actor, busy))?.count).toBe(0);
       const cloud = await store.createSession(actor, {
         ref: "c".repeat(64),
         model: "cloud",

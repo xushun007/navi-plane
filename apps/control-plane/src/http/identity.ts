@@ -95,3 +95,9 @@ export function installIdentity(app: FastifyInstance) {
     req.principal = account.principal;
   });
 }
+
+export function taskOwners() {
+  const principals = loadAccounts()?.map((a) => a.principal) ?? [localPrincipal];
+  return (actor: Principal) =>
+    principals.some((p) => p.tenantId === actor.tenantId && p.ownerId === actor.ownerId);
+}

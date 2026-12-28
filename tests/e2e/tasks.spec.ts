@@ -129,3 +129,37 @@ test("creates an independent task, rejects the first attempt and accepts the sec
   await expect(dialog.getByText("已交付 · 2 次执行")).toBeVisible();
   await expect(button("再次执行")).toHaveCount(0);
 });
+
+test("validates the budget and automatically starts the approved next stage", async ({
+  page,
+  request,
+}) => {
+  test.skip(process.env.NAVI_TASK_DEMO !== "1", "Requires isolated Fake Harness");
+  test.setTimeout(60000);
+  expect((await (await request.get("/v1/capabilities")).json()).target).toBeNull();
+  await page.goto("/");
+  await page.getByRole("button", { name: "任务中心" }).click();
+  const dialog = page.getByRole("dialog", { name: "任务中心" });
+  const button = (name: string) => dialog.getByRole("button", { name, exact: true });
+  await button("新建任务").click();
+  for (const label of ["任务目标", "输入版本", "预期交付物", "验收标准"])
+    await dialog.getByLabel(label, { exact: true }).fill(label);
+  await dialog.getByText("阶段、调度与验收（可选）").click();
+  await dialog.getByLabel(/阶段指令/).fill("整理输入\n完成交付");
+  const limit = dialog.getByLabel("最多执行次数");
+  await limit.fill("1");
+  await button("保存任务").click();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await limit.fill("2");
+  await button("保存任务").click();
+  await button("开始执行").click();
+  await expect(dialog.getByText("待验收 · 1 次执行")).toBeVisible({ timeout: 18000 });
+  await dialog.getByLabel("验收意见与证据").fill("输入已核对");
+  await button("通过并启动下一阶段").click();
+  await expect(dialog.getByText("待验收 · 2 次执行")).toBeVisible({ timeout: 18000 });
+  await expect(dialog.getByText("阶段 2 · 自动调度")).toBeVisible();
+  await dialog.getByLabel("验收意见与证据").fill("需修改");
+  await button("退回修改").click();
+  await expect(dialog.getByText("已退回 · 2 次执行")).toBeVisible();
+  await expect(button("再次执行")).toHaveCount(0);
+});

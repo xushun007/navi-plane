@@ -16,6 +16,8 @@ import { Button } from "../../shared/ui/Button";
 import { RunVerification } from "../verification/RunVerification";
 
 const labels = {
+  SCHEDULED: "等待调度",
+  CHECKING: "核验交付物中",
   DRAFT: "待执行",
   RUNNING: "执行中或排队中",
   REVIEW: "待验收",
@@ -86,8 +88,20 @@ function Create({ sessions, created }: { sessions: Session[]; created: (id: stri
       onSubmit={async (e) => {
         e.preventDefault();
         const data = new FormData(e.currentTarget);
+        const stages = String(data.get("stages") ?? "")
+          .split("\n")
+          .map((x) => x.trim())
+          .filter(Boolean);
+        const start = String(data.get("startAt") ?? "");
         const spec = taskSpec.safeParse({
-          ...Object.fromEntries(data),
+          ...Object.fromEntries(fields.map(([k]) => [k, data.get(k)])),
+          stages: stages.length ? stages : undefined,
+          maxRuns: data.get("maxRuns") ? Number(data.get("maxRuns")) : undefined,
+          startAt: start ? new Date(start).toISOString() : undefined,
+          autoAccept:
+            data.get("name") || data.get("sha256")
+              ? { name: data.get("name"), sha256: data.get("sha256") }
+              : undefined,
           sessionId: data.get("sessionId") || undefined,
         });
         mark(!spec.success);
@@ -113,9 +127,40 @@ function Create({ sessions, created }: { sessions: Session[]; created: (id: stri
           ))}
         </select>
       </label>
-      <small>绑定已有会话会沿用它的上下文和工作区。保存任务不会调用模型。</small>
+      <small>绑定已有会话会沿用它的上下文和工作区。未设置定时启动时，保存后需手动执行。</small>
+      <details>
+        <summary>阶段、调度与验收（可选）</summary>
+        <div className="business-form">
+          <label>
+            阶段指令（每行一个阶段，最多 160 字）
+            <textarea name="stages" rows={3} disabled={busy} />
+          </label>
+          <small>中间阶段需人工验收，通过后自动执行下一阶段。每次执行都可能产生费用。</small>
+          <label>
+            定时启动（本地时间）
+            <input type="datetime-local" name="startAt" disabled={busy} />
+          </label>
+          <small>定时启动需要绑定已有会话并填写阶段指令。过去的时间会立即调度。</small>
+          <label>
+            最多执行次数
+            <input type="number" min={1} step={1} name="maxRuns" disabled={busy} />
+          </label>
+          <small>次数不能少于阶段数。失败、停止和重试都占用次数。</small>
+          <label>
+            自动验收文件名
+            <input name="name" placeholder="report.md" disabled={busy} />
+          </label>
+          <label>
+            预期 SHA-256
+            <input name="sha256" maxLength={64} disabled={busy} />
+          </label>
+          <small>
+            同时填写两项即启用最终自动交付。仅当最后一轮成功且唯一输出文件完全匹配时通过，其他成功结果转人工验收。
+          </small>
+        </div>
+      </details>
       {error && <span role="alert">{error}</span>}
-      {invalid && <span role="alert">请检查必填项和输入长度。</span>}
+      {invalid && <span role="alert">请检查必填项、阶段长度、定时依赖、次数和验收文件配置。</span>}
       <Button type="submit" disabled={busy}>
         保存任务
       </Button>
@@ -192,6 +237,11 @@ function Actions({
   const { id, status, revision, attempts, sessionId } = item;
   const review = status === "REVIEW";
   const current = attempts[0];
+  const nextStage = item.stage < (item.spec.stages?.length ?? 1);
+  const exhausted = item.spec.maxRuns !== undefined && item.count >= item.spec.maxRuns;
+  const planned = item.spec.stages?.[item.stage - 1];
+  const canRun = status !== "SCHEDULED" && !exhausted;
+  if (status === "CHECKING") return null;
   if (status === "DELIVERED" || status === "CANCELLED") return null;
   if (status === "RUNNING")
     return (
@@ -228,11 +278,17 @@ function Actions({
         </small>
       )}
       {review && (
-        <small>请核对本轮输出和验收标准。交付后任务关闭，后续会话不会修改验收结果。</small>
+        <small>
+          {nextStage
+            ? "验收通过后将自动调度下一阶段，可能产生费用。"
+            : "请核对本轮输出和验收标准。交付后任务关闭，后续会话不会修改验收结果。"}
+        </small>
       )}
+      {exhausted && <small>执行次数已用完，不能再启动新一轮。</small>}
       <label>
-        {review ? "验收意见与证据" : "本轮指令或取消原因"}
+        {review ? "验收意见与证据" : canRun ? "本轮指令或取消原因" : "取消原因"}
         <textarea
+          placeholder={!review && canRun ? planned : undefined}
           rows={2}
           maxLength={review ? 500 : 160}
           disabled={busy}
@@ -248,7 +304,7 @@ function Actions({
               disabled={busy || !note.trim()}
               onClick={() => void act({ action: "accept", revision, runId: current.id, note })}
             >
-              验收通过并交付
+              {nextStage ? "通过并启动下一阶段" : "验收通过并交付"}
             </Button>
             <Button
               variant="outline"
@@ -260,19 +316,21 @@ function Actions({
           </>
         ) : (
           <>
-            <Button
-              disabled={busy || !note.trim()}
-              onClick={() =>
-                void act({
-                  action: "run",
-                  revision,
-                  instruction: note,
-                  ref: sessionId ? null : (target?.ref ?? null),
-                })
-              }
-            >
-              {item.count ? "再次执行" : "开始执行"}
-            </Button>
+            {canRun && (
+              <Button
+                disabled={busy || (!note.trim() && !planned)}
+                onClick={() =>
+                  void act({
+                    action: "run",
+                    revision,
+                    instruction: note.trim() || planned || "",
+                    ref: sessionId ? null : (target?.ref ?? null),
+                  })
+                }
+              >
+                {item.count ? "再次执行" : "开始执行"}
+              </Button>
+            )}
             <Button
               variant="outline"
               disabled={busy || !note.trim()}
@@ -319,11 +377,12 @@ export function TaskBoard({ sessions, target, select }: Props) {
           const next = taskDetail.parse(data);
           if (next.id !== id) throw Error();
           set(next);
-          if (next.status === "RUNNING") timer = window.setTimeout(read, 4000);
+          if (["SCHEDULED", "CHECKING", "RUNNING"].includes(next.status))
+            timer = window.setTimeout(read, 4000);
         } else {
           const next = taskPage.parse(data);
           show(next);
-          if (next.items.some((task) => task.status === "RUNNING"))
+          if (next.items.some((task) => ["SCHEDULED", "CHECKING", "RUNNING"].includes(task.status)))
             timer = window.setTimeout(read, 5000);
         }
         fail(false);
@@ -377,6 +436,30 @@ export function TaskBoard({ sessions, target, select }: Props) {
                     <small>{title}</small> <span>{item.spec[name]}</span>
                   </div>
                 ))}
+                {item.spec.stages && (
+                  <div>
+                    阶段 {item.stage} / {item.spec.stages.length}
+                    <ol>
+                      {item.spec.stages.map((line, i) => (
+                        // biome-ignore lint/suspicious/noArrayIndexKey: Stage numbers are immutable identifiers.
+                        <li key={`${i}-${line}`}>
+                          {i + 1 === item.stage ? <strong>{line}</strong> : line}
+                        </li>
+                      ))}
+                    </ol>
+                  </div>
+                )}
+                {item.dueAt && <div>计划执行 · {new Date(item.dueAt).toLocaleString()}</div>}
+                {item.spec.maxRuns && <div>剩余执行次数 · {item.spec.maxRuns - item.count}</div>}
+                {item.spec.autoAccept && (
+                  <div>
+                    最终自动验收 · {item.spec.autoAccept.name} · SHA-256{" "}
+                    {item.spec.autoAccept.sha256}
+                  </div>
+                )}
+                {item.dispatchError && (
+                  <p role="alert">调度已停止 · {item.dispatchError}，请处理后手动执行。</p>
+                )}
                 {item.workspaceId && <small>工作区 {item.workspaceId}</small>}
                 {item.sessionId && (
                   <Button variant="ghost" onClick={() => select(item.sessionId as string)}>
@@ -390,6 +473,14 @@ export function TaskBoard({ sessions, target, select }: Props) {
                   <strong>
                     第 {item.count - index} 次执行 · {executionLabels[attempt.status]}
                   </strong>
+                  {item.spec.stages && (
+                    <small>
+                      阶段 {attempt.stage} · {attempt.scheduled ? "自动调度" : "手动启动"}
+                    </small>
+                  )}
+                  {attempt.verification === "mismatch" && (
+                    <p role="alert">自动验收未匹配，请人工核对交付物。</p>
+                  )}
                   <div>{attempt.instruction}</div>
                   <small>{attempt.id}</small>
                   {index === 0 && attempt.status !== "RUNNING" ? (

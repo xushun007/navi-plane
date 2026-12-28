@@ -68,7 +68,13 @@ export {
   pendingSteering,
 } from "./infrastructure/postgres/steering.ts";
 export { submit, submitEvent } from "./infrastructure/postgres/submission.ts";
-export { changeTask, createTask, getTask, tasks } from "./infrastructure/postgres/tasks.ts";
+export {
+  changeTask,
+  createTask,
+  getTask,
+  tasks,
+  tickTask,
+} from "./infrastructure/postgres/tasks.ts";
 export { commitWorkspace, getWorkspace, workHistory } from "./infrastructure/postgres/workspace.ts";
 export {
   changeWorkspace,

@@ -1,12 +1,18 @@
 import { setTimeout as wait } from "node:timers/promises";
+import type { Identity } from "@navi/protocol/public";
 import type { FastifyBaseLogger } from "fastify";
-import { claim, reconcile } from "../../storage.ts";
+import { claim, reconcile, tickTask } from "../../storage.ts";
 import { execute } from "../runs/execute.ts";
 import { sweepSandboxes } from "../sandboxes/lifecycle.ts";
 
-export async function work(signal: AbortSignal, log: FastifyBaseLogger) {
+export async function work(
+  signal: AbortSignal,
+  log: FastifyBaseLogger,
+  enabled: (actor: Identity) => boolean,
+) {
   const active = new Set<Promise<void>>();
   let nextCheck = 0;
+  let transition: Promise<void> | undefined;
   let nextSweep = 0;
   while (!signal.aborted) {
     try {
@@ -25,6 +31,12 @@ export async function work(signal: AbortSignal, log: FastifyBaseLogger) {
         for (const run of await reconcile())
           log.warn(run, run.dispatched ? "run.lease_expired" : "run.queue_expired");
         nextCheck = performance.now() + 1000;
+        // A scheduled admission may wait for a Session lock. Keep claiming unrelated Runs.
+        transition ??= tickTask(enabled)
+          .catch(() => log.error("tasks.tick_failed"))
+          .finally(() => {
+            transition = undefined;
+          });
       }
       while (!signal.aborted && active.size < 4) {
         const lease = await claim();
@@ -39,4 +51,5 @@ export async function work(signal: AbortSignal, log: FastifyBaseLogger) {
     }
     await wait(200, undefined, { signal }).catch(() => {});
   }
+  await transition;
 }
