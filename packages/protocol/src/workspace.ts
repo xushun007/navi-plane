@@ -1,5 +1,12 @@
 import { z } from "zod";
 import { workspaceInfo } from "./workspace-model.ts";
+// Raw bytes in a checkpoint, before JSON and base64 encoding.
+export const workspaceLimits = {
+  maxEntries: 2048,
+  maxBytes: 16 * 1024 * 1024,
+  maxFileBytes: 2 * 1024 * 1024,
+} as const;
+
 export const workPath = z
   .string()
   .min(1)
@@ -14,10 +21,10 @@ export const workVersion = z.string().regex(/^[0-9a-f]{64}$/);
 export const workEntry = z.strictObject({
   path: workPath,
   kind: z.enum(["file", "directory"]),
-  bytes: z.number().int().min(0).max(2097152),
+  bytes: z.number().int().min(0).max(workspaceLimits.maxFileBytes),
   text: z.boolean(),
 });
-export const workEntries = z.array(workEntry).max(256);
+export const workEntries = z.array(workEntry).max(workspaceLimits.maxEntries);
 export type WorkEntry = z.infer<typeof workEntry>;
 export const workList = z.strictObject({
   workspace: workspaceInfo.optional(),
@@ -30,7 +37,7 @@ export const workRead = z.strictObject({ version: workVersion, path: workPath })
 export const workEdit = workRead.extend({
   content: z
     .string()
-    .max(2097152)
+    .max(workspaceLimits.maxFileBytes)
     .refine((v) => !v.includes("\0") && !/\p{Cs}/u.test(v)),
 });
 
@@ -45,7 +52,7 @@ export const workChanges = z
         .nullable(),
     }),
   )
-  .max(512);
+  .max(2 * workspaceLimits.maxEntries);
 export type WorkChange = z.infer<typeof workChanges>[number];
 export const workComparison = z.strictObject({
   version: workVersion,

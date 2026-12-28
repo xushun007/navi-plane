@@ -1,7 +1,7 @@
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { join } from "node:path";
-import { artifact } from "@navi/protocol/public";
+import { artifact, workspaceLimits } from "@navi/protocol/public";
 import { z } from "zod";
 
 const storedPath = z
@@ -9,10 +9,26 @@ const storedPath = z
   .startsWith("/work/")
   .max(512)
   .refine((p) => !p.split("/").includes(".."));
-export const shellState = z.object({
-  files: z.array(z.tuple([storedPath, z.base64()])).max(256),
-  directories: z.array(storedPath).max(256),
-});
+// Bound encoded I/O separately. Reserve space for per-file base64 padding,
+// UTF-8 paths (up to 512 code units each), JSON framing and Bash output.
+export const maxSnapshotBytes =
+  4 * Math.ceil(workspaceLimits.maxBytes / 3) + workspaceLimits.maxEntries * 2048 + 128 * 1024;
+
+export const shellState = z
+  .object({
+    files: z.array(z.tuple([storedPath, z.base64()])).max(workspaceLimits.maxEntries),
+    directories: z.array(storedPath).max(workspaceLimits.maxEntries),
+  })
+  .refine(({ files, directories }) => {
+    if (files.length + directories.length > workspaceLimits.maxEntries) return false;
+    let total = 0;
+    for (const [, encoded] of files) {
+      const size = Buffer.byteLength(encoded, "base64");
+      total += size;
+      if (size > workspaceLimits.maxFileBytes || total > workspaceLimits.maxBytes) return false;
+    }
+    return true;
+  });
 
 function workPath(path: string) {
   const relative = path.startsWith("/work/") ? path.slice(6) : path.replace(/^\.\//, "");
@@ -39,7 +55,7 @@ export async function readWorkFile(cwd: string, path: string): Promise<string> {
       if (
         !stat.isFile() ||
         stat.nlink !== 1 ||
-        stat.size > 4194304 ||
+        stat.size > maxSnapshotBytes ||
         (process.getuid && stat.uid !== process.getuid()) ||
         stat.mode & 0o022
       )

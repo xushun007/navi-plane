@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import type { Execution, WorkspaceRequest } from "@navi/protocol/internal";
 import { session } from "@navi/protocol/public";
 import type { z } from "zod";
-import { shellState } from "./work-file.ts";
+import { maxSnapshotBytes, shellState } from "./work-file.ts";
 
 export class WorkspaceError extends Error {
   constructor() {
@@ -94,7 +94,8 @@ async function snapshotSource(snapshots: string, version: string, device: number
 
 async function readState(path: string, device: number, signal?: AbortSignal) {
   const entry = await checkedEntry(path, device);
-  if (!entry.isFile() || entry.nlink !== 1 || entry.size > 4194304) throw new WorkspaceError();
+  if (!entry.isFile() || entry.nlink !== 1 || entry.size > maxSnapshotBytes)
+    throw new WorkspaceError();
   const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const actual = await handle.stat();
@@ -111,7 +112,7 @@ async function readState(path: string, device: number, signal?: AbortSignal) {
 }
 
 async function saveCheckpoint(drafts: string, device: number, bytes: Buffer, signal?: AbortSignal) {
-  if (bytes.length > 4194304) throw new WorkspaceError();
+  if (bytes.length > maxSnapshotBytes) throw new WorkspaceError();
   await directory(drafts, device);
   const version = randomUUID();
   await writeFile(join(drafts, version), bytes, { flag: "wx", mode: 0o600, signal });

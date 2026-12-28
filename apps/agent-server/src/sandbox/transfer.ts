@@ -1,8 +1,7 @@
-import { workPath } from "@navi/protocol/public";
-import { shellState } from "../workspace/work-file.ts";
+import { workPath, workspaceLimits } from "@navi/protocol/public";
+import { maxSnapshotBytes, shellState } from "../workspace/work-file.ts";
 
-const maxBytes = 2 * 1024 * 1024;
-const maxEntries = 256;
+const { maxEntries, maxBytes, maxFileBytes } = workspaceLimits;
 const transient = [".git", "node_modules", ".venv", "__pycache__"];
 
 // Programs are constant. The request, attachment names and file bytes never enter the shell.
@@ -79,7 +78,7 @@ for path in sorted(state["directories"]):
 for path, encoded in state["files"]:
     data = base64.b64decode(encoded, validate=True)
     limit -= len(data)
-    if limit < 0:
+    if limit < 0 or len(data) > ${maxFileBytes}:
         raise ValueError()
     add(path, data)
 for name, text in state["attachments"]:
@@ -201,10 +200,10 @@ def visit(parent, name, path):
             directories.append(path)
             walk(fd, path)
         else:
-            if actual.st_nlink != 1 or actual.st_size > limit:
+            if actual.st_nlink != 1 or actual.st_size > min(limit, ${maxFileBytes}):
                 raise ValueError()
             with os.fdopen(fd, "rb", closefd=False) as stream:
-                data = stream.read(limit + 1)
+                data = stream.read(actual.st_size + 1)
             if len(data) != actual.st_size or os.fstat(fd).st_mtime_ns != actual.st_mtime_ns:
                 raise ValueError()
             limit -= len(data)
@@ -230,22 +229,25 @@ print(json.dumps({"files": sorted(files), "directories": sorted(directories)}, e
 // The guest can forge its response, including bypassing every check in captureCommand.
 export function decodeSnapshot(raw: string) {
   try {
-    if (Buffer.byteLength(raw) > 4 * 1024 * 1024) throw new Error();
+    if (Buffer.byteLength(raw) > maxSnapshotBytes) throw new Error();
+    // A byte limit alone allows millions of tiny JSON values. Bound allocations
+    // before JSON.parse and Zod. A file costs one array and up to two commas.
+    let budget = 4 + 3 * maxEntries;
+    let quoted = false;
+    for (const [token] of raw.matchAll(/\\.|"|,|\[|\{/g)) {
+      if (token === '"') quoted = !quoted;
+      else if (!quoted && --budget < 0) throw new Error();
+    }
     const state = shellState.strict().parse(JSON.parse(raw));
     const folders = new Set(state.directories);
     const paths = [...state.directories, ...state.files.map(([path]) => path)];
-    if (paths.length > maxEntries || new Set(paths).size !== paths.length) throw new Error();
+    if (new Set(paths).size !== paths.length) throw new Error();
     for (const path of paths) {
       const relative = workPath.parse(path.slice(6));
       const parent = path.slice(0, path.lastIndexOf("/"));
       if (parent !== "/work" && !folders.has(parent)) throw new Error();
       if (folders.has(path) && transient.includes(relative.slice(relative.lastIndexOf("/") + 1)))
         throw new Error();
-    }
-    let bytes = 0;
-    for (const [, encoded] of state.files) {
-      bytes += Buffer.byteLength(encoded, "base64");
-      if (bytes > maxBytes) throw new Error();
     }
     return state;
   } catch {

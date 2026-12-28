@@ -22,7 +22,14 @@ import {
   usage,
   workspaceGit,
 } from "./public.ts";
-import { workChanges, workEdit, workEntries, workPath, workSources } from "./workspace.ts";
+import {
+  workChanges,
+  workEdit,
+  workEntries,
+  workPath,
+  workSources,
+  workspaceLimits,
+} from "./workspace.ts";
 // Private control-to-agent data. Never include recovery text in public Run snapshots.
 export const contextWindow = 16;
 export const answerPreview = 1500;
@@ -186,7 +193,10 @@ export const workspaceReply = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("list"), entries: workEntries }),
   z.strictObject({ action: z.literal("compare"), result: z.union([workChanges, workSources]) }),
   z.strictObject({ action: z.literal("restore"), checkpoint: z.uuid() }),
-  z.strictObject({ action: z.literal("read"), data: z.base64().max(2796204) }),
+  z.strictObject({
+    action: z.literal("read"),
+    data: z.base64().max(4 * Math.ceil(workspaceLimits.maxFileBytes / 3)),
+  }),
   z.strictObject({ action: z.literal("edit"), checkpoint: z.uuid(), entries: workEntries }),
 ]);
 export type WorkspaceReply = z.infer<typeof workspaceReply>;

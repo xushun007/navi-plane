@@ -4,11 +4,12 @@ import { readFile, rename, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { workspaceLimits } from "@navi/protocol/public";
 import { z } from "zod";
 import type { DocumentPart } from "../../attachments/extract.ts";
 import { SandboxFailure } from "../../sandbox/failure.ts";
 import type { CloudSession } from "../../sandbox/session.ts";
-import { shellState } from "../../workspace/work-file.ts";
+import { maxSnapshotBytes, shellState } from "../../workspace/work-file.ts";
 import { defineTool } from "../definition.ts";
 import { fileChanges, type ShellChanges } from "./bash-display.ts";
 import { repositories } from "./github-download.ts";
@@ -57,7 +58,7 @@ function invoke(input: string, signal: AbortSignal, references?: string) {
         timeout: 12000,
         signal,
         killSignal: "SIGKILL",
-        maxBuffer: 4194304,
+        maxBuffer: maxSnapshotBytes,
         encoding: "utf8",
       },
       (err, stdout) => (err ? reject(new Error("Bash worker failed")) : resolve(stdout)),
@@ -100,7 +101,7 @@ export function bashSession(
         ? await cloud.run(parsed, state, attachments, received)
         : JSON.parse(
             await invoke(
-              JSON.stringify({ ...state, attachments, command: parsed }),
+              JSON.stringify({ ...state, attachments, command: parsed, workspaceLimits }),
               signal,
               repos ? await repos.ready() : references,
             ),

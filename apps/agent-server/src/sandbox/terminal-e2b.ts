@@ -1,5 +1,6 @@
 import type { TerminalOpen } from "@navi/protocol/internal";
 import { loadRegistry } from "../bootstrap/config.ts";
+import { maxSnapshotBytes } from "../workspace/work-file.ts";
 import { openWorkState } from "../workspace/workspace.ts";
 import { packageEnvironment } from "./config.ts";
 import { adapter, connectTerminal } from "./e2b.ts";
@@ -70,7 +71,7 @@ export const openTerminal: TerminalProvider = async (request: TerminalOpen, outp
       cwd: "/",
       signal,
       timeoutMs: 30000,
-      limit: 4194304,
+      limit: maxSnapshotBytes,
     });
     if (result.exitCode !== 0) throw new Error("Capture failed");
     return decodeSnapshot(result.stdout);

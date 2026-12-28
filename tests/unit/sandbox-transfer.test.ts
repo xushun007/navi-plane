@@ -22,6 +22,9 @@ import {
   restoreCommand,
 } from "../../apps/agent-server/src/sandbox/transfer.ts";
 
+import { maxSnapshotBytes } from "../../apps/agent-server/src/workspace/work-file.ts";
+import { workspaceLimits } from "../../packages/protocol/src/public.ts";
+
 let root: string;
 const execute = promisify(execFile);
 const empty = { directories: [], files: [], attachments: [] };
@@ -42,7 +45,7 @@ async function guest(command: string) {
     .replace(" - / user ", ' - . "$1" ');
   const result = await execute("/bin/sh", ["-c", local, "sh", userInfo().username], {
     cwd: root,
-    maxBuffer: 4 * 1024 * 1024,
+    maxBuffer: maxSnapshotBytes,
   });
   return result.stdout;
 }
@@ -65,17 +68,28 @@ it("round-trips bytes, nested paths and empty folders, excludes attachments and 
   }
   expect(decodeSnapshot(await guest(captureCommand()))).toEqual(state);
 });
-it("enforces the 2 MiB boundary on both sides", async () => {
+it("round-trips a full 16 MiB checkpoint and rejects one extra byte", async () => {
   const data = Buffer.alloc(2 * 1024 * 1024).toString("base64");
-  const state = { ...empty, files: [["/work/file", data]] };
+  const state = { ...empty, files: Array.from({ length: 8 }, (_, i) => [`/work/file${i}`, data]) };
   await restore(state);
   const snapshot = decodeSnapshot(await guest(captureCommand()));
-  expect(snapshot.files[0]?.[1] === data).toBe(true);
+  expect(snapshot.files).toHaveLength(8);
+  expect(snapshot.files.every(([, content]) => content === data)).toBe(true);
   await writeFile(join(root, "work/more"), "x");
   await expect(guest(captureCommand())).rejects.toThrow();
   snapshot.files.push(["/work/more", "eA=="]);
   expect(() => decodeSnapshot(JSON.stringify(snapshot))).toThrow("Invalid sandbox snapshot");
 });
+it("rejects a file over 2 MiB even below the total limit", async () => {
+  const bytes = Buffer.alloc(2 * 1024 * 1024 + 1);
+  const state = { files: [["/work/data", bytes.toString("base64")]], directories: [] };
+  expect(() => decodeSnapshot(JSON.stringify(state))).toThrow("Invalid sandbox snapshot");
+  await expect(restore({ ...state, attachments: [] })).rejects.toThrow();
+  await restore(empty);
+  await writeFile(join(root, "work/data"), bytes);
+  await expect(guest(captureCommand())).rejects.toThrow();
+});
+
 it("refuses symlinks, hard links and FIFOs", async () => {
   await restore(empty);
   const target = join(root, "work/other");
@@ -100,6 +114,14 @@ it("does not restore through a pre-existing work symlink", async () => {
   await expect(readFile(join(root, "tmp/new"))).rejects.toMatchObject({ code: "ENOENT" });
 });
 it("checks guest responses independently before they reach the checkpoint", () => {
+  // JSON delimiters that occur inside a valid filename do not consume the structural budget.
+  const paths = Array.from({ length: workspaceLimits.maxEntries }, (_, i) => `/work/,"[{,${i}`);
+  expect(decodeSnapshot(JSON.stringify({ directories: paths, files: [] })).directories).toEqual(
+    paths,
+  );
+  expect(() => decodeSnapshot(`{"files":[${"[],".repeat(10000)}[]],"directories":[]}`)).toThrow(
+    "Invalid sandbox snapshot",
+  );
   for (const invalid of [
     { files: [["/work/../escape", ""]] },
     { files: [["/work/hidden/data", ""]] },
@@ -108,7 +130,7 @@ it("checks guest responses independently before they reach the checkpoint", () =
     { directories: ["/work/sub", "/work/sub/node_modules"] },
     {
       files: [["/work/extra", ""]],
-      directories: Array.from({ length: 256 }, (_, i) => `/work/${i}`),
+      directories: Array.from({ length: workspaceLimits.maxEntries }, (_, i) => `/work/${i}`),
     },
   ]) {
     expect(() =>

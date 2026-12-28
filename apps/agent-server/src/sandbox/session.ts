@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { SandboxInfo } from "@navi/protocol/internal";
 import { previewPort } from "@navi/protocol/public";
 import type { z } from "zod";
-import type { shellState } from "../workspace/work-file.ts";
+import { maxSnapshotBytes, type shellState } from "../workspace/work-file.ts";
 import type { E2BConfig } from "./config.ts";
 import { type Binding, createE2B } from "./e2b.ts";
 import { SandboxFailure } from "./failure.ts";
@@ -161,7 +161,7 @@ export function cloudSession(
         return { ...result, state };
       }
       phase = "capture";
-      const captured = await guest.run(captureCommand(), { ...common, limit: 4194304 });
+      const captured = await guest.run(captureCommand(), { ...common, limit: maxSnapshotBytes });
       signal.throwIfAborted();
       if (captured.exitCode !== 0) throw new SandboxFailure(phase);
       const next = decodeSnapshot(captured.stdout);

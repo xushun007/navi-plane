@@ -9,12 +9,10 @@ import { openWorkState, WorkspaceError } from "./workspace.ts";
 
 function describe(state: z.infer<typeof shellState>) {
   const entries = new Map<string, WorkEntry>();
-  let total = 0;
   function add(name: string, data?: Buffer) {
     const path = workPath.parse(name.slice("/work/".length));
     if (entries.has(path)) throw new WorkspaceError();
     const bytes = data?.length ?? 0;
-    total += bytes;
     entries.set(path, {
       path,
       kind: data ? "file" : "directory",
@@ -28,8 +26,7 @@ function describe(state: z.infer<typeof shellState>) {
     const i = path.lastIndexOf("/");
     if (i >= 0 && entries.get(path.slice(0, i))?.kind !== "directory") throw new WorkspaceError();
   }
-  if (entries.size > 256 || total > 2097152) throw new WorkspaceError();
-  return { entries, total };
+  return entries;
 }
 
 export async function workspaceHandler(req: FastifyRequest, reply: FastifyReply) {
@@ -44,7 +41,7 @@ export async function workspaceHandler(req: FastifyRequest, reply: FastifyReply)
   if (input.action === "edit") return reply.code(403).send({ code: "READ_ONLY" });
   try {
     const workspace = await openWorkState(input, { allowEmpty: input.action === "restore" });
-    const { entries } = describe(workspace?.state ?? { files: [], directories: [] });
+    const entries = describe(workspace?.state ?? { files: [], directories: [] });
     if (input.action === "restore") {
       if (!workspace) throw new WorkspaceError();
       return workspaceReply.parse({ action: "restore", checkpoint: await workspace.save() });
