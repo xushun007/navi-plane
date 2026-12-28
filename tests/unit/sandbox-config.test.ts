@@ -237,3 +237,18 @@ it("keeps cleanup independent of the model but fences credentials, endpoints and
     expect(other.resolveBound(request)).toBeUndefined();
   }
 });
+
+it("pins private named volumes separately from dynamic mounts and local storage", () => {
+  const env = { ...local, ...cloud, SANDBOX_AGENTICFS_VOLUME: "navi-test-fs" };
+  const configured = loadRegistry(env);
+  const target = configured.capabilities.target;
+  expect(target?.cloud?.storage).toBe("agenticfs");
+  expect(JSON.stringify(configured.capabilities)).not.toContain("navi-test-fs");
+  if (!target) throw Error("missing target");
+  expect(loadRegistry({ ...env, SANDBOX_AGENTICFS_VOLUME: "other" }).resolve(target)).toBeNull();
+  expect(loadRegistry({ ...env, SANDBOX_AGENTICFS_VOLUME: "" }).resolve(target)).toBeNull();
+  expect(() => parseSandbox({ ...fsEnv, SANDBOX_AGENTICFS_VOLUME: "both" })).toThrow(/AgenticFS/);
+  expect(() => parseSandbox({ ...env, SANDBOX_AGENTICFS_VOLUME: "../unsafe" })).toThrow(
+    /AgenticFS/,
+  );
+});

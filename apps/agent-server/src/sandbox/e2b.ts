@@ -6,7 +6,7 @@ import {
 } from "@navi/protocol/internal";
 import type { Sandbox } from "e2b";
 import { RecordReader } from "../workspace/work-file.ts";
-import { storageMetadata } from "./agenticfs.ts";
+import { bindVolume, storageMetadata, volumeRoot } from "./agenticfs.ts";
 import { restoreStream } from "./checkpoint.ts";
 import { type E2BConfig, packageEnvironment, sandboxScope } from "./config.ts";
 import { SandboxFailure } from "./failure.ts";
@@ -116,11 +116,15 @@ export async function createE2B(config: E2BConfig, binding?: Binding): Promise<G
     binding.report(current);
   }
   if (config.agenticFS && !binding) throw new SandboxFailure("create");
+  const storage = config.agenticFS;
+  const named = storage && "volume" in storage ? storage : undefined;
+  const setup = named && binding ? bindVolume(binding.sessionId) : undefined;
   const sandbox = await Sandbox.create(config.template, {
+    ...(named && { volumeMounts: { [volumeRoot]: named.volume } }),
     ...(binding && {
       metadata: {
         naviSession: binding.sessionId,
-        ...(config.agenticFS && storageMetadata(config.agenticFS, binding.sessionId)),
+        ...(storage && "accessPoint" in storage && storageMetadata(storage, binding.sessionId)),
       },
       lifecycle: { onTimeout: "pause" as const },
     }),
@@ -140,6 +144,8 @@ export async function createE2B(config: E2BConfig, binding?: Binding): Promise<G
         : ["0.0.0.0/0"],
     },
   }).catch((error) => {
+    if (storage && error instanceof Error && /storage mount permission denied/i.test(error.message))
+      throw new SandboxFailure("mount_denied");
     if (error instanceof AuthenticationError) throw new SandboxFailure("auth");
     if (error instanceof RateLimitError || error instanceof ServiceBusyError)
       throw new SandboxFailure("provider_busy");
@@ -149,9 +155,19 @@ export async function createE2B(config: E2BConfig, binding?: Binding): Promise<G
     const info = binding ? await inspect(config, binding.sessionId, sandbox.sandboxId) : undefined;
     if (info && info.state !== "running") throw new Error("Not running");
     const guest = adapter(sandbox, info, false, config);
+    if (setup) {
+      const result = await guest.run(setup, {
+        user: "root",
+        cwd: "/",
+        signal: AbortSignal.timeout(20000),
+        timeoutMs: 15000,
+        limit: 4096,
+      });
+      if (result.exitCode !== 0) throw new SandboxFailure("mount_isolation");
+    }
     if (config.agenticFS) {
       const check = await guest.run(
-        "grep -q ' /mnt/data ' /proc/self/mountinfo && test -r /mnt/data && test -w /mnt/data && test -x /mnt/data",
+        `${named ? "test ! -x /mnt/navi && " : ""}grep -q ' /mnt/data ' /proc/self/mountinfo && test -r /mnt/data && test -w /mnt/data && test -x /mnt/data`,
         {
           user: "user",
           cwd: "/",

@@ -10,7 +10,9 @@ const settings = z.strictObject({
   securityGroupId: z.string().regex(/^sg-[a-z0-9]+$/),
   vSwitchId: z.string().regex(/^vsw-[a-z0-9]+$/),
 });
-export type AgenticFS = z.infer<typeof settings>;
+type DynamicStorage = z.infer<typeof settings>;
+export type AgenticFS = DynamicStorage | { volume: string };
+export const volumeRoot = "/mnt/navi/volume";
 
 export function parseStorage(env: NodeJS.ProcessEnv, domain: string) {
   const input = {
@@ -20,7 +22,17 @@ export function parseStorage(env: NodeJS.ProcessEnv, domain: string) {
     securityGroupId: env.SANDBOX_SECURITY_GROUP_ID,
     vSwitchId: env.SANDBOX_VSWITCH_ID,
   };
-  if (!Object.values(input).some(Boolean)) return;
+  const dynamic = Object.values(input).some(Boolean);
+  if (env.SANDBOX_AGENTICFS_VOLUME) {
+    const volume = z
+      .string()
+      .regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/)
+      .safeParse(env.SANDBOX_AGENTICFS_VOLUME);
+    if (dynamic || !volume.success)
+      throw new Error("Invalid AgenticFS volume name or conflicting dynamic mount settings");
+    return { volume: volume.data };
+  }
+  if (!dynamic) return;
   const result = settings.safeParse(input);
   if (!result.success)
     throw new Error(
@@ -36,7 +48,7 @@ export function parseStorage(env: NodeJS.ProcessEnv, domain: string) {
 
 // The access point is the security boundary. A session path is a data layout
 // within that boundary and is never taken from a prompt or a terminal frame.
-export function storageMetadata(storage: AgenticFS, sessionId: string) {
+export function storageMetadata(storage: DynamicStorage, sessionId: string) {
   const folder = z.uuid().parse(sessionId).replaceAll("-", "");
   return {
     "fc.sandbox.storage.agenticfs": JSON.stringify({
@@ -51,4 +63,32 @@ export function storageMetadata(storage: AgenticFS, sessionId: string) {
     }),
     "fc.sandbox.auth.role": storage.role,
   };
+}
+
+// A named Volume mounts the entire access point. Hide the parent before any
+// user command, and expose only the session directory at the public mount.
+export function bindVolume(sessionId: string) {
+  const id = z.uuid().parse(sessionId).replaceAll("-", "");
+  return `set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+umask 077
+test ! -L /mnt/navi
+test "$(stat -c %u /mnt/navi)" = 0
+test ! -L ${volumeRoot}
+mountpoint -q ${volumeRoot}
+chmod 700 /mnt/navi
+test ! -L /mnt/data
+test ! -e /mnt/data
+mkdir /mnt/data
+dir=${volumeRoot}/${id}
+if [ ! -e "$dir" ]; then
+  mkdir "$dir"
+  if [ "$(stat -c %u "$dir")" != "$(id -u user)" ]; then
+    chown -h "$(id -u user):$(id -g user)" "$dir"
+  fi
+fi
+test ! -L "$dir"
+test -d "$dir"
+mount --bind "$dir" /mnt/data
+mountpoint -q /mnt/data`;
 }
