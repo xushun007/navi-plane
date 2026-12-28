@@ -26,6 +26,7 @@ if (root)
       maxFileReadSize: 2097152,
     }),
   );
+await memory.mkdir("/tmp", { recursive: true });
 await memory.mkdir("/work", { recursive: true });
 const shell = new Bash({
   fs,

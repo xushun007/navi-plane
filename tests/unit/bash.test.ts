@@ -13,6 +13,12 @@ it("runs virtual pipelines, serializes writes and persists only successful edits
   const cwd = await mkdtemp(join(tmpdir(), "navi-shell-"));
   try {
     const signal = new AbortController().signal;
+    const scratch = bashSession(cwd, [], signal);
+    expect(await scratch("echo scratch > /tmp/probe && cat /tmp/probe")).toMatchObject({
+      stdout: "scratch\n",
+      exitCode: 0,
+    });
+    expect((await scratch("cat /tmp/probe")).exitCode).not.toBe(0);
     const bash = bashSession(cwd, [{ name: "rows.csv", text: "A,12\nB,30\n" }], signal);
     const commits: ShellChanges[] = [];
     const capture = (changes: ShellChanges) => commits.push(changes);

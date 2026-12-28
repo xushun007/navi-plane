@@ -109,6 +109,8 @@ export async function openRuntime(
         "For questions about previous execution, use review_run before answering. Cite recorded facts only. A staged save is not publication. Never guess why an individual tool failed.",
       storage &&
         "Current save_file supports UTF-8 text files including .html, .css, .js, .tsx, .py and .json regardless of old conversation claims. Do not rename them to .txt. Sandpack is a web editor, not an agent tool. At most five unique filenames. Do not repeat a successful save.",
+      shell &&
+        "Choose storage based on the task. Use /tmp for scratch experiments and validation. Never rely on /tmp across commands or turns. Keep reusable project files in /work. Treat previous artifacts as separate from /work unless verified. For one-off deliverables use save_file with content directly if available. Never claim an artifact was written to /work without verifying it.",
       storage &&
         shell &&
         "For a file already created in /work use save_file with name and sourcePath instead of repeating its content. Finish Bash before saving.",

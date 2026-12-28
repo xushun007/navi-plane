@@ -12,7 +12,7 @@ const message = (text: string, isError = false) => ({
 export function fileTool(signal: AbortSignal, workspace?: string) {
   const files: Artifact[] = [];
   const description = [
-    "Stage one downloadable UTF-8 text file. HTML, CSS, JS, TS, Python, JSON, Markdown and other text extensions are supported. Use a plain filename, no directories. Up to 5 distinct names per run, 128000 characters each.",
+    "Stage one downloadable UTF-8 text file. This only publishes an artifact and never writes into /work. HTML, CSS, JS, TS, Python, JSON, Markdown and other text extensions are supported. Use a plain filename, no directories. Up to 5 distinct names per run, 128000 characters each.",
     workspace
       ? "Supply exactly one of content or sourcePath. To publish an existing sandbox file without resending it, set sourcePath to its /work path."
       : "Provide the full content.",

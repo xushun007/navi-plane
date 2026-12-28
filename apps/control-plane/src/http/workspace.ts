@@ -1,9 +1,15 @@
 import { type WorkspaceRequest, workspaceReply } from "@navi/protocol/internal";
-import { workPath, workRead, workRestore } from "@navi/protocol/public";
+import { artifact, workImport, workPath, workRead, workRestore } from "@navi/protocol/public";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { addresses, headers, probe } from "../modules/scheduling/registry.ts";
-import { commitWorkspace, getWorkspace, workHistory, workspaceVersion } from "../storage.ts";
+import {
+  commitWorkspace,
+  download,
+  getWorkspace,
+  workHistory,
+  workspaceVersion,
+} from "../storage.ts";
 import { sendDownload } from "./download.ts";
 import { registerWorkspaceCatalog } from "./workspace-catalog.ts";
 
@@ -38,7 +44,7 @@ async function access(request: Exclude<WorkspaceRequest, { action: "edit" }>) {
       });
       if (!res.ok) {
         await res.body?.cancel();
-        if ([400, 404, 410, 413].includes(res.status)) return res.status;
+        if ([400, 404, 409, 410, 413].includes(res.status)) return res.status;
       } else {
         const result = workspaceReply.parse(await res.json());
         if (result.action === request.action) return result;
@@ -101,6 +107,36 @@ export function registerWorkspace(app: FastifyInstance) {
     });
     if (typeof result === "number") return reply.code(result).send();
     if (result.action !== "restore") return reply.code(503).send();
+    const conflict = await commitWorkspace(req.principal, state.ref, result.checkpoint);
+    if (conflict) return reply.code(409).send({ code: conflict });
+    return { version: workspaceVersion({ ...state.ref, workCheckpoint: result.checkpoint }) };
+  });
+
+  // Only accept a reference. Never allow public workspace writes with caller-supplied bytes or paths.
+  app.post(`${base}/import`, async (req, reply) => {
+    const { id } = params.parse(req.params);
+    const { version, fileId } = workImport.parse(req.body);
+    const state = await getWorkspace(req.principal, id);
+    if (!state) return reply.code(404).send();
+    if (state.workspace?.status === "archived")
+      return reply.code(409).send({ code: "WORKSPACE_ARCHIVED" });
+    if (state.running) return reply.code(409).send({ code: "SESSION_BUSY" });
+    if (workspaceVersion(state.ref) !== version)
+      return reply.code(409).send({ code: "STALE_VERSION" });
+    const source = await download(req.principal, id, fileId, true);
+    if (!source) return reply.code(404).send();
+    const file = artifact.safeParse({ name: source.name, content: source.data.toString("utf8") });
+    if (!file.success || !Buffer.from(file.data.content).equals(source.data))
+      return reply.code(400).send();
+    const result = await access({
+      ...state.ref,
+      action: "import",
+      file: file.data,
+      cloud: !!state.workspace,
+    });
+    if (result === 409) return reply.code(409).send({ code: "PATH_EXISTS" });
+    if (typeof result === "number") return reply.code(result).send();
+    if (result.action !== "import") return reply.code(503).send();
     const conflict = await commitWorkspace(req.principal, state.ref, result.checkpoint);
     if (conflict) return reply.code(409).send({ code: conflict });
     return { version: workspaceVersion({ ...state.ref, workCheckpoint: result.checkpoint }) };

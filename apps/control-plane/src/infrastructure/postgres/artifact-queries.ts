@@ -5,9 +5,15 @@ import { artifacts } from "../files/artifacts.ts";
 import { db, type Transaction } from "./database.ts";
 import { visible } from "./guards.ts";
 
-export async function download(actor: Principal, sessionId: string, fileId: string) {
+export async function download(
+  actor: Principal,
+  sessionId: string,
+  fileId: string,
+  publishedOnly = false,
+) {
   const [file] = await db.execute(
-    sql`SELECT f.id,f.bytes,f.sha256,f.name,s.id AS session FROM run_files f JOIN runs r ON f.run_id=r.id JOIN sessions s ON s.id=r."sessionId" WHERE ${visible(actor)} AND r."sessionId"=${sessionId} AND f.id=${fileId}`,
+    sql`SELECT f.id,f.bytes,f.sha256,f.name,s.id AS session FROM run_files f JOIN runs r ON f.run_id=r.id JOIN sessions s ON s.id=r."sessionId" WHERE ${visible(actor)} AND r."sessionId"=${sessionId} AND f.id=${fileId}
+    ${publishedOnly ? sql`AND r.status='SUCCEEDED' AND EXISTS (SELECT FROM jsonb_array_elements(r.files) item WHERE item->>'id'=f.id::text AND item->>'kind'='output')` : sql``}`,
   );
   if (!file || typeof file.name !== "string") return null;
   const data = await artifacts.get({

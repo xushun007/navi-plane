@@ -39,6 +39,7 @@ export const workList = z.strictObject({
   entries: workEntries,
 });
 export type WorkList = z.infer<typeof workList>;
+export const workImport = z.strictObject({ version: workVersion, fileId: z.uuid() });
 export const workRead = z.strictObject({ version: workVersion, path: workPath });
 export const workEdit = workRead.extend({
   content: z

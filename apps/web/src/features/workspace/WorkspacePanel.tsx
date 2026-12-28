@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArtifactPanel, type PanelProps } from "../artifacts/ArtifactPanel";
 import { FileTree } from "./FileTree";
 import { explain, workspaceFiles } from "./files";
+import { ImportArtifact } from "./ImportArtifact";
 import { WorkspaceCode } from "./WorkspaceCode";
 import { WorkspaceDetails } from "./WorkspaceDetails";
 import { canPreview, WorkspacePreview } from "./WorkspacePreview";
@@ -130,6 +131,16 @@ export default function WorkspacePanel({ id, revision, ...panel }: Props) {
         </div>
       )}
       {list && (
+        <ImportArtifact
+          sessionId={id}
+          list={list}
+          imported={async (name) => {
+            await refresh();
+            open(name);
+          }}
+        />
+      )}
+      {list && (
         <WorkspaceDetails
           key={list.workspace?.id}
           list={list}
@@ -220,7 +231,7 @@ export default function WorkspacePanel({ id, revision, ...panel }: Props) {
                 : !path
                   ? list.entries.length
                     ? "选择文件查看内容"
-                    : "工作区为空，Bash 写入 /work 后会自动显示。"
+                    : "工作区为空。可导入历史产物，或让 Agent 将源码写入 /work。"
                   : !entry
                     ? "文件已移除"
                     : !entry.text

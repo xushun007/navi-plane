@@ -184,6 +184,7 @@ const workRef = z.strictObject({
 export const workspaceRequest = z.discriminatedUnion("action", [
   workRef.extend({ action: z.literal("list") }),
   workRef.extend({ action: z.literal("compare"), end: z.uuid(), path: workPath.optional() }),
+  workRef.extend({ action: z.literal("import"), file: artifact, cloud: z.boolean() }),
   workRef.extend({ action: z.literal("restore") }),
   workRef.extend({ action: z.literal("read"), path: workPath }),
   workRef.extend({ action: z.literal("edit"), path: workPath, content: workEdit.shape.content }),
@@ -192,6 +193,7 @@ export type WorkspaceRequest = z.infer<typeof workspaceRequest>;
 export const workspaceReply = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("list"), entries: workEntries }),
   z.strictObject({ action: z.literal("compare"), result: z.union([workChanges, workSources]) }),
+  z.strictObject({ action: z.literal("import"), checkpoint: z.uuid() }),
   z.strictObject({ action: z.literal("restore"), checkpoint: z.uuid() }),
   z.strictObject({
     action: z.literal("read"),

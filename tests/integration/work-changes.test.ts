@@ -80,12 +80,46 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       }
       const first = await begin();
       await first.write("echo original > notes; echo old > removed");
-      await store.succeed(first.lease, {
-        workspaceVersion: await first.run.snapshot(),
-        harnessState: null,
-      });
+      await store.succeed(
+        first.lease,
+        {
+          workspaceVersion: await first.run.snapshot(),
+          harnessState: null,
+        },
+        undefined,
+        [
+          { name: "probe.html", content: "<p>saved</p>" },
+          { name: "NOTES", content: "never replace" },
+        ],
+      );
       await first.run.discard();
+      const outputs = (await store.getRun(actor, first.lease.id))?.files;
+      if (!outputs?.length) throw Error("missing outputs");
+      const base = `/v1/sessions/${id}/workspace`;
+      const start = (await app.inject(base)).json();
+      expect(start.entries.map((e: { path: string }) => e.path)).not.toContain("probe.html");
+      const copy = (fileId: string, version: string, extra = {}) =>
+        app.inject({
+          method: "POST",
+          url: `${base}/import`,
+          payload: { fileId, version, ...extra },
+        });
+      expect((await copy(outputs[0].id, start.version, { content: "injected" })).statusCode).toBe(
+        400,
+      );
+      expect((await copy(randomUUID(), start.version)).statusCode).toBe(404);
+      expect((await copy(outputs[1].id, start.version)).json()).toEqual({ code: "PATH_EXISTS" });
+      const imported = await copy(outputs[0].id, start.version);
+      expect(imported.statusCode).toBe(200);
+      expect((await copy(outputs[0].id, start.version)).json()).toEqual({ code: "STALE_VERSION" });
+      expect((await copy(outputs[0].id, imported.json().version)).json()).toEqual({
+        code: "PATH_EXISTS",
+      });
       const second = await begin();
+      expect((await copy(outputs[0].id, imported.json().version)).json()).toEqual({
+        code: "SESSION_BUSY",
+      });
+      expect((await second.bash("cat probe.html")).stdout).toBe("<p>saved</p>");
       await second.write("echo intermediate > notes");
       await second.write("echo revised > notes; mv removed image && echo AP8= | base64 -d > image");
       const url = `/v1/sessions/${id}/workspace/changes/${second.lease.id}`;

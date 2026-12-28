@@ -160,6 +160,7 @@
   display: none;
 }
 
+.work-import,
 .work-details {
   overflow: auto;
   flex: none;
@@ -171,6 +172,7 @@
   line-height: 1.6;
   overflow-wrap: anywhere;
 }
+.work-import summary,
 .work-details summary {
   padding: 8px 16px;
   cursor: pointer;
@@ -191,6 +193,7 @@
 .work-settings .button {
   justify-self: start;
 }
+.work-settings select,
 .work-settings input:not([type="checkbox"]) {
   display: block;
   width: 100%;

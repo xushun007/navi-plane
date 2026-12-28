@@ -90,7 +90,7 @@ uv run --no-project --python .local/lite/bin/python --env-file .local/litellm.en
 
 ### 为何已生成文件，工作区仍为空
 
-`save_file(name, content)` 直接暂存交付文件，成功结束后在回复里预览与下载。它不会将内容写入 `/work`，也不会启动云实例。会话存在快照并不代表快照里有文件。需要后续通过 Bash 继续开发时，可以明确要求两步操作。
+`save_file(name, content)` 直接暂存交付文件，成功结束后在回复里预览与下载。它不会将内容写入 `/work`，也不会启动云实例。会话存在快照并不代表快照里有文件。已有产物可在工作区[按需导入](workspace.md#按需导入)。需要后续通过 Bash 继续开发时，可以明确要求两步操作。
 
 > 请用 Bash 在 /work/index.html 中创建页面，检查文件后用 save_file 的 sourcePath 发布同一份文件。保留工作区源码供下一轮修改。
 

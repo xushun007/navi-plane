@@ -1,6 +1,11 @@
 import { isUtf8 } from "node:buffer";
 import { workspaceReply, workspaceRequest } from "@navi/protocol/internal";
-import { type WorkEntry, workPath } from "@navi/protocol/public";
+import {
+  localWorkspaceLimits,
+  type WorkEntry,
+  workPath,
+  workspaceLimits,
+} from "@navi/protocol/public";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import type { z } from "zod";
 import { compareWork } from "./changes.ts";
@@ -40,8 +45,30 @@ export async function workspaceHandler(req: FastifyRequest, reply: FastifyReply)
   const input = parsed.data;
   if (input.action === "edit") return reply.code(403).send({ code: "READ_ONLY" });
   try {
-    const workspace = await openWorkState(input, { allowEmpty: input.action === "restore" });
+    const workspace = await openWorkState(input, {
+      allowEmpty: input.action === "restore" || input.action === "import",
+    });
     const entries = describe(workspace?.state ?? { files: [], directories: [] });
+    if (input.action === "import") {
+      if (!workspace) throw new WorkspaceError();
+      const { name, content } = input.file;
+      if (!workPath.safeParse(name).success || name.startsWith(".")) return reply.code(400).send();
+      const canonical = (value: string) => value.normalize("NFC").toLowerCase();
+      const key = canonical(name);
+      for (const path of entries.keys()) if (canonical(path) === key) return reply.code(409).send();
+      const limits = input.cloud ? workspaceLimits : localWorkspaceLimits;
+      const data = Buffer.from(content);
+      let total = data.length;
+      for (const entry of entries.values()) total += entry.bytes;
+      if (
+        entries.size >= limits.maxEntries ||
+        total > limits.maxBytes ||
+        data.length > limits.maxFileBytes
+      )
+        return reply.code(413).send();
+      workspace.state.files.push([`/work/${name}`, data.toString("base64")]);
+      return workspaceReply.parse({ action: "import", checkpoint: await workspace.save() });
+    }
     if (input.action === "restore") {
       if (!workspace) throw new WorkspaceError();
       return workspaceReply.parse({ action: "restore", checkpoint: await workspace.save() });

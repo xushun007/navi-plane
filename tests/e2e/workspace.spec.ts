@@ -255,3 +255,48 @@ test("large cloud directories page and search across all paths", async ({ page }
   await page.locator(".work-tree button").click();
   await expect(page.locator(".work-editor .cm-content")).toContainText("content 99995");
 });
+
+test("imports a published file by reference and keeps existing files intact", async ({ page }) => {
+  const { files, conflict } = await workspace(page);
+  const fileId = crypto.randomUUID();
+  await page.route("**/v1/sessions/*/runs", async (route) => {
+    const sessionId = new URL(route.request().url()).pathname.split("/")[3];
+    await route.fulfill({
+      json: [
+        {
+          id: crypto.randomUUID(),
+          sessionId,
+          started: 1,
+          finished: 2,
+          status: "SUCCEEDED",
+          text: "make",
+          answer: "ok",
+          sequence: 1,
+          files: [
+            { id: fileId, name: "saved.html", kind: "output", bytes: 9, sha256: "a".repeat(64) },
+          ],
+        },
+      ],
+    });
+  });
+  let count = 0;
+  await page.route("**/workspace/import", (route) => {
+    const body = route.request().postDataJSON();
+    expect(body).toEqual({ fileId, version: (count ? "c" : "a").repeat(64) });
+    if (count++) return route.fulfill({ status: 409, json: { code: "PATH_EXISTS" } });
+    files.set("saved.html", "<p>ok</p>");
+    conflict();
+    return route.fulfill({ json: { version: "c".repeat(64) } });
+  });
+  await page.getByText("从本会话导入产物").click();
+  const select = page.getByLabel("选择历史产物");
+  const button = page.getByRole("button", { name: "导入工作区" });
+  await select.selectOption(fileId);
+  expect(count).toBe(0);
+  await button.click();
+  await expect(page.locator(".work-editor .cm-content")).toContainText("ok");
+  await expect(page.getByText("已复制到 /work/saved.html")).toBeVisible();
+  await select.selectOption(fileId);
+  await button.click();
+  await expect(page.getByText(/已有同名文件/)).toBeVisible();
+});
