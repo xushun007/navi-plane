@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { workspaceServer } from "../../apps/agent-server/src/workspace/server.ts";
 import { executionProtocol } from "../../packages/protocol/src/internal.ts";
@@ -21,6 +24,8 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
     };
     const actor = { tenantId: "local", ownerId: "local" };
     const token = randomUUID();
+    const root = await mkdtemp(join(tmpdir(), "navi-storage-"));
+    vi.stubEnv("NAVI_DATA_DIR", root);
     const storage = workspaceServer(token);
     const url = await storage.listen({ host: "127.0.0.1", port: 0 });
     const runtime = createServer((_req, res) =>
@@ -94,6 +99,24 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         workspace: { id, git, sessionId: sid },
         entries: [],
       });
+      const checkpoint = randomUUID();
+      const dir = join(root, sid, "work-checkpoints");
+      await mkdir(dir, { recursive: true, mode: 0o700 });
+      await writeFile(
+        join(dir, checkpoint),
+        JSON.stringify({ files: [["/work/demo.txt", "aGk="]], directories: [] }),
+        { mode: 0o600 },
+      );
+      expect(
+        await store.commitWorkspace(
+          actor,
+          { sessionId: sid, workspaceVersion: null, workCheckpoint: null },
+          checkpoint,
+        ),
+      ).toBeUndefined();
+      expect((await app.inject(files)).json().entries).toMatchObject([
+        { path: "demo.txt", bytes: 2 },
+      ]);
       const key = randomUUID();
       const run = await store.submit(actor, sid, "test", key);
       if (!run || typeof run === "string") throw Error("expected run");
@@ -111,7 +134,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       expect(
         await store.commitWorkspace(
           actor,
-          { sessionId: sid, workspaceVersion: null, workCheckpoint: null },
+          { sessionId: sid, workspaceVersion: null, workCheckpoint: checkpoint },
           randomUUID(),
         ),
       ).toBe("WORKSPACE_ARCHIVED");
@@ -123,11 +146,28 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         .workspace;
       expect(automaticInfo.gitEligible).toBe(false);
       expect(await store.changeWorkspace(actor, automaticInfo.id, git)).toBe("GIT_UNAVAILABLE");
+      const [admitted, changed] = await Promise.all([
+        store.submit(actor, automatic.id, "race", randomUUID()),
+        store.changeWorkspace(actor, automaticInfo.id, "archive"),
+      ]);
+      if (changed === "SESSION_BUSY") {
+        if (!admitted || typeof admitted === "string") throw Error("expected run");
+        const writer = await store.claim(admitted.data.id);
+        if (!writer) throw Error("missing lease");
+        await store.finish(writer, "INTERRUPTED");
+      } else {
+        expect(changed).toMatchObject({ status: "archived" });
+        expect(admitted).toBe("WORKSPACE_ARCHIVED");
+      }
+      await storage.close();
+      expect((await app.inject(files)).statusCode).toBe(503);
+      expect((await app.inject(path)).json().status).toBe("archived");
     } finally {
       runtime.close();
       await storage.close();
       await app.close();
       await store.closeStore();
+      await rm(root, { recursive: true, force: true });
       vi.unstubAllEnvs();
     }
   },

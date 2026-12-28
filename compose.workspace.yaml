@@ -1,0 +1,18 @@
+# Optional internal service. Use with compose.yaml and a separate token.
+services:
+  workspace:
+    build: .
+    init: true
+    working_dir: /app/apps/agent-server
+    command: ["node", "--import", "tsx", "src/workspace/main.ts"]
+    volumes: [sdkdata:/app/apps/agent-server/.local]
+    environment:
+      NAVI_DATA_DIR: /app/apps/agent-server/.local/sessions
+      NAVI_WORKSPACE_TOKEN: ${NAVI_WORKSPACE_TOKEN:?Set a separate workspace token}
+  control:
+    depends_on:
+      workspace:
+        condition: service_started
+    environment:
+      NAVI_WORKSPACE_URL: http://workspace:4316
+      NAVI_WORKSPACE_TOKEN: ${NAVI_WORKSPACE_TOKEN:?Set a separate workspace token}
