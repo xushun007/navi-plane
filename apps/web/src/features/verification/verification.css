@@ -1,0 +1,38 @@
+.run-verification {
+  margin: 12px 0;
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.run-verification summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+.run-verification p {
+  color: #52627c;
+  margin: 6px 0;
+}
+.verification-attempt {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 5px 0;
+}
+.verification-attempt code {
+  flex: 1 1 10em;
+  min-width: 0;
+}
+.verification-attempt [data-result="passed"] {
+  color: #126c58;
+}
+.verification-attempt [data-result="failed"] {
+  color: #a52b28;
+}
+.run-verification button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  color: var(--blue);
+}
