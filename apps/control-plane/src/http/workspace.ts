@@ -11,7 +11,7 @@ import {
   workspaceVersion,
 } from "../storage.ts";
 import { sendDownload } from "./download.ts";
-import { registerVolume } from "./volume.ts";
+import { importVolume, readVolume, registerVolume, volumeStatus } from "./volume.ts";
 import { registerWorkspaceCatalog } from "./workspace-catalog.ts";
 
 const base = "/v1/sessions/:id/workspace";
@@ -63,6 +63,31 @@ export function registerWorkspace(app: FastifyInstance) {
   app.get(base, async (req, reply) => {
     const state = await getWorkspace(req.principal, params.parse(req.params).id);
     if (!state) return reply.code(404).send();
+    if (state.workspace?.workRoot === "volume") {
+      reply.header("Cache-Control", "private, no-store");
+      const result = await readVolume(req.principal, state.ref.sessionId);
+      if (typeof result !== "string" && !Buffer.isBuffer(result))
+        return {
+          ...result,
+          running: state.running,
+          workspace: state.workspace,
+          volumeState: "live",
+        };
+      if (result === "overflow") return reply.code(413).send();
+      const saved =
+        result === "offline" && state.ref.workCheckpoint
+          ? await access({ ...state.ref, action: "list" })
+          : undefined;
+      if (saved !== undefined && (typeof saved === "number" || saved.action !== "list"))
+        return reply.code(503).send();
+      return {
+        version: workspaceVersion(state.ref),
+        running: state.running,
+        workspace: state.workspace,
+        entries: saved?.entries ?? [],
+        volumeState: saved ? "snapshot" : result === "offline" ? "offline" : "unavailable",
+      };
+    }
     const result = await access({ ...state.ref, action: "list" });
     if (typeof result === "number") return reply.code(result).send();
     if (result.action !== "list") return reply.code(503).send();
@@ -95,6 +120,8 @@ export function registerWorkspace(app: FastifyInstance) {
     const { version, point } = workRestore.parse(req.body);
     const state = await getWorkspace(req.principal, id);
     if (!state) return reply.code(404).send();
+    if (state.workspace?.workRoot === "volume")
+      return reply.code(409).send({ code: "VOLUME_DIRECT" });
     if (state.workspace?.status === "archived")
       return reply.code(409).send({ code: "WORKSPACE_ARCHIVED" });
     if (state.running) return reply.code(409).send({ code: "SESSION_BUSY" });
@@ -120,16 +147,26 @@ export function registerWorkspace(app: FastifyInstance) {
     const { version, fileId } = workImport.parse(req.body);
     const state = await getWorkspace(req.principal, id);
     if (!state) return reply.code(404).send();
+    const direct = state.workspace?.workRoot === "volume";
     if (state.workspace?.status === "archived")
       return reply.code(409).send({ code: "WORKSPACE_ARCHIVED" });
     if (state.running) return reply.code(409).send({ code: "SESSION_BUSY" });
-    if (workspaceVersion(state.ref) !== version)
+    if (!direct && workspaceVersion(state.ref) !== version)
       return reply.code(409).send({ code: "STALE_VERSION" });
     const source = await download(req.principal, id, fileId, true);
     if (!source) return reply.code(404).send();
     const file = artifact.safeParse({ name: source.name, content: source.data.toString("utf8") });
     if (!file.success || !Buffer.from(file.data.content).equals(source.data))
       return reply.code(400).send();
+    if (direct) {
+      const status = await importVolume(req.principal, id, version, file.data);
+      if (status === "imported") return { imported: true };
+      if (status === "conflict" || status === "stale")
+        return reply
+          .code(409)
+          .send({ code: status === "conflict" ? "PATH_EXISTS" : "STALE_VERSION" });
+      return reply.code(503).send({ code: "IMPORT_UNCONFIRMED" });
+    }
     const result = await access({
       ...state.ref,
       action: "import",
@@ -149,6 +186,15 @@ export function registerWorkspace(app: FastifyInstance) {
     const file = workRead.parse(req.query);
     const state = await getWorkspace(req.principal, params.parse(req.params).id);
     if (!state) return reply.code(404).send();
+    if (
+      state.workspace?.workRoot === "volume" &&
+      (!state.ref.workCheckpoint || workspaceVersion(state.ref) !== file.version)
+    ) {
+      const result = await readVolume(req.principal, state.ref.sessionId, file);
+      if (typeof result === "string") return reply.code(volumeStatus[result]).send();
+      if (!Buffer.isBuffer(result)) return reply.code(503).send();
+      return sendDownload(reply, file.path.slice(file.path.lastIndexOf("/") + 1), result);
+    }
     if (workspaceVersion(state.ref) !== file.version)
       return reply.code(409).send({ code: "STALE_VERSION" });
     const result = await access({ ...state.ref, path: file.path, action: "read" });

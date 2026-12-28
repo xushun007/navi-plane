@@ -337,3 +337,32 @@ test("switches read-only roots without leaking previous content on volume failur
   await page.getByRole("button", { name: "工作文件", exact: true }).click();
   await expect(page.getByText("说明.md", { exact: true })).toBeVisible();
 });
+
+test("shows one /work root for mounted targets and identifies offline copies", async ({ page }) => {
+  const info = {
+    id: crypto.randomUUID(),
+    status: "active" as const,
+    gitEligible: true,
+    storage: "agenticfs" as const,
+    workRoot: "volume" as const,
+  };
+  await workspace(page, false, info);
+  await expect(page.getByRole("button", { name: "持久卷", exact: true })).toHaveCount(0);
+  await expect(page.getByText("从本会话导入产物")).toHaveCount(0);
+  await page.getByText("说明.md", { exact: true }).click();
+  await expect(page.locator(".work-editor .cm-content")).toContainText("原文");
+  await page.route("**/workspace", (route) =>
+    route.fulfill({
+      json: {
+        workspace: info,
+        volumeState: "snapshot",
+        version: "f".repeat(64),
+        running: false,
+        entries: [],
+      },
+    }),
+  );
+  await page.getByRole("button", { name: "刷新工作区" }).click();
+  await expect(page.getByText(/手动保存的只读副本/)).toBeVisible();
+  await expect(page.locator(".work-editor .cm-content")).toHaveCount(0);
+});

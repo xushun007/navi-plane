@@ -8,7 +8,7 @@ import { guest, visit } from "./sandboxFixture";
 
 test.use({ channel: "chrome", baseURL: process.env.NAVI_E2E_URL ?? "http://127.0.0.1:4173" });
 
-async function openTerminal(page: Page) {
+async function openTerminal(page: Page, direct = false) {
   const { panel, sessionId, reads } = await visit(page);
   const frames: TerminalClient[] = [];
   const connections: WebSocketRoute[] = [];
@@ -20,7 +20,7 @@ async function openTerminal(page: Page) {
     (socket) => {
       connections.push(socket);
       socket.onMessage((data) => frames.push(terminalClient.parse(JSON.parse(String(data)))));
-      send({ type: "ready" });
+      send({ type: "ready", ...(direct && { direct: true }) });
     },
   );
   await panel.getByRole("button", { name: "打开终端" }).click();
@@ -127,5 +127,15 @@ test("shows an unconfirmed stop without claiming the final files were saved", as
   await expect(terminal.getByRole("status")).toHaveText("已断开");
   expect(connections).toHaveLength(1);
   await terminal.getByRole("button", { name: "返回资源面板" }).click();
+  await expect(terminal).toHaveCount(0);
+});
+
+test("closing a direct volume terminal does not trigger an implicit save", async ({ page }) => {
+  const { terminal, frames, send } = await openTerminal(page, true);
+  await expect(terminal.getByRole("button", { name: "保存离线副本" })).toBeVisible();
+  await terminal.getByRole("button", { name: "关闭终端" }).click();
+  await expect.poll(() => frames.at(-1)?.type).toBe("close");
+  expect(frames.some((frame) => frame.type === "save")).toBe(false);
+  send({ type: "closed" });
   await expect(terminal).toHaveCount(0);
 });

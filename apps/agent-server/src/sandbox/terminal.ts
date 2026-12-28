@@ -4,6 +4,7 @@ import type { WebSocket } from "ws";
 import { openTerminal, UnconfirmedPty, WorkConflict } from "./terminal-e2b.ts";
 
 interface Pty {
+  direct?: boolean;
   idleSeconds: number;
   renew(): Promise<void>;
   input(data: string): Promise<void>;
@@ -68,7 +69,7 @@ export function terminalSession(socket: WebSocket, open: TerminalProvider = open
           unconfirmed = !exited;
         }
       }
-      if (!unconfirmed && pty && !signal.aborted) await checkpoint(pty);
+      if (!unconfirmed && pty && !pty.direct && !signal.aborted) await checkpoint(pty);
       clearTimeout(lease);
       lifetime.abort();
       if (unconfirmed) send({ type: "error", code: "TERMINAL_STOP_UNKNOWN" });
@@ -104,7 +105,7 @@ export function terminalSession(socket: WebSocket, open: TerminalProvider = open
         },
         () => close("TERMINAL_DISCONNECTED"),
       );
-      send({ type: "ready" });
+      send({ type: "ready", ...(pty.direct && { direct: true }) });
       return;
     }
     const parsed = terminalClient.safeParse(value);

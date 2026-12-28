@@ -20,6 +20,7 @@ import {
   parseSandbox,
   sandboxEnvironment,
   sandboxScope,
+  volumeBacked,
 } from "../sandbox/config.ts";
 
 export const codexHarness = "Codex App Server";
@@ -112,12 +113,14 @@ function environment(): NodeJS.ProcessEnv {
 function binding(identity: unknown[], cloud?: E2BConfig) {
   if (cloud)
     identity.push("e2b-v1", cloud.apiUrl, cloud.domain, cloud.template, cloud.allowInternet);
-  if (cloud?.agenticFS) identity.push("agenticfs-v1", cloud.agenticFS);
+  if (cloud?.agenticFS)
+    identity.push(volumeBacked(cloud) ? "agenticfs-work-v2" : "agenticfs-v1", cloud.agenticFS);
   if (cloud?.allowedDomains) identity.push(cloud.allowedDomains);
   return {
     ref: createHash("sha256").update(JSON.stringify(identity)).digest("hex"),
     ...(cloud && {
       cloud: {
+        ...(volumeBacked(cloud) && { workRoot: "volume" as const }),
         ...(cloud.agenticFS && { storage: "agenticfs" as const }),
         allowInternet: cloud.allowInternet,
         allowedDomains: cloud.allowedDomains,
@@ -199,8 +202,33 @@ function definitions(raw?: string) {
 }
 
 export function loadRegistry(env: NodeJS.ProcessEnv = environment()) {
-  const provider = parseProvider(env);
   const cloud = parseSandbox(env);
+  const current = buildRegistry(env, cloud);
+  if (!cloud?.agenticFS) return current;
+  // Only previously pinned sessions may resolve the split layout. Never advertise
+  // these bindings as options for new sessions or rewrite linked Git worktrees.
+  const old = buildRegistry(env, { ...cloud, legacyVolume: true });
+  const split = [
+    old.capabilities.target,
+    ...old.capabilities.agents,
+    ...(old.capabilities.continuations ?? []),
+  ]
+    .filter((t) => !!t?.cloud?.storage)
+    .filter((t) => t !== null);
+  const continuations = [...(current.capabilities.continuations ?? []), ...split];
+  return {
+    ...current,
+    capabilities: { ...current.capabilities, continuations },
+    resolve: (request: NonNullable<Target>) => current.resolve(request) ?? old.resolve(request),
+    resolveBound: (request: Pick<SandboxRequest, "target" | "sandboxScope">) =>
+      current.resolveBound(request) ?? old.resolveBound(request),
+    resolveSandbox: (request: SandboxRequest) =>
+      current.resolveSandbox(request) ?? old.resolveSandbox(request),
+  };
+}
+
+function buildRegistry(env: NodeJS.ProcessEnv, cloud: E2BConfig | undefined) {
+  const provider = parseProvider(env);
   const githubSessions = (env.NAVI_GITHUB_SESSIONS ?? "")
     .split(",")
     .map((v) => v.trim())

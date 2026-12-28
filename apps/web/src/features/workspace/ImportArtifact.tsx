@@ -52,7 +52,7 @@ export function ImportArtifact({ sessionId, list, imported }: Props) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ version: list.version, fileId: file.id }),
-        signal: AbortSignal.timeout(30000),
+        signal: AbortSignal.timeout(list.volumeState === "live" ? 60000 : 30000),
       });
       if (!response.ok) {
         const code = (await response.json().catch(() => null))?.code;

@@ -63,7 +63,7 @@ export async function succeed(
       await tx.execute(
         sql`UPDATE sessions SET workspace_version=${publication.workspaceVersion},
         harness_state=${publication.harnessState ? JSON.stringify(publication.harnessState) : null}::jsonb,
-        work_checkpoint=NULL,sandbox_writer=NULL WHERE id=${completed.sessionId}`,
+        work_checkpoint=CASE WHEN target->'cloud'->>'workRoot'='volume' THEN work_checkpoint END,sandbox_writer=NULL WHERE id=${completed.sessionId}`,
       );
       // The unique active Run and transaction fence publication together.
       if (publication.harnessState)

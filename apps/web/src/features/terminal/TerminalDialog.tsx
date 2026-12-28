@@ -47,6 +47,7 @@ function Connection({ sessionId, sandboxId, back, reconnect }: Props & { reconne
   const send = useRef<(frame: TerminalClient) => void>(() => {});
   const [status, setStatus] = useState<Status>("connecting");
   const [error, fail] = useState("");
+  const [direct, setDirect] = useState(false);
   const [saved, showSaved] = useState("");
   const [saveFailed, setSaveFailed] = useState(false);
   const { sync } = useArtifactPanel();
@@ -65,6 +66,7 @@ function Connection({ sessionId, sandboxId, back, reconnect }: Props & { reconne
     let view: ReturnType<typeof import("./xterm").mountTerminal> | undefined;
     let pending: "close" | "save" | "preflight" | undefined;
     let active = false;
+    let mounted = false;
     let timer: number | undefined;
     function stop(message: string) {
       disposed = true;
@@ -85,6 +87,14 @@ function Connection({ sessionId, sandboxId, back, reconnect }: Props & { reconne
         fail(
           frame.type === "input" ? "单次输入过长，内容未发送，请分段粘贴。" : "无法同步终端尺寸。",
         );
+        return;
+      }
+      if (mounted && frame.type === "close") {
+        pending = "close";
+        view?.disable();
+        setStatus("closing");
+        timer = window.setTimeout(() => stop(disconnected), 60000);
+        socket.send(JSON.stringify(frame));
         return;
       }
       if (frame.type === "save" || frame.type === "close") {
@@ -118,6 +128,8 @@ function Connection({ sessionId, sandboxId, back, reconnect }: Props & { reconne
           const event = terminalServer.parse(JSON.parse(data));
           switch (event.type) {
             case "ready":
+              mounted = !!event.direct;
+              setDirect(mounted);
               active = true;
               clearTimeout(timer);
               setStatus("connected");
@@ -147,7 +159,9 @@ function Connection({ sessionId, sandboxId, back, reconnect }: Props & { reconne
                 pending = undefined;
                 clearTimeout(timer);
                 setSaveFailed(true);
-                fail(errors.CHECKPOINT_FAILED);
+                fail(
+                  mounted ? "离线副本保存失败，持久卷中的文件不受影响。" : errors.CHECKPOINT_FAILED,
+                );
                 view?.enable();
                 setStatus("connected");
               } else stop(Object.hasOwn(errors, event.code) ? errors[event.code] : disconnected);
@@ -195,7 +209,7 @@ function Connection({ sessionId, sandboxId, back, reconnect }: Props & { reconne
         <SquareTerminal size={20} />
         <h2>沙箱终端</h2>
         <span role="status" data-state={status}>
-          {labels[status]}
+          {direct && status === "closing" ? "正在关闭…" : labels[status]}
         </span>
         <code title={sandboxId}>{sandboxId}</code>
       </div>
@@ -204,10 +218,16 @@ function Connection({ sessionId, sandboxId, back, reconnect }: Props & { reconne
       <div className="terminal-bar">
         <div>
           {saved && <span>上次保存 {saved} · </span>}
-          /work 最多 {workspaceLimits.maxEntries} 项、{workspaceLimits.maxBytes / 2 ** 20}{" "}
-          MiB，单文件最多 {workspaceLimits.maxFileBytes / 2 ** 20} MiB。临时依赖请放 /tmp。
+          {direct ? (
+            "文件直接保存在 /work。离线副本不含 Git 历史和依赖缓存，不会自动回写。"
+          ) : (
+            <>
+              /work 最多 {workspaceLimits.maxEntries} 项、{workspaceLimits.maxBytes / 2 ** 20}{" "}
+              MiB，单文件最多 {workspaceLimits.maxFileBytes / 2 ** 20} MiB。临时依赖请放 /tmp。
+            </>
+          )}
         </div>
-        {saveFailed && ready && (
+        {!direct && saveFailed && ready && (
           <Button
             variant="ghost"
             onClick={() => {
@@ -236,10 +256,10 @@ function Connection({ sessionId, sandboxId, back, reconnect }: Props & { reconne
               onClick={() => send.current({ type: "save" })}
             >
               <Save size={15} />
-              保存工作区
+              {direct ? "保存离线副本" : "保存工作区"}
             </Button>
             <Button disabled={!ready} onClick={() => send.current({ type: "close" })}>
-              保存并关闭
+              {direct ? "关闭终端" : "保存并关闭"}
             </Button>
           </>
         )}

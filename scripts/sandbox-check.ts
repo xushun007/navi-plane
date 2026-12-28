@@ -16,7 +16,7 @@ import { verifyVolume } from "./volume-check.ts";
 async function verifyStorage(config: E2BConfig) {
   const sessionId = randomUUID();
   const marker = randomUUID();
-  const file = `/mnt/data/navi-check-${marker}`;
+  const file = `/work/navi-check-${marker}`;
   for (const command of [
     `set -C; printf %s '${marker}' > '${file}'`,
     `test "$(cat '${file}')" = '${marker}' && rm -- '${file}'`,

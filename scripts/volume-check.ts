@@ -2,11 +2,12 @@ import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { type E2BConfig, sandboxScope } from "../apps/agent-server/src/sandbox/config.ts";
 import { createE2B, manageE2B } from "../apps/agent-server/src/sandbox/e2b.ts";
+import { cloudSession } from "../apps/agent-server/src/sandbox/session.ts";
 import { browseVolume } from "../apps/agent-server/src/sandbox/volume-files.ts";
 
 export function volumeCommands(marker: string) {
   if (!/^[a-f0-9-]{36}$/.test(marker)) throw Error("Invalid test marker");
-  const dir = `/mnt/data/navi-check-${marker}`;
+  const dir = `/work/navi-check-${marker}`;
   const prefix = `set -eu
 umask 077
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
@@ -53,6 +54,13 @@ export async function verifyVolume(config: E2BConfig) {
       { sessionId, report: () => {} },
     );
     const id = guest.info?.id;
+    const session = cloudSession(
+      { ...config, idleSeconds: 300 },
+      AbortSignal.timeout(80000),
+      async () => guest,
+      { sessionId, report: () => {} },
+    );
+    const stale = { files: [["/work/stale.txt", "b2xk"] as [string, string]], directories: [] };
     try {
       if (!id || id === previous) throw Error("Missing fresh sandbox identity");
       if (previous) {
@@ -69,13 +77,21 @@ export async function verifyVolume(config: E2BConfig) {
           throw Error("Volume browser failed");
         console.log("工作区持久卷目录和未跟踪文件读取通过。");
       }
-      const result = await guest.run(command, {
-        user: "user",
-        cwd: "/",
-        signal: AbortSignal.timeout(45000),
-        timeoutMs: 40000,
-        limit: 4096,
-      });
+      const result = await session.run(
+        `set -eu
+test "$PWD" = /work
+test ! -e /work/stale.txt
+test "$(cat /input/proof.txt)" = '${marker}'
+${command}`,
+        stale,
+        [["proof.txt", marker]],
+      );
+      if (!previous && result.exitCode === 0) {
+        const source = await session.readText(`/work/navi-check-${marker}/repo/untracked`);
+        if (source !== marker) throw Error("Workspace artifact source mismatch");
+        const again = await session.run("test ! -e /work/stale.txt", stale, []);
+        if (again.exitCode !== 0 || again.state.files.length) throw Error("Unexpected checkpoint");
+      }
       if (result.exitCode !== 0) throw Error("Storage verification failed");
       console.log(
         previous
@@ -84,6 +100,7 @@ export async function verifyVolume(config: E2BConfig) {
       );
       previous = id;
     } finally {
+      await session.close();
       if (!id) await guest.close();
       else {
         await release(config, sessionId, id);
@@ -97,7 +114,7 @@ async function release(config: E2BConfig, sessionId: string, id: string) {
     model: "volume-check",
     ref: "0".repeat(64),
     sandbox: true,
-    cloud: { storage: "agenticfs" as const, allowInternet: false },
+    cloud: { workRoot: "volume" as const, storage: "agenticfs" as const, allowInternet: false },
   };
   const request = { sessionId, id, target, sandboxScope: sandboxScope(config) };
   await manageE2B(config, { ...request, action: "destroy" });

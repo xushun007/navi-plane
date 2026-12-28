@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { prepareGit } from "../../apps/agent-server/src/sandbox/git.ts";
 import { cloudSession, type Guest } from "../../apps/agent-server/src/sandbox/session.ts";
-import { captureCommand, restoreCommand } from "../../apps/agent-server/src/sandbox/transfer.ts";
+import { captureCommand, syncInputsCommand } from "../../apps/agent-server/src/sandbox/transfer.ts";
 
 const source = {
   repo: "https://github.com/example/demo.git",
@@ -54,7 +54,7 @@ it("uses a pinned linked worktree, preserves edits and local commits offline, an
   // Replace only the fixture mount and transport. No public network or cloud credentials.
   function run(input = pinned) {
     const script = prepareGit(input)
-      .replaceAll("/mnt/data", root)
+      .replaceAll("/work", root)
       .replace("GIT_ALLOW_PROTOCOL=https", "GIT_ALLOW_PROTOCOL=file")
       .replace(source.repo, `file://${upstream}`);
     execFileSync("/bin/sh", [], { input: script, stdio: "pipe" });
@@ -132,17 +132,14 @@ it("prepares Git lazily as user before the first command on each cloud connectio
   await session.reset();
   await session.run("reconnect", state, []);
   expect(guest.run.mock.calls.map(([command]) => command)).toEqual([
-    restoreCommand(),
+    syncInputsCommand(),
     prepareGit(source),
     "first",
-    captureCommand(),
     expect.stringContaining("/proc/self/mountinfo"),
     "next",
-    captureCommand(),
-    restoreCommand(),
+    syncInputsCommand(),
     prepareGit(source),
     "reconnect",
-    captureCommand(),
   ]);
   expect(guest.run.mock.calls[1][1].user).toBe("user");
 });

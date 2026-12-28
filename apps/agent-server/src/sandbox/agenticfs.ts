@@ -59,13 +59,17 @@ export function parseStorage(env: NodeJS.ProcessEnv, domain: string) {
 
 // The access point is the security boundary. A session path is a data layout
 // within that boundary and is never taken from a prompt or a terminal frame.
-export function storageMetadata(storage: DynamicStorage, sessionId: string) {
+export function storageMetadata(
+  storage: DynamicStorage,
+  sessionId: string,
+  root: VolumePath = "/work",
+) {
   const folder = z.uuid().parse(sessionId).replaceAll("-", "");
   return {
     "fc.sandbox.storage.agenticfs": JSON.stringify({
       userID: 1000,
       groupID: 1000,
-      mountPoints: [{ serverAddr: storage.accessPoint + folder, mountDir: "/mnt/data" }],
+      mountPoints: [{ serverAddr: storage.accessPoint + folder, mountDir: root }],
     }),
     "fc.sandbox.network.vpc": JSON.stringify({
       vpcId: storage.vpcId,
@@ -78,7 +82,8 @@ export function storageMetadata(storage: DynamicStorage, sessionId: string) {
 
 // A named Volume mounts the entire access point. Hide the parent before any
 // user command, and expose only the session directory at the public mount.
-export function bindVolume(sessionId: string) {
+export type VolumePath = "/work" | "/mnt/data";
+export function bindVolume(sessionId: string, root: VolumePath = "/work") {
   const id = z.uuid().parse(sessionId).replaceAll("-", "");
   return `set -eu
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -88,9 +93,9 @@ test "$(stat -c %u /mnt/navi)" = 0
 test ! -L ${volumeRoot}
 mountpoint -q ${volumeRoot}
 chmod 700 /mnt/navi
-test ! -L /mnt/data
-test ! -e /mnt/data
-mkdir /mnt/data
+test ! -L ${root}
+test ! -e ${root}
+mkdir ${root}
 dir=${volumeRoot}/${id}
 if [ ! -e "$dir" ]; then
   mkdir "$dir"
@@ -100,12 +105,12 @@ if [ ! -e "$dir" ]; then
 fi
 test ! -L "$dir"
 test -d "$dir"
-mount --bind "$dir" /mnt/data
-mountpoint -q /mnt/data`;
+mount --bind "$dir" ${root}
+mountpoint -q ${root}`;
 }
 
 // Check from the unprivileged process namespace. A writable local directory
 // left by a previous command is never proof of a mounted volume.
-export function mountCheck(storage: AgenticFS) {
-  return `test ! -L /mnt/data && ${"volume" in storage ? "test ! -x /mnt/navi && " : ""}grep -q ' /mnt/data ' /proc/self/mountinfo && test -r /mnt/data && test -w /mnt/data && test -x /mnt/data`;
+export function mountCheck(storage: AgenticFS, root: VolumePath = "/work") {
+  return `test ! -L ${root} && ${"volume" in storage ? "test ! -x /mnt/navi && " : ""}awk '$5 == "${root}" {found=1} END{exit !found}' /proc/self/mountinfo && test -r ${root} && test -w ${root} && test -x ${root}`;
 }

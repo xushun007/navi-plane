@@ -33,6 +33,8 @@ export function WorkspaceDetails({
   const archived = workspace?.status === "archived";
   const workspaceLimits = workspace ? cloudLimits : localWorkspaceLimits;
   const git = workspace?.git;
+  const direct = workspace?.workRoot === "volume";
+  const repo = direct ? "/work/repo" : "/mnt/data/repo";
   const disabled = running || !!pending;
   const bytes = entries.reduce((sum, entry) => sum + entry.bytes, 0);
 
@@ -88,11 +90,23 @@ export function WorkspaceDetails({
     <details className="work-details">
       <summary>
         {archived ? "已归档 · 恢复工作区" : workspace ? "工作区管理" : "工作区容量"} ·{" "}
-        {usage(bytes)} / {workspaceLimits.maxBytes / MiB} MiB · {entries.length} /{" "}
-        {workspaceLimits.maxEntries} 项
+        {direct ? (
+          `/work · 持久化 · 可见 ${entries.length} 项`
+        ) : (
+          <>
+            {usage(bytes)} / {workspaceLimits.maxBytes / MiB} MiB · {entries.length} /{" "}
+            {workspaceLimits.maxEntries} 项
+          </>
+        )}
       </summary>
       <div className="work-settings">
-        <span>/work 包含文件和目录，单文件最多 {workspaceLimits.maxFileBytes / MiB} MiB。</span>
+        {direct ? (
+          <span>
+            /work 直接持久化。文件面板仅展示不超过 2 MiB 的普通文件，Git 元数据和依赖缓存隐藏。
+          </span>
+        ) : (
+          <span>/work 包含文件和目录，单文件最多 {workspaceLimits.maxFileBytes / MiB} MiB。</span>
+        )}
         {workspace && (
           <>
             <span>
@@ -124,7 +138,7 @@ export function WorkspaceDetails({
             <div>
               基准提交 <code>{git.baseCommit}</code>
             </div>
-            首次执行云端 Bash 时尝试初始化 /mnt/data/repo。工作树独立保存，不随 /work 快照回滚。
+            首次执行云端 Bash 时尝试初始化 {repo}。工作树不随快照回滚。
           </div>
         )}
         {workspace?.gitEligible && !archived && !git && (
@@ -155,8 +169,7 @@ export function WorkspaceDetails({
                 />
               </label>
               <span>
-                首次执行云端 Bash 时尝试拉取指定提交，在 /mnt/data/repo 创建本地分支。此目录独立于
-                /work，不随快照回滚。
+                首次执行云端 Bash 时尝试拉取指定提交，在 {repo} 创建本地分支。工作树不随快照回滚。
               </span>
               <label>
                 <input disabled={!!pending} type="checkbox" required />

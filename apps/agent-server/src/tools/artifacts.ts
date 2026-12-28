@@ -9,7 +9,10 @@ const message = (text: string, isError = false) => ({
   content: [{ type: "text" as const, text }],
 });
 
-export function fileTool(signal: AbortSignal, workspace?: string) {
+export function fileTool(
+  signal: AbortSignal,
+  workspace?: string | ((path: string) => Promise<string>),
+) {
   const files: Artifact[] = [];
   const description = [
     "Stage one downloadable UTF-8 text file. This only publishes an artifact and never writes into /work. HTML, CSS, JS, TS, Python, JSON, Markdown and other text extensions are supported. Use a plain filename, no directories. Up to 5 distinct names per run, 128000 characters each.",
@@ -37,10 +40,13 @@ export function fileTool(signal: AbortSignal, workspace?: string) {
     if (sourcePath !== undefined) {
       if (!workspace) return message("This agent cannot access sandbox files.", true);
       try {
-        content = await readWorkFile(workspace, sourcePath);
+        content =
+          typeof workspace === "function"
+            ? await workspace(sourcePath)
+            : await readWorkFile(workspace, sourcePath);
       } catch {
         return message(
-          "Cannot read a UTF-8 file from /work. Check the path, size and previous Bash exit code.",
+          "Cannot read a UTF-8 file from /work. Check the path and size. For a live workspace, use Bash to connect first.",
           true,
         );
       }

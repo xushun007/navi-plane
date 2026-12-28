@@ -1,10 +1,16 @@
 import { createHash } from "node:crypto";
-import { volumeReply } from "@navi/protocol/internal";
-import { workRead } from "@navi/protocol/public";
-import type { FastifyInstance } from "fastify";
+import { volumeImportResult, volumeReply } from "@navi/protocol/internal";
+import { type Artifact, workRead } from "@navi/protocol/public";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { candidatesFor, headers } from "../modules/scheduling/registry.ts";
-import { readSandbox } from "../storage.ts";
+import {
+  abandonSandbox,
+  deferInspection,
+  readSandbox,
+  reserveTerminal,
+  updateTerminal,
+} from "../storage.ts";
 import { sendDownload } from "./download.ts";
 
 export function registerVolume(app: FastifyInstance) {
@@ -12,45 +18,116 @@ export function registerVolume(app: FastifyInstance) {
     reply.header("Cache-Control", "private, no-store");
     const { id: sessionId } = z.object({ id: z.uuid() }).parse(req.params);
     const query = z.union([workRead, z.strictObject({})]).parse(req.query);
-    const file = "path" in query ? query : undefined;
-    const row = await readSandbox(req.principal, sessionId);
-    if (row?.target.cloud?.storage !== "agenticfs") return reply.code(404).send();
-    if (row.saved?.state !== "running" || !row.saved.sandboxScope)
-      return reply.code(409).send({ code: "VOLUME_OFFLINE" });
-    const { id, sandboxScope } = row.saved;
-    const nodes = await candidatesFor(row.target, sandboxScope);
-    for (const node of nodes) {
-      const result = await fetch(`${node.endpoint}/volume`, {
-        method: "POST",
-        headers,
-        redirect: "error",
-        signal: AbortSignal.timeout(29000),
-        body: JSON.stringify({ sessionId, id, sandboxScope, target: row.target, path: file?.path }),
-      })
-        .then(async (res) => {
-          if (!res.ok) {
-            await res.body?.cancel();
-            return;
-          }
-          return volumeReply.parse(await res.json());
-        })
-        .catch(() => undefined);
-      if (!result || result.state === "unavailable") continue;
-      if (result.state === "overflow") return reply.code(413).send();
-      if (result.state === "missing") return reply.code(404).send();
-      if (!("revision" in result)) continue;
-      const version = createHash("sha256").update(`${id}:${result.revision}`).digest("hex");
-      if (result.state === "list" && !file)
-        return { version, entries: result.entries, running: row.busy, skipped: result.skipped };
-      if (result.state === "file" && file) {
-        if (file.version !== version) return reply.code(409).send();
-        return sendDownload(
-          reply,
-          file.path.slice(file.path.lastIndexOf("/") + 1),
-          Buffer.from(result.content, "base64"),
-        );
-      }
+    const file = "path" in query ? workRead.parse(query) : undefined;
+    const result = await readVolume(req.principal, sessionId, file);
+    if (typeof result === "string") {
+      if (result === "offline") return reply.code(409).send({ code: "VOLUME_OFFLINE" });
+      return reply.code(volumeStatus[result]).send();
     }
-    return reply.code(503).send();
+    if (Buffer.isBuffer(result) && file)
+      return sendDownload(reply, file.path.slice(file.path.lastIndexOf("/") + 1), result);
+    return result;
   });
+}
+
+export const volumeStatus = {
+  offline: 409,
+  stale: 409,
+  missing: 404,
+  overflow: 413,
+  unavailable: 503,
+};
+export async function readVolume(
+  principal: FastifyRequest["principal"],
+  sessionId: string,
+  file?: z.infer<typeof workRead>,
+) {
+  const row = await readSandbox(principal, sessionId);
+  if (row?.target.cloud?.storage !== "agenticfs") return "missing" as const;
+  if (row.saved?.state !== "running" || !row.saved.sandboxScope) return "offline" as const;
+  const { id, sandboxScope } = row.saved;
+  const nodes = await candidatesFor(row.target, sandboxScope);
+  for (const node of nodes) {
+    const result = await fetch(`${node.endpoint}/volume`, {
+      method: "POST",
+      headers,
+      redirect: "error",
+      signal: AbortSignal.timeout(29000),
+      body: JSON.stringify({ sessionId, id, sandboxScope, target: row.target, path: file?.path }),
+    })
+      .then(async (res) => {
+        if (!res.ok) {
+          await res.body?.cancel();
+          return;
+        }
+        return volumeReply.parse(await res.json());
+      })
+      .catch(() => undefined);
+    if (!result || result.state === "unavailable") continue;
+    if (result.state === "overflow") return "overflow" as const;
+    if (result.state === "missing") return "missing" as const;
+    if (!("revision" in result)) continue;
+    const version = createHash("sha256").update(`${id}:${result.revision}`).digest("hex");
+    if (result.state === "list" && !file)
+      return { version, entries: result.entries, running: row.busy, skipped: result.skipped };
+    if (result.state === "file" && file) {
+      if (file.version !== version) return "stale" as const;
+      return Buffer.from(result.content, "base64");
+    }
+  }
+  return "unavailable" as const;
+}
+
+// Use the same exclusive writer as terminal edits. Only retry discovery before
+// dispatch. A lost response must fence the session until release.
+export async function importVolume(
+  principal: FastifyRequest["principal"],
+  sessionId: string,
+  version: string,
+  file: Artifact,
+) {
+  const claim = await reserveTerminal(principal, sessionId);
+  if (typeof claim === "number") return "unavailable";
+  const { id, target, sandboxScope } = claim.request;
+  const nodes = await candidatesFor(target, sandboxScope);
+  let endpoint: string | undefined;
+  for (const node of nodes) {
+    const found = await fetch(`${node.endpoint}/volume`, {
+      method: "POST",
+      headers,
+      redirect: "error",
+      signal: AbortSignal.timeout(12000),
+      body: JSON.stringify({ sessionId, id, target, sandboxScope }),
+    })
+      .then(async (res) => {
+        if (!res.ok) {
+          await res.body?.cancel();
+          return false;
+        }
+        return volumeReply.parse(await res.json()).state === "list";
+      })
+      .catch(() => false);
+    if (found) {
+      endpoint = node.endpoint;
+      break;
+    }
+  }
+  if (!endpoint || !(await updateTerminal(claim, { type: "service" }))) {
+    await abandonSandbox(sessionId, claim.token);
+    return "unavailable";
+  }
+  const result = await fetch(`${endpoint}/volume/import`, {
+    method: "POST",
+    headers,
+    redirect: "error",
+    signal: AbortSignal.timeout(40000),
+    body: JSON.stringify({ sessionId, id, target, sandboxScope, file, version }),
+  })
+    .then(async (res) =>
+      res.ok ? volumeImportResult.parse(await res.json()) : ("unknown" as const),
+    )
+    .catch(() => "unknown" as const);
+  if (result !== "unknown" && (await updateTerminal(claim, { type: "closed" }))) return result;
+  await deferInspection(sessionId, claim.token);
+  return "unknown";
 }

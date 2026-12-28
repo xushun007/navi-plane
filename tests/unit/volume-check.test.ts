@@ -16,7 +16,7 @@ it("checks real Git worktrees and rejects altered contents before cleanup", ({
     execFileSync("/bin/sh", [], {
       stdio: "pipe",
       input: script
-        .replaceAll("/mnt/data", root)
+        .replaceAll("/work", root)
         .replace("test ! -x /mnt/navi", "true")
         .replace('test "$(id -u)" != 0', "true"),
     });
@@ -34,6 +34,6 @@ it("binds only the validated session subdirectory behind a private parent", () =
   expect(setup).toContain("chmod 700 /mnt/navi");
   expect(setup).toContain(`dir=/mnt/navi/volume/${id.replaceAll("-", "")}`);
   expect(setup).toContain('test ! -L "$dir"');
-  expect(setup).toContain('mount --bind "$dir" /mnt/data');
+  expect(setup).toContain('mount --bind "$dir" /work');
   expect(() => bindVolume("../other")).toThrow();
 });

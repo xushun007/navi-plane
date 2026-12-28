@@ -262,3 +262,15 @@ export const volumeReply = z.discriminatedUnion("state", [
   }),
   z.strictObject({ state: z.enum(["missing", "unavailable", "overflow"]) }),
 ]);
+
+export const volumeImport = volumeLookup
+  .omit({ path: true })
+  .extend({ file: artifact, version: z.hash("sha256") })
+  .strict();
+export const volumeImportResult = z.enum([
+  "imported",
+  "conflict",
+  "stale",
+  "unavailable",
+  "unknown",
+]);

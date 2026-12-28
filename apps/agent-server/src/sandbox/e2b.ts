@@ -8,7 +8,7 @@ import type { Sandbox } from "e2b";
 import { RecordReader } from "../workspace/work-file.ts";
 import { bindVolume, mountCheck, storageMetadata, volumeRoot } from "./agenticfs.ts";
 import { restoreStream } from "./checkpoint.ts";
-import { type E2BConfig, packageEnvironment, sandboxScope } from "./config.ts";
+import { type E2BConfig, packageEnvironment, sandboxScope, volumePath } from "./config.ts";
 import { SandboxFailure } from "./failure.ts";
 import type { Guest } from "./session.ts";
 
@@ -102,7 +102,7 @@ export async function manageE2B(config: E2BConfig, { sessionId, id, action }: Sa
 export async function verifyMount(config: E2BConfig, guest: Pick<Guest, "run">) {
   if (!config.agenticFS) return;
   const result = await guest
-    .run(mountCheck(config.agenticFS), {
+    .run(mountCheck(config.agenticFS, volumePath(config)), {
       user: "user",
       cwd: "/",
       signal: AbortSignal.timeout(15000),
@@ -136,13 +136,15 @@ export async function createE2B(config: E2BConfig, binding?: Binding): Promise<G
   const named = storage && "volume" in storage ? storage : undefined;
   const allowOut = [...(config.allowedDomains ?? [])];
   if (named?.endpointIp) allowOut.push(`${named.endpointIp}/32`);
-  const setup = named && binding ? bindVolume(binding.sessionId) : undefined;
+  const setup = named && binding ? bindVolume(binding.sessionId, volumePath(config)) : undefined;
   const sandbox = await Sandbox.create(config.template, {
     ...(named && { volumeMounts: { [volumeRoot]: named.volume } }),
     ...(binding && {
       metadata: {
         naviSession: binding.sessionId,
-        ...(storage && "accessPoint" in storage && storageMetadata(storage, binding.sessionId)),
+        ...(storage &&
+          "accessPoint" in storage &&
+          storageMetadata(storage, binding.sessionId, volumePath(config))),
       },
       lifecycle: { onTimeout: "pause" as const },
     }),

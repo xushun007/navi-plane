@@ -32,9 +32,15 @@ export function restoreCommand() {
 // Use root only for the staged payload and the read-only attachment directory.
 // Processes left running by the previous turn can still change the user-owned
 // tree. Drop privileges before reconciling it and never follow links.
-function restore(filename: string, reuse: boolean) {
-  return program(
-    String.raw`
+export function syncInputsCommand(staging?: string) {
+  const path = staging ?? "/tmp/.navi-restore.json";
+  if (staging && !/^\/tmp\/navi-[0-9a-f-]{36}\.json$/.test(staging))
+    throw Error("Invalid staging path");
+  return restore(path.slice(5), !!staging, true);
+}
+
+function restore(filename: string, reuse: boolean, inputsOnly = false) {
+  const payload = String.raw`
 import pwd, re, shutil, unicodedata
 owner = pwd.getpwnam(user)
 reuse = ${reuse ? "True" : "False"}
@@ -71,7 +77,34 @@ def safe(name):
     if any(unicodedata.category(c) in ("Cc", "Cs", "Cf") for c in name):
         raise ValueError()
 
-tree = {}
+`;
+  const inputs = `for name, text in state["attachments"]:
+    safe(name)
+
+os.umask(0o077)
+inputs = os.path.join(root, "input")
+if not reuse:
+    os.mkdir(inputs)
+fd = os.open(inputs, flags | os.O_DIRECTORY)
+meta = os.fstat(fd)
+if meta.st_uid != os.geteuid() or meta.st_mode & 0o022:
+    raise ValueError()
+os.fchmod(fd, 0o700)
+try:
+    for name in os.listdir(fd):
+        os.unlink(name, dir_fd=fd)
+    for name, text in state["attachments"]:
+        with os.fdopen(os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=fd), "wb") as f:
+            f.write(text.encode("utf-8"))
+            os.fchmod(f.fileno(), 0o444)
+finally:
+    os.fchmod(fd, 0o555)
+    os.close(fd)
+
+`;
+  // No reconciliation, ownership changes or deletion code is sent for mounted workspaces.
+  if (inputsOnly) return program(payload + inputs, true);
+  const tree = `tree = {}
 def add(path, value):
     if not path.startswith("/work/") or len(path) > 512:
         raise ValueError()
@@ -97,31 +130,11 @@ for path, encoded in state["files"]:
     if limit < 0 or len(data) > ${maxFileBytes}:
         raise ValueError()
     add(path, data)
-for name, text in state["attachments"]:
-    safe(name)
-
-os.umask(0o077)
-inputs = os.path.join(root, "input")
+`;
+  const reconcile = `
 if not reuse:
     os.mkdir(work)
     os.chown(work, owner.pw_uid, owner.pw_gid)
-    os.mkdir(inputs)
-fd = os.open(inputs, flags | os.O_DIRECTORY)
-meta = os.fstat(fd)
-if meta.st_uid != os.geteuid() or meta.st_mode & 0o022:
-    raise ValueError()
-os.fchmod(fd, 0o700)
-try:
-    for name in os.listdir(fd):
-        os.unlink(name, dir_fd=fd)
-    for name, text in state["attachments"]:
-        with os.fdopen(os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=fd), "wb") as f:
-            f.write(text.encode("utf-8"))
-            os.fchmod(f.fileno(), 0o444)
-finally:
-    os.fchmod(fd, 0o555)
-    os.close(fd)
-
 if os.geteuid() == 0:
     os.setgroups([])
     os.setgid(owner.pw_gid)
@@ -186,14 +199,13 @@ try:
     merge(fd, tree)
 finally:
     os.close(fd)
-`,
-    reuse,
-  );
+`;
+  return program(payload + tree + inputs + reconcile, reuse);
 }
 
 // Run unprivileged. Open each child relative to its parent's pinned descriptor.
 // A background process may still be mutating the tree. Never follow a replacement link.
-export function captureCommand(stage?: string) {
+export function captureCommand(stage?: string, volume = false) {
   if (stage && !/^\/tmp\/navi-[0-9a-f-]{36}\.snapshot$/.test(stage))
     throw Error("Invalid capture path");
   return program(`
@@ -213,6 +225,7 @@ def visit(parent, name, path):
     global limit
     before = os.stat(name, dir_fd=parent, follow_symlinks=False)
     folder = stat.S_ISDIR(before.st_mode)
+    ${volume ? 'if name in (".navi-git", ".git") or name.startswith(".navi-setup."): return' : ""}
     if folder and name in excluded:
         return
     if len(files) + len(directories) >= ${maxEntries} or len(path) > 512:

@@ -12,7 +12,7 @@ type Reason =
 export class SandboxFailure extends Error {
   constructor(readonly reason: Reason) {
     super(
-      `Cloud sandbox failure: ${reason}. No workspace changes committed. Do not automatically repeat commands.`,
+      `Cloud sandbox failure: ${reason}. Check workspace contents. Previously written files may persist. Do not automatically repeat commands.`,
     );
   }
 }

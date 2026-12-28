@@ -1,15 +1,16 @@
 import { randomUUID } from "node:crypto";
-import type { SandboxInfo } from "@navi/protocol/internal";
+import { type SandboxInfo, volumeReply } from "@navi/protocol/internal";
 import { previewPort, type WorkspaceGit } from "@navi/protocol/public";
 import type { z } from "zod";
 import { segmented, type shellState } from "../workspace/work-file.ts";
 import { captureWork } from "./checkpoint.ts";
-import type { E2BConfig } from "./config.ts";
+import { type E2BConfig, volumeBacked, volumePath } from "./config.ts";
 import { type Binding, createE2B, verifyMount } from "./e2b.ts";
 import { SandboxFailure } from "./failure.ts";
 import { prepareGit, supportsGit } from "./git.ts";
 import { systemdCommand } from "./systemd.ts";
-import { reconcileCommand, restoreCommand } from "./transfer.ts";
+import { reconcileCommand, restoreCommand, syncInputsCommand } from "./transfer.ts";
+import { volumeCommand } from "./volume-files.ts";
 
 type State = z.infer<typeof shellState>;
 type Output = { stdout: string; stderr: string; exitCode: number };
@@ -49,6 +50,7 @@ export function cloudSession(
   create = createE2B,
   binding?: Binding & { workspaceGit?: WorkspaceGit },
 ) {
+  const direct = volumeBacked(config);
   let gitFailed = false;
   let boundId = binding?.id;
   let guest: Guest | undefined;
@@ -97,10 +99,11 @@ export function cloudSession(
     assertSettled();
     // Catch an explicit request for the reserved path even on legacy targets.
     // This is a diagnostic guard, not a shell security boundary.
-    if (!config.agenticFS && /\/mnt\/data(?![\w.-])/.test(command))
+    if (!config.legacyVolume && /\/mnt\/data(?![\w.-])/.test(command))
       throw new SandboxFailure("mount_missing");
     if (binding?.workspaceGit && (!supportsGit(config) || gitFailed))
       throw new SandboxFailure("restore");
+    if (direct) state = { directories: [], files: [] };
     const expiry = new AbortController();
     const signal = AbortSignal.any([runSignal, expiry.signal]);
     signal.throwIfAborted();
@@ -137,11 +140,18 @@ export function cloudSession(
           await guest.uploadRecords(state, attachments, signal, staging);
         } else await guest.upload(JSON.stringify({ ...state, attachments }), signal, staging);
         unconfirmed = !!binding;
-        const init = await guest.run(staging ? reconcileCommand(staging) : restoreCommand(), {
-          ...common,
-          user: "root",
-          timeoutMs: large ? 0 : common.timeoutMs,
-        });
+        const init = await guest.run(
+          direct
+            ? syncInputsCommand(staging)
+            : staging
+              ? reconcileCommand(staging)
+              : restoreCommand(),
+          {
+            ...common,
+            user: "root",
+            timeoutMs: large ? 0 : common.timeoutMs,
+          },
+        );
         if (init.exitCode !== 0) throw new SandboxFailure(phase);
         signal.throwIfAborted();
         if (binding && guest.info) {
@@ -150,7 +160,7 @@ export function cloudSession(
         }
         unconfirmed = false;
         if (binding?.workspaceGit) {
-          const setup = prepareGit(binding.workspaceGit);
+          const setup = prepareGit(binding.workspaceGit, volumePath(config));
           unconfirmed = true;
           const checkout = await guest.run(setup, {
             ...common,
@@ -205,8 +215,8 @@ export function cloudSession(
         await reset();
         return { ...result, state };
       }
-      phase = "capture";
-      const next = await captureWork(guest, signal, progress);
+      if (!direct) phase = "capture";
+      const next = direct ? state : await captureWork(guest, signal, progress);
       signal.throwIfAborted();
       if (binding && guest.info) {
         await guest.renew(config.idleSeconds, signal);
@@ -224,6 +234,27 @@ export function cloudSession(
     }
   }
   return {
+    direct,
+    async readText(path: string) {
+      await pending;
+      assertSettled();
+      if (!direct || !config.agenticFS || !guest)
+        throw Error("Run Bash to connect /work before publishing");
+      const relative = path.replace(/^(?:\/work\/|\.\/)/, "");
+      const result = await guest.run(volumeCommand(config.agenticFS, relative, "/work", true), {
+        user: "user",
+        cwd: "/",
+        limit: 3 * 1024 * 1024,
+        timeoutMs: 20000,
+        signal: runSignal,
+      });
+      if (result.exitCode !== 0) throw Error("Cannot read workspace file");
+      const file = volumeReply.parse(JSON.parse(result.stdout));
+      if (file.state !== "file") throw Error("Missing workspace file");
+      return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+        Buffer.from(file.content, "base64"),
+      );
+    },
     run(...args: Parameters<typeof execute>) {
       const task = execute(...args);
       pending = task.catch(() => {});

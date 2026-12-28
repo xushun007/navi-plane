@@ -3,7 +3,7 @@ import type { ServiceRequest } from "@navi/protocol/internal";
 import { type ServiceReply, serviceReply } from "@navi/protocol/public";
 import { displayText } from "../tools/display-text.ts";
 import { openWorkState } from "../workspace/workspace.ts";
-import type { E2BConfig } from "./config.ts";
+import { type E2BConfig, volumeBacked } from "./config.ts";
 import { adapter, connectTerminal, previewGuest } from "./e2b.ts";
 import { systemdCommand } from "./systemd.ts";
 
@@ -26,7 +26,7 @@ export async function manageService(
   let dispatched = false;
   try {
     let digest: string | undefined;
-    if (command.action === "start") {
+    if (command.action === "start" && !volumeBacked(config)) {
       const work = await openWorkState({
         action: "list",
         sessionId,

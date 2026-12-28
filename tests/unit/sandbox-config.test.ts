@@ -284,3 +284,19 @@ it("binds a single private endpoint to the named volume without publishing the a
   }
   expect(() => parseSandbox({ ...env, SANDBOX_AGENTICFS_VOLUME: "" })).toThrow(/AgenticFS/);
 });
+
+it("binds new workspaces to /work and routes split layouts only as exact continuations", () => {
+  const registry = loadRegistry({ ...local, ...fsEnv });
+  const { target, agents, continuations } = capabilities.parse(registry.capabilities);
+  if (!target || !agents?.[0] || !continuations) throw Error();
+  for (const current of [target, agents[0]]) {
+    expect(current.cloud?.workRoot).toBe("volume");
+    const previous = continuations.find((option) => option.agent?.id === current.agent?.id);
+    if (!previous) throw Error();
+    expect(previous.ref).not.toBe(current.ref);
+    expect(previous.cloud?.workRoot).toBeUndefined();
+    expect(registry.resolve(previous)?.cloud?.legacyVolume).toBe(true);
+    expect(registry.resolve(current)?.cloud?.legacyVolume).toBeUndefined();
+    expect(registry.resolve({ ...previous, cloud: current.cloud })).toBeNull();
+  }
+});

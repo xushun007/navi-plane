@@ -19,11 +19,16 @@ export function restoreStream(
 
 // SDK command output accumulates in a single JS string. Use an unprivileged
 // staging file and the streaming file API for real cloud guests.
-export async function captureWork(guest: Guest, signal: AbortSignal, progress?: () => void) {
+export async function captureWork(
+  guest: Guest,
+  signal: AbortSignal,
+  progress?: () => void,
+  volume = false,
+) {
   const path = guest.downloadRecords ? `/tmp/navi-${randomUUID()}.snapshot` : undefined;
   const options = { user: "user" as const, cwd: "/", signal, limit: 65536, timeoutMs: 30000 };
   try {
-    const result = await guest.run(captureCommand(path), {
+    const result = await guest.run(captureCommand(path, volume), {
       ...options,
       progress,
       limit: path ? 65536 : legacyLimit,

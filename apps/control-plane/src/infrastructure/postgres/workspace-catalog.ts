@@ -25,6 +25,7 @@ export function describeWorkspace(row: Record<string, unknown>) {
     status: row.status,
     git: row.git ?? undefined,
     ...(selected?.cloud?.storage && { storage: selected.cloud.storage }),
+    ...(selected?.cloud?.workRoot && { workRoot: selected.cloud.workRoot }),
     gitEligible: gitEligible(selected),
   });
 }

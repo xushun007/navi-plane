@@ -243,3 +243,11 @@ it("checkpoints on a confirmed natural exit before authorizing release", async (
   ]);
   expect(pty.stop).not.toHaveBeenCalled();
 });
+
+it("takes a volume copy only when explicitly requested", async () => {
+  const pty = { ...fixture(), direct: true };
+  const messages = await exchange(async () => pty, [request, { type: "save" }, { type: "close" }]);
+  expect(messages[0]).toEqual({ type: "ready", direct: true });
+  expect(messages.map((m) => m.type)).toEqual(["ready", "checkpoint", "closed"]);
+  expect(pty.checkpoint).toHaveBeenCalledOnce();
+});

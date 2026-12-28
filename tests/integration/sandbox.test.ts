@@ -6,6 +6,7 @@ import { expect, it, vi } from "vitest";
 import {
   executionProtocol,
   sandboxRequest,
+  volumeImport,
   volumeLookup,
 } from "../../packages/protocol/src/internal.ts";
 
@@ -44,7 +45,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
     };
     const volumeTarget = {
       ...target,
-      cloud: { allowInternet: false, storage: "agenticfs" as const },
+      cloud: { allowInternet: false, storage: "agenticfs" as const, workRoot: "volume" as const },
     };
     let volumeOnline = false;
     const runtimeId = randomUUID();
@@ -76,6 +77,10 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       let raw = "";
       for await (const chunk of req) raw += chunk;
       const body = JSON.parse(raw);
+      if (req.url === "/volume/import") {
+        const { file } = volumeImport.parse(body);
+        return res.end(JSON.stringify(file.name === "notes.txt" ? "conflict" : "imported"));
+      }
       if (req.url === "/volume") {
         const lookup = volumeLookup.parse(body);
         if (lookup.id !== info.id || lookup.sandboxScope !== sandboxScope)
@@ -464,7 +469,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       const volume = (i: number, query = "") =>
         app.inject({
           method: "GET",
-          url: `/v1/sessions/${live.id}/workspace/volume${query}`,
+          url: `/v1/sessions/${live.id}/workspace${query ? "/file" : ""}${query}`,
           headers: {
             authorization: `Basic ${Buffer.from(`${users[i].username}:${users[i].password}`).toString("base64")}`,
           },
@@ -472,6 +477,12 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       for (const i of [1, 2]) expect((await volume(i)).statusCode).toBe(404);
       const listing = await volume(0);
       expect(listing.statusCode).toBe(200);
+      expect(listing.json().volumeState).toBe("live");
+      const { importVolume } = await import("../../apps/control-plane/src/http/volume.ts");
+      const copy = (name: string) =>
+        importVolume(users[0], live.id, listing.json().version, { name, content: "hello" });
+      expect(await copy("notes.txt")).toBe("conflict");
+      expect(await copy("new.txt")).toBe("imported");
       expect(listing.json().entries[0].path).toBe("notes.txt");
       expect((await volume(0, `?path=notes.txt&version=${listing.json().version}`)).body).toBe(
         "hi",

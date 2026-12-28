@@ -22,7 +22,7 @@ SANDBOX_ALLOW_INTERNET=false
 ```
 
 1. 运行 `pnpm sandbox:check`。只读取一次沙箱列表，不创建实例。401 时核对完整密钥、启用状态、有效期和所属地域。不要把 API Key ID、脱敏值或 RAM AccessKey 填进来。
-2. 运行 `pnpm sandbox:check --live` 会产生费用。仅在确认可用额度后执行。它依次创建两个临时实例，使用合成附件测试非 root 命令、Python、检查点回传和跨实例恢复。每次尝试结束都会请求销毁。没有模型请求。
+2. 运行 `pnpm sandbox:check --live` 会产生费用。仅在确认可用额度后执行。命名卷模式验证 /work 重挂载、Git 状态、附件和文件读取。快照模式验证检查点回传和跨实例恢复。每次尝试结束都会请求销毁。没有模型请求。
 3. 使用已有的模型配置，运行 `pnpm dev:pool:cloud`。它在双实例池基础上增加 4314 云执行实例。避免和已有开发池同时占用同一端口。新建会话选择 Agent，在「高级设置」将沙箱设为「云端 Linux」并应用。普通 `pnpm dev:pool` 不加载该文件。
 4. 可发送「请在 /work 用 Python 计算 6×7 并写入 result.txt」。打开工作区查看结果。下一轮验证 Agent 能否读到该文件。
 
@@ -42,18 +42,19 @@ SANDBOX_ALLOW_INTERNET=false
 
 - 默认 just-bash。目标版本绑定服务地址、域名、模板和网络策略。切换执行环境需新建会话。旧会话需要保留匹配的实例才能继续执行。
 - 使用 [E2B TypeScript SDK](https://help.aliyun.com/zh/agent-sandbox/using-the-cloud-sandbox-via-the-sdk) 2.51.0（MIT）。`sandbox/e2b.ts` 处理厂商协议，`sandbox/session.ts` 管理执行连接，`sandbox/transfer.ts` 负责文件转换。每个 Agent Server 默认限制同时执行的沙箱连接为 3 个。该配置不限制所有会话保留的实例总数。
-- 模板需具备 python3、/usr/bin/python3、user 用户，并预留 /work 与 /input。工作区同步程序以 root 读取临时载荷并更新只读附件，降权后同步 /work。模型发出的命令由 user 执行。请使用可信模板，禁止预装密钥、挂载宿主目录或授予不必要的云角色。
-- 同一会话跨轮连接同一实例。重新连接时以最近确认的工作区为准，包括用户手动保存的内容。保留 /tmp 和项目内 .git、node_modules、.venv、__pycache__ 等临时目录，移除上轮过期的附件。临时数据、进程和可执行权限不保证在实例销毁重建后恢复。
+- 模板需具备 python3、/usr/bin/python3、user 用户，并预留 /work 与 /input。工作区同步程序以 root 读取临时载荷并更新只读附件，仅快照模式降权后同步 /work。模型发出的命令由 user 执行。请使用可信模板，禁止预装密钥、挂载宿主目录或授予不必要的云角色。
+- 同一会话尽量复用实例。持久卷模式重连时只刷新 /input，保留 /work 中的 Git 和所有改动。快照模式重新连接时以最近确认的工作区为准，包括用户手动保存的内容。保留 /tmp 和项目内 .git、node_modules、.venv、__pycache__ 等临时目录，移除上轮过期的附件。临时数据、进程和可执行权限不保证在实例销毁重建后恢复。
 - 云端 /work 检查点限制 100000 项、合计 500 MiB、单文件 2 MiB。只保存普通文件内容和目录结构，拒绝链接、设备和特殊文件。大仓库可在 /tmp 临时处理。单次命令输出超过 1 MiB 会中止，返回给模型的每路输出最多 8192 字符加截断提示。
-- 取消任务会尝试停止当前命令，保留会话绑定。失败命令的 /work 修改不提交。后台进程、临时目录和外部操作无法通过检查点回滚。系统不自动重放命令，云服务异常不回退到本地执行。
+- 取消任务会尝试停止当前命令，保留会话绑定。快照模式下失败命令不生成检查点。直挂卷保留已写入的变更。后台进程、临时目录和外部操作无法通过检查点回滚。系统不自动重放命令，云服务异常不回退到本地执行。
 - 默认禁止公网入站并使用 [出网规则](https://help.aliyun.com/zh/agent-sandbox/network-access-control) 禁止 IPv4 出站。开启 SANDBOX_ALLOW_INTERNET 后允许公网出站，仍拒绝常见内网和链路本地网段。开放网络会使工作文件和附件存在外发风险。首版未提供逐命令审批和公共端口代理。
 
 ## 直接查看云端文件
 
 在「云沙箱」中唤醒已有实例，再点「打开终端」。执行 `pwd; id; ls -la /work` 可核对用户和工作区。终端使用原实例上的独立 PTY，起始目录为 /work。关闭窗口后重新连接会创建新 Shell，平台不会重放命令。网页终端不能连接宿主机，也不会公开沙箱端口。
 
-- 「保存工作区」将 /work 发布为会话检查点。正常关闭先检查能否保存，停止 PTY 后再次捕获。大文件和依赖建议放在 /tmp 或已挂载的 /mnt/data。检查点失败时请在当前终端中清理并重试。
-- 如果已保存文件与实例不一致，连接会被拒绝。先核实两端内容，再决定是否运行 Bash。下一次 Bash 会以已保存的 /work 为准。强制断网、进程崩溃或磁盘故障时，最后一次确认保存之后的更改可能遗失。
+- 持久卷模式直接写入 /work。按需点击「保存离线副本」，仅供离线只读浏览，不会回写到卷。关闭终端不会自动生成副本。
+- 快照模式的「保存工作区」将 /work 发布为会话检查点。正常关闭先检查能否保存，停止 PTY 后再次捕获。临时依赖建议放在 /tmp。检查点失败时请在当前终端中清理并重试。
+- 快照模式下，如果已保存文件与实例不一致，连接会被拒绝。先核实两端内容，再决定是否运行 Bash。下一次 Bash 会以已保存的 /work 为准。强制断网、进程崩溃或磁盘故障时，最后一次确认保存之后的更改可能遗失。
 - 终端独占会话写权限，执行任务、修改工作区和资源操作需要先关闭终端。终端无输入输出达到空闲时间后关闭，实例另行进入空闲回收。上游异常断开时保留最多 90 秒的操作租约。
 - [xterm.js](https://github.com/xtermjs/xterm.js) 和 FitAddon 按需加载，负责终端显示和尺寸适配。[Fastify WebSocket](https://github.com/fastify/fastify-websocket) 转发经过身份、来源和协议校验的消息。[E2B PTY](https://github.com/e2b-dev/E2B/tree/main/packages/js-sdk/src/sandbox/commands) 只在 Agent Server 内部访问。三者均采用 MIT 许可。部署代理须保留 Host、Origin、协议和 WebSocket Upgrade，禁止直接暴露 Agent Server。
 
@@ -78,7 +79,7 @@ SANDBOX_ALLOWED_DOMAINS=github.com,codeload.github.com,raw.githubusercontent.com
 使用与 API Key 同 Team、同地域的 [AgenticFS Volume](https://help.aliyun.com/zh/agent-sandbox/mount-agenticfs-volume-1)。在目标节点的 .local/cloud.env 中设置 SANDBOX_AGENTICFS_VOLUME 为卷名，保留原有沙箱连接参数。不要填写卷 ID。该方式使用卷中保存的 RAM 角色和 VPC 配置，与下方五项动态挂载参数互斥。更换卷会改变目标指纹，需保留旧节点为原会话服务。
 
 - 如果已创建实例但首次访问目录超时，核对出站策略。杭州实测在 .local/cloud.env 中设置 `SANDBOX_AGENTICFS_ENDPOINT_IP` 后恢复正常。填写经核对的存储服务私网 IPv4，不带掩码。系统仅为该地址添加一条 /32 出站例外，保留已有域名列表和默认拒绝策略。该例外按主机生效，未限定端口。不要填写本机回环代理地址、网段或公网地址。若存储端点 IP 变化，需更新配置并重新验证。该参数仅适用于命名卷。
-- 模板必须支持 mount、mountpoint 和绑定挂载，预留 /mnt/navi 与 /mnt/data。平台先将卷挂在 /mnt/navi/volume，限制父目录仅 root 可访问，再将会话 UUID 子目录绑定到 /mnt/data。普通 user 必须看不到父目录且能读写自己的挂载。挂载或隔离检查失败时停止执行，不回退到临时磁盘。仅用于同一信任域，不授予用户 root 权限。
+- 模板必须支持 mount、mountpoint 和绑定挂载，预留 /mnt/navi 与 /work。平台先将卷挂在 /mnt/navi/volume，限制父目录仅 root 可访问，再将会话 UUID 子目录绑定到 /work。普通 user 必须看不到父目录且能读写自己的挂载。挂载或隔离检查失败时停止执行，不回退到临时磁盘。仅用于同一信任域，不授予用户 root 权限。
 - 运行 `pnpm sandbox:check --live` 验证挂载。验收使用两个计费实例，禁用公网，在随机目录中创建本地 Git 仓库和工作树，修改已跟踪文件并添加未跟踪文件。确认第一台实例已释放后再创建第二台，核对分支、提交、状态和 SHA-256。成功后删除测试工作树，可能保留空目录。失败时检查输出的测试 Session 对应目录。该检查独立于 GitHub 可用性。
 - 如果列表可读但创建返回 mount_denied，检查卷配置的[角色信任关系](https://help.aliyun.com/zh/agent-sandbox/create-ram-role)、[挂载授权](https://help.aliyun.com/zh/agent-sandbox/create-an-agenticfs-volume)及 Access Point 状态。仅凭 403 无法判定缺失的具体授权。
 
@@ -94,8 +95,8 @@ SANDBOX_SECURITY_GROUP_ID=sg-xxx
 SANDBOX_VSWITCH_ID=vsw-xxx
 ```
 
-- 服务端使用去掉连字符的会话 UUID 作为远端子目录。创建时动态挂到 /mnt/data，检查挂载和读写权限。已有实例不自动挂载。无需创建 Volume。
-- /work 继续使用原有检查点。/mnt/data 直写远端，不进入工作区检查点，取消任务无法撤销写入，销毁沙箱也不会清理数据。保留策略和费用由存储服务独立管理。
+- 服务端使用去掉连字符的会话 UUID 作为远端子目录。创建时动态挂到 /work，检查挂载和读写权限。已有实例不自动挂载。无需创建 Volume。
+- 新会话的 /work 直写远端，不自动生成工作区检查点，取消任务无法撤销写入，销毁沙箱也不会清理数据。保留策略和费用由存储服务独立管理。
 - 接入点决定授权范围，子目录仅组织数据。单个配置适用于同一信任域。互不信任的用户或租户必须分离接入点、角色和可访问执行池。当前共享池未实现按用户分配接入点。
 - 使用配置了上述变量的 `.local/cloud.env` 或完整进程环境执行 `pnpm sandbox:check --live`。验证程序会付费创建两个临时实例，在同一随机会话写入测试文件，销毁后重建并核对文件，再清理测试文件和实例。可能留下空目录。仅运行 `pnpm sandbox:check` 只验证列表访问。
 
@@ -121,7 +122,7 @@ SANDBOX_VSWITCH_ID=vsw-xxx
 
 - 普通 Bash 或终端启动的非托管进程只提供端口查看与预览。平台不会根据 PID 或端口结束这类进程。
 - 托管服务由 Agent 创建启动脚本，在服务面板确认后可停止或再次启动。日志来自同一实例和端口的 journald，包含历次启动记录，最多取最近 80 条，并进行截断和常见凭据脱敏。不要把密钥写入脚本、命令或日志。
-- 脚本随工作区检查点保存。服务和日志仅属于当前实例，不随快照恢复。服务运行时读取沙箱内的文件，刚恢复工作区时先让 Agent 执行 Bash 同步。Web 启动会核对脚本和检查点是否一致。
+- 脚本随工作区保存。服务和日志仅属于当前实例，不随快照恢复。服务运行时读取沙箱内的文件，刚恢复工作区时先让 Agent 执行 Bash 同步。Web 启动会核对服务版本。快照模式另核对已保存的脚本。
 - 休眠时先唤醒。释放实例后需要重新安装临时依赖并启动服务。Agent Server 重启后如果连接缓存为空，先执行一次 Bash 或连接终端。任务和终端占用会话期间，服务面板不可启停。
 
 可直接发送以下验收任务。

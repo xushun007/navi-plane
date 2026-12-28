@@ -18,6 +18,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       sandbox: true,
       cloud: {
         storage: "agenticfs" as const,
+        workRoot: "volume" as const,
         allowInternet: false,
         allowedDomains: ["github.com"],
       },
@@ -70,6 +71,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         status: "active",
         gitEligible: true,
         storage: "agenticfs",
+        workRoot: "volume",
       });
       expect(
         await store.changeWorkspace({ ...actor, ownerId: "other" }, id, "archive"),
@@ -98,6 +100,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       const files = `/v1/sessions/${sid}/workspace`;
       expect((await app.inject(files)).json()).toMatchObject({
         workspace: { id, git, sessionId: sid },
+        volumeState: "offline",
         entries: [],
       });
       expect((await app.inject(`${files}/volume`)).json()).toEqual({ code: "VOLUME_OFFLINE" });
@@ -120,6 +123,15 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       expect((await app.inject(files)).json().entries).toMatchObject([
         { path: "demo.txt", bytes: 2 },
       ]);
+      const snapshot = (await app.inject(files)).json();
+      expect(snapshot.volumeState).toBe("snapshot");
+      expect(
+        (await app.inject(`${files}/file?version=${snapshot.version}&path=demo.txt`)).body,
+      ).toBe("hi");
+      expect(
+        (await post(`${files}/import`, { version: snapshot.version, fileId: randomUUID() }))
+          .statusCode,
+      ).toBe(404);
       const key = randomUUID();
       const run = await store.submit(actor, sid, "test", key);
       if (!run || typeof run === "string") throw Error("expected run");
@@ -127,6 +139,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       const lease = await store.claim(run.data.id);
       if (!lease) throw Error("expected lease");
       expect((await store.loadInput(lease))?.workspaceGit).toEqual(git);
+      expect((await store.loadInput(lease))?.workCheckpoint).toBeUndefined();
       await store.finish(lease, "INTERRUPTED");
       await post(`${path}/archive`);
       expect(await store.submit(actor, sid, "test", key)).toMatchObject({

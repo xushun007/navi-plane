@@ -53,7 +53,7 @@ async function probeCheckout(guest: Guest, signal: AbortSignal) {
   const result = await guest.run(
     `set -eu
 mkdir -m 700 '${root}'
-${prepareGit(git).replaceAll("/mnt/data", root)}
+${prepareGit(git).replaceAll("/work", root)}
 ${verifyGit(root, true)}`,
     { signal, user: "user", cwd: "/", timeoutMs: 0, limit: 65536 },
   );
@@ -72,6 +72,7 @@ async function verify(
     cloud: {
       allowInternet: config.allowInternet,
       allowedDomains: config.allowedDomains,
+      workRoot: config.agenticFS ? ("volume" as const) : undefined,
       storage: config.agenticFS ? ("agenticfs" as const) : undefined,
     },
   };
@@ -109,20 +110,23 @@ async function verify(
       const command = `set -eu
 ${first ? `printf '%s' '${marker}' > /work/proof.txt` : ""}
 printf '%s' '${marker}' | cmp /work/proof.txt -
-${partial ? "" : verifyGit("/mnt/data", first)}`;
+${partial ? "" : verifyGit("/work", first)}`;
       const result = await run(command);
       check(result.exitCode === 0, first ? "首次命令或 Git 检出失败" : "重建后文件或 Git 校验失败");
       const current = guest?.info?.id;
       check(current && current !== previous, "未确认新实例身份");
       previous = current;
-      check((await readWorkFile(work.cwd, "proof.txt")) === marker, "检查点内容不匹配");
-      if (first) {
+      if (!partial) {
+        check((await cloud.readText("/work/proof.txt")) === marker, "持久卷文件读取失败");
+        check(!(await work.checkpoint()) && !saved.ref.workCheckpoint, "持久卷不应发布自动检查点");
+      } else check((await readWorkFile(work.cwd, "proof.txt")) === marker, "检查点内容不匹配");
+      if (first && partial) {
         const point = await work.checkpoint();
         check(point && !(await store.commitWorkspace(actor, saved.ref, point)), "检查点发布失败");
         console.log("已发布 /work 检查点");
         if (probeGit && guest) probeOk = await probeCheckout(guest, signal).catch(() => false);
-      } else {
-        check(saved.ref.workCheckpoint, "缺少已发布检查点");
+      } else if (!first) {
+        if (partial) check(saved.ref.workCheckpoint, "缺少已发布检查点");
         console.log("确认使用不同实例，/work 文件逐字节匹配");
         if (!partial) console.log("已核对原分支、HEAD、远端、已跟踪修改及未跟踪文件");
       }

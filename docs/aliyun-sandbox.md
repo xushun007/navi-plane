@@ -1,6 +1,6 @@
 # 阿里云 Agent Sandbox + AgenticFS 快速搭建
 
-以杭州和 Agent Sandbox 极速版为例。NaviPlane 按需创建沙箱，将 Git 工作树保存在 AgenticFS 的 `/mnt/data/repo`。沙箱释放后，下一台实例可重新挂载该会话的目录。`/work` 通过平台检查点单独恢复。
+以杭州和 Agent Sandbox 极速版为例。NaviPlane 按需创建沙箱，将 Git 工作树保存在 AgenticFS 的 `/work/repo`。沙箱释放后，下一台实例可重新挂载该会话的目录。普通文件和 Git 目录共用此挂载，终端支持手动保存离线副本。
 
 ## 1. 准备阿里云资源
 
@@ -43,6 +43,6 @@ pnpm sandbox:check --live
 
 已有模型和数据库配置时，运行 `pnpm dev:pool:cloud`，新建会话并选择「云端 Linux」。默认空闲 30 分钟休眠，连续未使用 2 小时释放。释放沙箱后卷内数据仍保留。
 
-修改环境文件后重启对应云端 Agent Server，在新会话中确认目标标有 AgenticFS。旧会话沿用创建时的配置。用 Bash 执行 `mountpoint -q /mnt/data && ls -la /mnt/data`，在「工作区 → 持久卷」查看文件。挂载缺失时停止操作，不要用 mkdir 补建挂载点。
+修改环境文件后重启对应云端 Agent Server，在新会话中确认目标标有 AgenticFS。旧会话沿用创建时的配置。用 Bash 执行 `mountpoint -q /work && ls -la /work`，在「工作区」查看文件。挂载缺失时停止操作，不要用 mkdir 补建挂载点。
 
 **常见问题**　遇到 `403 mount_denied`，检查卷绑定的角色、FC 信任关系和接入点授权。实例创建成功但目录访问超时，检查 VPC、安全组和存储端点出站规则。详见[挂载说明](sandbox.md#已创建存储卷)和[完整 GitHub 验收](workspace.md#跨实例验收)。

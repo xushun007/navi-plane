@@ -21,6 +21,7 @@ import {
   decodeSnapshot,
   reconcileCommand,
   restoreCommand,
+  syncInputsCommand,
 } from "../../apps/agent-server/src/sandbox/transfer.ts";
 import {
   decodeState,
@@ -276,3 +277,29 @@ it.runIf(process.env.NAVI_LARGE_WORKSPACE_TEST === "1")(
   },
   120000,
 );
+
+it("refreshes attachments without ever reconciling a mounted /work or exporting Git metadata", async () => {
+  await mkdir(join(root, "work"));
+  await mkdir(join(root, "work/.navi-git"));
+  await writeFile(join(root, "work/.git"), "linked worktree");
+  await writeFile(join(root, "work/current"), "current");
+  for (const reuse of [false, true]) {
+    const stage = reuse ? `/tmp/navi-${randomUUID()}.json` : undefined;
+    await writeFile(
+      join(root, stage ?? "/tmp/.navi-restore.json"),
+      JSON.stringify({
+        ...empty,
+        files: [["/work/stale", "eA=="]],
+        attachments: [["doc", String(reuse)]],
+      }),
+    );
+    const command = syncInputsCommand(stage);
+    expect(command).not.toContain("shutil.rmtree");
+    await guest(command);
+    expect(await readFile(join(root, "input/doc"), "utf8")).toBe(String(reuse));
+    expect(decodeSnapshot(await guest(captureCommand(undefined, true)))).toEqual({
+      directories: [],
+      files: [["/work/current", Buffer.from("current").toString("base64")]],
+    });
+  }
+});

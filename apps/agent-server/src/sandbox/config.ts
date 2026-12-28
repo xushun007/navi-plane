@@ -36,7 +36,14 @@ const config = z.object({
   allowInternet: z.enum(["true", "false"]).transform((v) => v === "true"),
 });
 
-export type E2BConfig = z.infer<typeof config> & { agenticFS?: AgenticFS };
+export type E2BConfig = z.infer<typeof config> & { agenticFS?: AgenticFS; legacyVolume?: true };
+
+export function volumeBacked(config?: E2BConfig) {
+  return !!config?.agenticFS && !config.legacyVolume;
+}
+export function volumePath(config: E2BConfig) {
+  return config.legacyVolume ? ("/mnt/data" as const) : ("/work" as const);
+}
 
 // Internal routing only. An unrelated account can report "not found" for a live guest.
 export function sandboxScope(config: E2BConfig) {

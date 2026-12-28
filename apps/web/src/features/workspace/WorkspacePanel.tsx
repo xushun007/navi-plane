@@ -37,6 +37,7 @@ export default function WorkspacePanel({ id, revision, ...panel }: Props) {
   const [mode, view] = useState<Mode>("source");
   const layout = useRef<HTMLDivElement>(null);
   const generation = useRef(0);
+  const direct = list?.workspace?.workRoot === "volume";
   const version = list?.version;
   const entry = list?.entries.find((e) => e.path === path);
   const file = loaded && loaded.path === path && loaded.version === version ? loaded : undefined;
@@ -53,14 +54,14 @@ export default function WorkspacePanel({ id, revision, ...panel }: Props) {
       const next = await api.list();
       if (key === generation.current)
         setList((prev) =>
-          prev?.version === next.version ? { ...next, entries: prev.entries } : next,
+          prev?.version === next.version && prev.volumeState === next.volumeState
+            ? { ...next, entries: prev.entries }
+            : next,
         );
     } catch (e) {
       if (key === generation.current) {
-        if (volume) {
-          setList(undefined);
-          setLoaded(undefined);
-        }
+        setList((prev) => (volume || prev?.volumeState ? undefined : prev));
+        setLoaded(undefined);
         fail(explain(e));
       }
     } finally {
@@ -141,7 +142,7 @@ export default function WorkspacePanel({ id, revision, ...panel }: Props) {
         </>
       }
     >
-      {(volume || list?.workspace?.storage === "agenticfs") && (
+      {(volume || (!direct && list?.workspace?.storage === "agenticfs")) && (
         <div className="artifact-tools work-roots">
           <div className="artifact-switch">
             <button type="button" aria-pressed={!volume} onClick={() => switchRoot(false)}>
@@ -152,6 +153,15 @@ export default function WorkspacePanel({ id, revision, ...panel }: Props) {
             </button>
           </div>
           <small>{volume ? "/mnt/data · 实时读取" : "/work · 已保存的检查点"}</small>
+        </div>
+      )}
+      {direct && list?.volumeState !== "live" && (
+        <div className="artifact-hint" role="status">
+          {list?.volumeState === "snapshot"
+            ? "沙箱已离线。当前显示手动保存的只读副本，可能不是最新内容。"
+            : list?.volumeState === "unavailable"
+              ? "工作区连接不可用。请检查挂载或通过云端 Bash 重新连接，再刷新。"
+              : "沙箱未运行。请唤醒沙箱或执行云端 Bash，再刷新查看工作文件。"}
         </div>
       )}
       {!!list?.skipped && (
@@ -172,7 +182,7 @@ export default function WorkspacePanel({ id, revision, ...panel }: Props) {
           </button>
         </div>
       )}
-      {!volume && list && (
+      {!volume && list && (!direct || list.volumeState === "live") && (
         <ImportArtifact
           sessionId={id}
           list={list}
@@ -271,15 +281,19 @@ export default function WorkspacePanel({ id, revision, ...panel }: Props) {
                   ? "目录不可用"
                   : "正在读取目录…"
                 : !path
-                  ? list.entries.length
-                    ? "选择文件查看内容"
-                    : volume
-                      ? "持久卷没有可显示的文件。"
-                      : list.workspace?.storage === "agenticfs"
-                        ? "尚无工作文件。切换到「持久卷」查看 Git 项目。"
-                        : list.workspace
-                          ? "工作区为空。此会话未配置持久卷，请将工作文件保存到 /work。"
-                          : "工作区为空。可导入历史产物，或让 Agent 将源码写入 /work。"
+                  ? direct && list.volumeState !== "live" && list.volumeState !== "snapshot"
+                    ? "暂时无法浏览 /work"
+                    : list.entries.length
+                      ? "选择文件查看内容"
+                      : volume
+                        ? "持久卷没有可显示的文件。"
+                        : direct
+                          ? "工作区为空。保存到 /work 的文件会直接保留。"
+                          : list.workspace?.storage === "agenticfs"
+                            ? "尚无工作文件。切换到「持久卷」查看 Git 项目。"
+                            : list.workspace
+                              ? "工作区为空。此会话未配置持久卷，请将工作文件保存到 /work。"
+                              : "工作区为空。可导入历史产物，或让 Agent 将源码写入 /work。"
                   : !entry
                     ? "文件已移除"
                     : !entry.text

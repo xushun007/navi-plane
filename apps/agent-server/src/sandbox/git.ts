@@ -1,4 +1,5 @@
 import { type WorkspaceGit, workspaceGit } from "@navi/protocol/public";
+import type { VolumePath } from "./agenticfs.ts";
 import type { E2BConfig } from "./config.ts";
 
 export function supportsGit(config?: E2BConfig) {
@@ -9,7 +10,7 @@ export function supportsGit(config?: E2BConfig) {
 
 // Runs only as the guest user. Bootstrap from an empty, credential-free Git
 // environment. On reconnect never fetch, reset, or repair a partial checkout.
-export function prepareGit(input: WorkspaceGit) {
+export function prepareGit(input: WorkspaceGit, root: VolumePath = "/work") {
   const { repo, branch, baseCommit } = workspaceGit.parse(input);
   return `/usr/bin/env -i PATH=/usr/bin:/bin HOME=/nonexistent GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https GIT_NO_REPLACE_OBJECTS=1 /bin/sh <<'NAVI_GIT'
 set -eu
@@ -17,8 +18,8 @@ umask 077
 repo='${repo}'
 branch='${branch}'
 base='${baseCommit}'
-store=/mnt/data/.navi-git
-tree=/mnt/data/repo
+store=${root}/.navi-git
+tree=${root}/repo
 git_safe() {
   git -c core.hooksPath=/dev/null -c credential.helper= -c http.followRedirects=false -c submodule.recurse=false "$@"
 }
@@ -26,7 +27,7 @@ git_safe check-ref-format --branch "$branch" >/dev/null
 test ! -L "$store"
 test ! -L "$tree"
 if [ ! -e "$store" ] && [ ! -e "$tree" ]; then
-  stage=$(mktemp -d /mnt/data/.navi-setup.XXXXXXXX)
+  stage=$(mktemp -d ${root}/.navi-setup.XXXXXXXX)
   trap 'rm -rf "$stage"' EXIT
   git_safe init --bare --template= "$stage"
   git_safe -C "$stage" remote add origin "$repo"

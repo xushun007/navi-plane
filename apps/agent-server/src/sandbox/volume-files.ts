@@ -1,14 +1,19 @@
 import { volumeReply } from "@navi/protocol/internal";
 import { workPath, workspaceLimits } from "@navi/protocol/public";
-import { type AgenticFS, mountCheck } from "./agenticfs.ts";
-import type { E2BConfig } from "./config.ts";
+import { type AgenticFS, mountCheck, type VolumePath } from "./agenticfs.ts";
+import { type E2BConfig, volumePath } from "./config.ts";
 import { previewGuest } from "./e2b.ts";
 
 // Keep the mount and every ancestor pinned. Read a requested file only from
 // the traversal that computed its revision. Never pass a user path to a shell.
-export function volumeCommand(storage: AgenticFS, path?: string) {
+export function volumeCommand(
+  storage: AgenticFS,
+  path?: string,
+  root: VolumePath = "/work",
+  single = false,
+) {
   const wanted = path === undefined ? "" : Buffer.from(workPath.parse(path)).toString("base64");
-  return `${mountCheck(storage)} || exit 1
+  return `${mountCheck(storage, root)} || exit 1
 /usr/bin/python3 -I -S - <<'NAVI_VOLUME'
 import base64, hashlib, json, os, stat, sys
 wanted = base64.b64decode("${wanted}").decode()
@@ -17,7 +22,7 @@ digest = hashlib.sha256()
 flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 def walk(fd, prefix):
     global content, skipped
-    for name in sorted(os.listdir(fd)):
+    for name in ([wanted[len(prefix):].split("/")[0]] if ${single ? "True" : "False"} else sorted(os.listdir(fd))):
         if name in (".git", ".navi-git", "node_modules", "__pycache__", ".venv") or name.startswith(".navi-setup."):
             continue
         path = prefix + name
@@ -32,7 +37,7 @@ def walk(fd, prefix):
         digest.update(json.dumps([path,info.st_mode,info.st_ino,info.st_mtime_ns,info.st_ctime_ns,info.st_size]).encode())
         entry = dict(path=path,kind="directory" if folder else "file",bytes=0 if folder else info.st_size,text=False)
         entries.append(entry)
-        if folder:
+        if folder and path!=wanted:
             child = os.open(name,flags,dir_fd=fd)
             try:
                 if not os.path.samestat(info,os.fstat(child)):
@@ -40,7 +45,7 @@ def walk(fd, prefix):
                 walk(child,path+"/")
             finally:
                 os.close(child)
-        elif not wanted or path == wanted:
+        elif not folder and (not wanted or path == wanted):
             handle = os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=fd)
             with os.fdopen(handle,"rb") as f:
                 if not os.path.samestat(info,os.fstat(handle)):
@@ -55,7 +60,7 @@ def walk(fd, prefix):
                     content = base64.b64encode(data).decode()
                 else:
                     entry["text"] = 0 not in data
-root = os.open("/mnt/data",flags)
+root = os.open("${root}",flags)
 device = os.fstat(root).st_dev
 walk(root,"")
 if not wanted:
@@ -74,13 +79,16 @@ export async function browseVolume(
   if (!config.agenticFS) return { state: "unavailable" } as const;
   const guest = await previewGuest(config, request.sessionId, request.id);
   if (!guest || typeof guest === "string") return { state: "unavailable" } as const;
-  const output = await guest.run(volumeCommand(config.agenticFS, request.path), {
-    user: "user",
-    cwd: "/",
-    timeoutMs: 20000,
-    signal: AbortSignal.timeout(22000),
-    limit: 32 * 1024 * 1024,
-  });
+  const output = await guest.run(
+    volumeCommand(config.agenticFS, request.path, volumePath(config)),
+    {
+      user: "user",
+      cwd: "/",
+      timeoutMs: 20000,
+      signal: AbortSignal.timeout(22000),
+      limit: 32 * 1024 * 1024,
+    },
+  );
   if (output.exitCode !== 0) return { state: "unavailable" } as const;
   return volumeReply.parse(JSON.parse(output.stdout));
 }

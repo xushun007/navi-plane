@@ -2,8 +2,8 @@ import type { TerminalOpen } from "@navi/protocol/internal";
 import { loadRegistry } from "../bootstrap/config.ts";
 import { openWorkState } from "../workspace/workspace.ts";
 import { captureWork } from "./checkpoint.ts";
-import { packageEnvironment } from "./config.ts";
-import { adapter, connectTerminal } from "./e2b.ts";
+import { packageEnvironment, volumeBacked } from "./config.ts";
+import { adapter, connectTerminal, verifyMount } from "./e2b.ts";
 import type { TerminalProvider } from "./terminal.ts";
 import type { decodeSnapshot } from "./transfer.ts";
 
@@ -61,12 +61,15 @@ export function verifyWork(
 export const openTerminal: TerminalProvider = async (request: TerminalOpen, output, signal) => {
   const config = loadRegistry().resolveBound(request);
   if (!config) throw new Error("Target unavailable");
-  const work = await openWorkState({ ...request, action: "list" }, { allowEmpty: true });
-  if (!work) throw new WorkConflict();
+  const direct = volumeBacked(config);
+  const work = direct
+    ? undefined
+    : await openWorkState({ ...request, action: "list" }, { allowEmpty: true });
+  if (!direct && !work) throw new WorkConflict();
   const sandbox = await connectTerminal(config, request.sessionId, request.id);
   const guest = adapter(sandbox, undefined, true, config);
   const capture = () => captureWork(guest, signal);
-  verifyWork(work.state, await capture());
+  if (work) verifyWork(work.state, await capture());
   signal.throwIfAborted();
   const handle = await sandbox.pty
     .create({
@@ -84,13 +87,25 @@ export const openTerminal: TerminalProvider = async (request: TerminalOpen, outp
     });
   const options = { requestTimeoutMs: 10000, signal };
   return {
+    direct,
     idleSeconds: config.idleSeconds,
     renew: () => guest.renew(config.idleSeconds, signal),
     input: (data) => sandbox.pty.sendInput(handle.pid, Buffer.from(data), options),
     resize: (cols, rows) => sandbox.pty.resize(handle.pid, { cols, rows }, options),
     async checkpoint() {
-      Object.assign(work.state, await capture());
-      return work.save();
+      if (work) {
+        Object.assign(work.state, await capture());
+        return work.save();
+      }
+      // Explicit offline copy only. It never participates in volume restoration.
+      await verifyMount(config, guest);
+      const point = await openWorkState(
+        { ...request, workspaceVersion: null, workCheckpoint: null, action: "list" },
+        { allowEmpty: true },
+      );
+      if (!point) throw new WorkConflict();
+      Object.assign(point.state, await captureWork(guest, signal, undefined, true));
+      return point.save();
     },
     wait: () => waitForExit(handle),
     stop: () => stopPty(handle, () => sandbox.pty.kill(handle.pid, { requestTimeoutMs: 10000 })),

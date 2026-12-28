@@ -241,7 +241,7 @@ it("sends AgenticFS metadata to E2B for a single session and refuses an unbound 
             mountPoints: [
               {
                 serverAddr: storage.accessPoint + sessionId.replaceAll("-", ""),
-                mountDir: "/mnt/data",
+                mountDir: "/work",
               },
             ],
           }),

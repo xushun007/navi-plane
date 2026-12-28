@@ -62,6 +62,7 @@ const modelTarget = z.object({
   cloud: z
     .object({
       storage: z.literal("agenticfs").optional(),
+      workRoot: z.literal("volume").optional(),
       allowInternet: z.boolean(),
       allowedDomains: z.array(z.hostname()).min(1).max(64).optional(),
     })
@@ -122,6 +123,7 @@ export function matchesTarget(a: Target, b: Target) {
     a.model === b.model &&
     Boolean(a.sandbox) === Boolean(b.sandbox) &&
     a.cloud?.storage === b.cloud?.storage &&
+    a.cloud?.workRoot === b.cloud?.workRoot &&
     a.cloud?.allowInternet === b.cloud?.allowInternet &&
     a.cloud?.allowedDomains?.join(",") === b.cloud?.allowedDomains?.join(",") &&
     a.agent?.id === b.agent?.id &&
@@ -369,7 +371,7 @@ export const capabilities = z.object({
   disabledSkills: z.array(skillProfile.shape.version).optional(),
   target,
   defaults: z.array(modelTarget).optional(),
-  continuations: z.array(modelTarget).optional(),
+  continuations: z.array(target.unwrap()).optional(),
   agents: z.array(agentTarget).optional(),
 });
 export type Capabilities = z.infer<typeof capabilities>;
@@ -409,7 +411,7 @@ export const terminalClient = z.discriminatedUnion("type", [
 ]);
 export type TerminalClient = z.infer<typeof terminalClient>;
 export const terminalServer = z.discriminatedUnion("type", [
-  z.strictObject({ type: z.literal("ready") }),
+  z.strictObject({ type: z.literal("ready"), direct: z.literal(true).optional() }),
   z.strictObject({ type: z.literal("output"), data: z.base64().max(262144) }),
   z.strictObject({ type: z.literal("saved") }),
   z.strictObject({ type: z.literal("error"), code: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/) }),

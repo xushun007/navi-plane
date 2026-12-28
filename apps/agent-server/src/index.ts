@@ -11,6 +11,7 @@ import {
   rejectionStatus,
   sandboxRequest,
   serviceRequest,
+  volumeImport,
   volumeLookup,
 } from "@navi/protocol/internal";
 import { serviceLogger } from "@navi/protocol/logging";
@@ -31,6 +32,7 @@ import { lookupPreview, previewSocket } from "./sandbox/preview.ts";
 import { manageService } from "./sandbox/services.ts";
 import { terminalSession } from "./sandbox/terminal.ts";
 import { browseVolume } from "./sandbox/volume-files.ts";
+import { importVolumeFile } from "./sandbox/volume-import.ts";
 import { workspaceHandler } from "./workspace/api.ts";
 
 // Validate the experimental isolation contract before advertising the adapter.
@@ -89,6 +91,15 @@ app.post("/preview", async (req, reply) => {
   const config = loadRegistry().resolveBound(parsed.data);
   if (!config) return reply.code(404).send();
   return lookupPreview(config, parsed.data);
+});
+app.post("/volume/import", async (req, reply) => {
+  const parsed = volumeImport.safeParse(req.body);
+  if (!parsed.success) return reply.code(400).send();
+  const config = loadRegistry().resolveBound(parsed.data);
+  if (!config) return reply.code(404).send();
+  return reply
+    .type("application/json")
+    .send(JSON.stringify(await importVolumeFile(config, parsed.data).catch(() => "unknown")));
 });
 app.post("/volume", async (req, reply) => {
   reply.header("Cache-Control", "no-store");

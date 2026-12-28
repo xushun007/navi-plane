@@ -143,7 +143,7 @@ it("discards an invalid checkpoint and hides provider diagnostics", async () => 
     expect(guest.close).toHaveBeenCalledOnce();
     create.mockRejectedValueOnce(Error(config.apiKey));
     await expect(session.run("retry", state, [])).rejects.toThrow(
-      /^Cloud sandbox failure: create\. No workspace changes committed\. Do not automatically repeat commands\.$/,
+      /^Cloud sandbox failure: create\. Check workspace contents\. Previously written files may persist\. Do not automatically repeat commands\.$/,
     );
   } finally {
     await session.close();
@@ -257,7 +257,7 @@ it("blocks publication and retries after losing the first shared mount response"
   }
 });
 
-it("binds Codex Bash to the scoped cloud guest and checkpoints through the shared runtime", async () => {
+it("binds Codex Bash to persistent /work without uploading a stale snapshot or checkpointing", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "navi-codex-cloud-"));
   const { guest, controller } = fixture();
   const agent = {
@@ -327,7 +327,8 @@ it("binds Codex Bash to the scoped cloud guest and checkpoints through the share
       controller.signal,
     );
     try {
-      expect(runtime.guidance).toContain("100000 entries, 500 MiB total");
+      expect(runtime.guidance).toContain("/work/repo");
+      expect(runtime.guidance).not.toMatch(/mnt\/data|Only successful commands checkpoint/);
       expect(runtime.guidance).toContain(workspaceGit.branch);
       expect(runtime.selected?.profile.name).toBe("review-guide");
       const tools = codexTools(runtime, controller.signal);
@@ -352,8 +353,12 @@ it("binds Codex Bash to the scoped cloud guest and checkpoints through the share
         type: "step",
         step: { tool: "bash", command: "pwd", status: "success" },
       });
-      expect(checkpoint).toHaveBeenCalledTimes(1);
-      expect(await readWorkFile(cwd, "a.txt")).toBe("42");
+      expect(checkpoint).not.toHaveBeenCalled();
+      expect(guest.run.mock.calls.map(([command]) => command)).not.toContain(captureCommand());
+      expect(guest.upload.mock.calls[0][0]).toBe(
+        JSON.stringify({ directories: [], files: [], attachments: [] }),
+      );
+      await expect(readWorkFile(cwd, "a.txt")).rejects.toThrow();
     } finally {
       await runtime.close();
     }
