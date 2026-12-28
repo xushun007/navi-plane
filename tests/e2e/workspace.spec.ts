@@ -459,3 +459,62 @@ test("uploads a local text file explicitly and never retries an uncertain write"
   await expect(send).toBeDisabled();
   expect(count).toBe(2);
 });
+
+test("compares parallel runs after a lost receipt and cancels only A", async ({ page }) => {
+  const info: WorkspaceInfo = {
+    id: crypto.randomUUID(),
+    status: "active",
+    gitEligible: true,
+    git: {
+      repo: "https://github.com/example/demo",
+      baseCommit: "b".repeat(40),
+      branch: "original",
+    },
+  };
+  await workspace(page, false, info);
+  const task = (text: string) => ({
+    id: crypto.randomUUID(),
+    sessionId: crypto.randomUUID(),
+    text,
+    status: "RUNNING",
+    branch: `navi/${text}`,
+    answer: "",
+    truncated: false,
+  });
+  const a = task("first"),
+    b = task("second");
+  let key = "";
+  let sends = 0;
+  await page.route(`**/workspaces/${info.id}/parallel`, (route) => {
+    const req = route.request();
+    if (req.method() === "POST") {
+      sends++;
+      key = req.headers()["idempotency-key"];
+      expect(req.postDataJSON()).toEqual({ a: "first", b: "second" });
+      return route.abort();
+    }
+    return route.fulfill({ json: key ? [{ key, a, b }] : [] });
+  });
+  await page.route(`**/runs/${a.id}/cancel`, (route) => {
+    a.status = "CANCELLED";
+    b.status = "SUCCEEDED";
+    b.answer = "second result";
+    return route.fulfill({ json: { ok: true } });
+  });
+  await page
+    .getByText(/工作区管理/)
+    .first()
+    .click();
+  await page.getByText("并行任务与结果对比").click();
+  await page.getByLabel("任务 A", { exact: true }).fill("first");
+  await page.getByLabel("任务 B", { exact: true }).fill("second");
+  await page.getByRole("button", { name: "提交两个任务" }).click();
+  await page.getByRole("button", { name: "取消任务 A" }).click();
+  await expect(page.getByText("任务 A · 已取消")).toBeVisible();
+  await expect(page.getByText("second result")).toBeVisible();
+  await expect(page.getByRole("link", { name: "打开会话 B" })).toHaveAttribute(
+    "href",
+    `#${b.sessionId}`,
+  );
+  expect(sends).toBe(1);
+});

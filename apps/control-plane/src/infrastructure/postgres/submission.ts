@@ -79,7 +79,7 @@ type Submission = {
   artifact?: ArtifactRef;
   origin?: Run["origin"];
 };
-async function admit(
+export async function admit(
   tx: Transaction,
   actor: Principal,
   destination: string | Target,

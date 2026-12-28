@@ -52,9 +52,9 @@ it("uses a pinned linked worktree, preserves edits and local commits offline, an
   writeFileSync(join(upstream, "file"), "second");
   git(upstream, "commit", "-qam", "second");
   // Replace only the fixture mount and transport. No public network or cloud credentials.
-  function run(input = pinned) {
+  function run(input = pinned, mount = root) {
     const script = prepareGit(input)
-      .replaceAll("/work", root)
+      .replaceAll("/work", mount)
       .replace("GIT_ALLOW_PROTOCOL=https", "GIT_ALLOW_PROTOCOL=file")
       .replace(source.repo, `file://${upstream}`);
     execFileSync("/bin/sh", [], { input: script, stdio: "pipe" });
@@ -67,6 +67,12 @@ it("uses a pinned linked worktree, preserves edits and local commits offline, an
   expect(readFileSync(join(tree, "file"), "utf8")).toBe("first");
   expect(git(tree, "branch", "--show-current")).toBe(source.branch);
   expect(git(tree, "rev-parse", "--git-common-dir")).toBe(join(root, ".navi-git"));
+  const sibling = mkdtempSync(join(root, "peer-"));
+  const peer = { ...pinned, branch: "work/two" };
+  run(peer, sibling);
+  const other = join(sibling, "repo");
+  expect(git(other, "rev-parse", "HEAD")).toBe(pinned.baseCommit);
+  writeFileSync(join(other, "file"), "independent");
   renameSync(upstream, join(root, "offline"));
   writeFileSync(join(tree, "file"), "local");
   git(tree, "commit", "-qam", "local");
@@ -77,6 +83,9 @@ it("uses a pinned linked worktree, preserves edits and local commits offline, an
   expect(() => run({ ...pinned, repo: "https://github.com/example/other" })).toThrow();
   expect(readFileSync(join(tree, "file"), "utf8")).toBe("dirty");
   expect(git(tree, "show", "HEAD:file")).toBe("local");
+  run(peer, sibling);
+  expect(readFileSync(join(other, "file"), "utf8")).toBe("independent");
+  expect(git(other, "show", "HEAD:file")).toBe("first");
 });
 
 const state = { files: [], directories: [] };

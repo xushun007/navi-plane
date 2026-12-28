@@ -1,13 +1,33 @@
-import { workspaceGit } from "@navi/protocol/public";
+import { parallelInput, workspaceGit } from "@navi/protocol/public";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { agentCapabilities } from "../modules/scheduling/registry.ts";
-import { changeWorkspace, createWorkspace, listWorkspaces } from "../storage.ts";
+import {
+  changeWorkspace,
+  createWorkspace,
+  listPairs,
+  listWorkspaces,
+  startPair,
+} from "../storage.ts";
 
 const params = z.strictObject({ id: z.uuid() });
 const create = z.strictObject({ ref: z.string().length(64), git: workspaceGit.optional() });
 export function registerWorkspaceCatalog(app: FastifyInstance) {
   const base = "/v1/workspaces";
+  app.get(`${base}/:id/parallel`, (req, reply) => {
+    reply.header("Cache-Control", "no-store");
+    return listPairs(req.principal, params.parse(req.params).id);
+  });
+  app.post(`${base}/:id/parallel`, async (req, reply) => {
+    const result = await startPair(
+      req.principal,
+      params.parse(req.params).id,
+      z.uuid().parse(req.headers["idempotency-key"]),
+      parallelInput.parse(req.body),
+    );
+    if (typeof result === "string") return reply.code(409).send({ code: result });
+    return result ?? reply.code(404).send();
+  });
   app.get(base, (req) => listWorkspaces(req.principal));
   app.get(`${base}/:id`, async (req, reply) => {
     const [info] = await listWorkspaces(req.principal, params.parse(req.params).id);

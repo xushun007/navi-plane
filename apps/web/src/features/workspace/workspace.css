@@ -231,3 +231,36 @@
 .work-empty:has(.work-published) > svg {
   display: none;
 }
+
+.parallel-tasks,
+.parallel-compare,
+.parallel-compare section {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.parallel-tasks textarea {
+  width: 100%;
+  display: block;
+  resize: vertical;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+.parallel-compare {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  align-items: start;
+}
+.parallel-compare section {
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: white;
+}
+.parallel-compare p {
+  margin: 0;
+  white-space: pre-wrap;
+  max-height: 18em;
+  overflow: auto;
+}

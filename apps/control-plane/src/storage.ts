@@ -28,6 +28,7 @@ export {
   rejectDispatch,
   renew,
 } from "./infrastructure/postgres/leases.ts";
+export { listPairs, startPair } from "./infrastructure/postgres/parallel.ts";
 export {
   append,
   attachTrace,

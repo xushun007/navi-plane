@@ -20,6 +20,7 @@
 | [Compose 双 Agent 与持久卷](../compose.yaml) | `docker compose config --quiet` 通过 | [本机停写、异库恢复和续聊](#2026-12-28-m5-本机恢复演练) | 空卷启动、升级、从备份还原卷、节点退出 |
 | [Claude 与 Codex 路由](../apps/agent-server/src/harness/registry.ts) | [真实模型入口](../tests/provider/live.test.ts)、[Codex 适配器](../tests/unit/codex.test.ts) | [Claude SDK 直连 DeepSeek](model-gateway.md)通过流式、续接和写文件，[Codex 经 LiteLLM](codex.md)有单次真实调用 | 同一任务比较取消、恢复和工具权限，真实模型故障切换 |
 | [节点级环境定义](environment.md)与沙箱归属校验 | [环境单测](../tests/unit/environment.test.ts)、[刷新回归](../tests/e2e/environment.spec.ts)、[双节点归属](../loop/ISSUES.md#lp-022) | 归属已做本地双节点回归 | 真实双账号拒绝接管、原账号恢复，跨节点环境版本一致 |
+| [同基线并行任务](workspace.md#同基线并行任务) | [并发提交与取消](../tests/integration/workspace-catalog.test.ts)、[Git 隔离](../tests/unit/cloud-git.test.ts)、[丢失回执](../tests/e2e/workspace.spec.ts) | PostgreSQL 验证重复提交只入队一组、取消 A 后 B 成功。独立本地 Git 工作树验证同名文件互不覆盖。浏览器用模拟接口对比结果 | 真实双沙箱同时执行、费用与释放核对 |
 | [工作区文本上传](workspace.md#上传本地文件) | [浏览器交互](../tests/e2e/workspace.spec.ts)、[写入与隔离](../tests/integration/work-changes.test.ts) | 本机 PostgreSQL 与 Agent Server 验证快照写入和下一轮 Bash 读取。浏览器使用模拟接口 | 云端持久卷上传与断线核对 |
 | [工作区持久化与 Git](workspace.md#跨实例验收) | [挂载校验](../tests/unit/mounted-workspace.test.ts)、[交接测试](../tests/integration/workspace-handoff.test.ts) | 阿里云杭州释放重建后，命名卷上的分支、提交、未提交修改及未跟踪文件匹配 | [两台独立主机交接](workspace.md#双主机交接验收)，保留两端脱敏记录和释放证据 |
 

@@ -97,6 +97,48 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       const [one, two] = await Promise.all([post(`${path}/sessions`), post(`${path}/sessions`)]);
       const sid = one.json().id;
       expect(two.json().id).toBe(sid);
+      const pairUrl = `${path}/parallel`;
+      const requestKey = randomUUID();
+      const input = { a: "first", b: "second" };
+      const start = (payload: object = input) =>
+        app.inject({
+          method: "POST",
+          url: pairUrl,
+          headers: { "Idempotency-Key": requestKey },
+          payload,
+        });
+      expect((await start({ ...input, repo: "other" })).statusCode).toBe(400);
+      expect(
+        await store.startPair({ ...actor, ownerId: "other" }, id, requestKey, input),
+      ).toBeUndefined();
+      const [first, repeat] = await Promise.all([start(), start()]);
+      expect(first.statusCode).toBe(200);
+      const pair = first.json();
+      expect(repeat.json()).toEqual(pair);
+      expect((await start({ ...input, b: "changed" })).statusCode).toBe(409);
+      expect(await store.listPairs({ ...actor, tenantId: "other" }, id)).toEqual([]);
+      expect(new Set([pair.a.sessionId, pair.b.sessionId, sid]).size).toBe(3);
+      expect(pair.a.branch).not.toBe(pair.b.branch);
+      const [a, b] = await Promise.all([store.claim(pair.a.id), store.claim(pair.b.id)]);
+      if (!a || !b) throw Error("missing leases");
+      for (const [lease, child] of [
+        [a, pair.a],
+        [b, pair.b],
+      ] as const) {
+        expect(await store.loadInput(lease)).toMatchObject({
+          sessionId: child.sessionId,
+          workspaceGit: { ...git, branch: child.branch },
+        });
+      }
+      await post(`/v1/runs/${a.id}/cancel`);
+      await store.append(b, "independent output", "delta");
+      expect(await store.succeed(b, { workspaceVersion: randomUUID(), harnessState: null })).toBe(
+        true,
+      );
+      expect((await app.inject(pairUrl)).json()).toMatchObject([
+        { a: { status: "CANCELLED" }, b: { status: "SUCCEEDED", answer: "independent output" } },
+      ]);
+      expect((await app.inject(path)).json().git).toEqual(git);
       const files = `/v1/sessions/${sid}/workspace`;
       expect((await app.inject(files)).json()).toMatchObject({
         workspace: { id, git, sessionId: sid },
@@ -142,6 +184,8 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       expect((await store.loadInput(lease))?.workCheckpoint).toBeUndefined();
       await store.finish(lease, "INTERRUPTED");
       await post(`${path}/archive`);
+      expect(await store.startPair(actor, id, randomUUID(), input)).toBe("WORKSPACE_UNAVAILABLE");
+      expect((await start()).json().a.id).toBe(a.id);
       expect(await store.submit(actor, sid, "test", key)).toMatchObject({
         data: { id: run.data.id },
       });

@@ -476,3 +476,16 @@ export const serviceReply = z.discriminatedUnion("state", [
   z.strictObject({ state: z.enum(["started", "stopped", "conflict", "unavailable", "unknown"]) }),
 ]);
 export type ServiceReply = z.infer<typeof serviceReply>;
+
+export const parallelInput = z.strictObject({
+  a: prompt.shape.text,
+  b: prompt.shape.text,
+});
+const parallelTask = run
+  .pick({ id: true, sessionId: true, text: true, status: true, answer: true })
+  .extend({
+    branch: z.string(),
+    truncated: z.boolean(),
+  });
+export const parallelPair = z.object({ key: z.uuid(), a: parallelTask, b: parallelTask });
+export type ParallelPair = z.infer<typeof parallelPair>;

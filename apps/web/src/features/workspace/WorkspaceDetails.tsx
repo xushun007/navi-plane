@@ -8,6 +8,7 @@ import {
 } from "@navi/protocol/public";
 import { type FormEvent, useState } from "react";
 import { Button } from "../../shared/ui/Button";
+import { ParallelTasks } from "./ParallelTasks";
 
 type Props = {
   list: WorkList;
@@ -141,6 +142,7 @@ export function WorkspaceDetails({
             首次执行云端 Bash 时尝试初始化 {repo}。工作树不随快照回滚。
           </div>
         )}
+        {workspace && git && <ParallelTasks source={workspace.id} archived={archived} />}
         {workspace?.gitEligible && !archived && !git && (
           <details>
             <summary>绑定 Git 仓库</summary>
