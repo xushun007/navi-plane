@@ -24,6 +24,7 @@ import { projectTools } from "../../tools/project-tools.ts";
 import { reviewName, reviewTools } from "../../tools/review.ts";
 import { assetName, assetTools } from "../../tools/skill-assets.ts";
 import { transfers } from "../../tools/tool-progress.ts";
+import { WorkspaceError } from "../../workspace/workspace.ts";
 import { capabilityOptions, skillInstructions } from "./capabilities.ts";
 import { resolveContext } from "./context.ts";
 import { taskPlan, todoName, todoPrompt } from "./plan.ts";
@@ -62,7 +63,21 @@ export async function* claude(
   steering?: AsyncIterable<SteerInput>,
 ): AsyncGenerator<AgentEvent> {
   if (!provider.key) throw new Error("Missing API key");
-  const attempt = await prepareClaudeWorkspace(input, abortController.signal);
+  let attempt: Awaited<ReturnType<typeof prepareClaudeWorkspace>>;
+  try {
+    attempt = await prepareClaudeWorkspace(input, abortController.signal);
+  } catch (error) {
+    abortController.signal.throwIfAborted();
+    // Only classify failures before inference. Never expose raw filesystem errors.
+    const missing = error instanceof Error && "code" in error && error.code === "ENOENT";
+    const reason = missing
+      ? "workspace_missing"
+      : error instanceof WorkspaceError
+        ? "workspace_invalid"
+        : "workspace_unavailable";
+    yield { type: "error", reason };
+    return;
+  }
   const updates: AgentEvent[] = [];
   const downloads = transfers();
   const cloud = provider.cloud

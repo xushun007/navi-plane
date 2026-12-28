@@ -191,3 +191,19 @@ test("identifies external input separately from the message after reload", async
   expect(await last.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
   expect(posts).toEqual([]);
 });
+
+for (const [failure, message] of [
+  ["workspace_missing", "未找到所需的工作区文件"],
+  ["workspace_invalid", "工作区未通过安全校验"],
+  ["workspace_unavailable", "无法准备工作区"],
+] as const) {
+  test(`explains ${failure} after reload without replaying the request`, async ({ page }) => {
+    const { posts } = await setup(page, { ...turn("FAILED", "请处理"), failure });
+    await page.reload();
+    const alert = page.getByRole("alert");
+    await expect(alert).toContainText(message);
+    await expect(alert).toContainText("本轮未请求模型");
+    await expect(alert).not.toContainText("模型请求失败");
+    expect(posts).toEqual([]);
+  });
+}

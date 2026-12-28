@@ -22,6 +22,10 @@ const failures = {
   parse: "无法解析附件，请检查格式、加密状态及可提取的文字。",
   limit: "文件超出解析限制，请拆分后重试。",
   unavailable: "没有可用的执行实例，请检查服务和模型配置。",
+  workspace_missing:
+    "未找到所需的工作区文件，本轮未请求模型。请联系管理员检查存储挂载或恢复对应版本后再发送。",
+  workspace_invalid: "工作区未通过安全校验，本轮未请求模型。请联系管理员核对工作区版本和文件权限。",
+  workspace_unavailable: "无法准备工作区，本轮未请求模型。请联系管理员检查存储状态和访问权限。",
   model: "模型请求失败，请检查模型配置及附件支持情况。",
 };
 function duration(ms: number) {

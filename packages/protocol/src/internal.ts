@@ -128,7 +128,16 @@ export const agentEvent = z.discriminatedUnion("type", [
   z.object({ type: z.literal("step"), step, workCheckpoint: z.uuid().optional() }),
   z.object({
     type: z.literal("error"),
-    reason: z.enum(["parse", "limit", "model", "unavailable", "turn_limit"]),
+    reason: z.enum([
+      "parse",
+      "limit",
+      "model",
+      "unavailable",
+      "turn_limit",
+      "workspace_missing",
+      "workspace_invalid",
+      "workspace_unavailable",
+    ]),
   }),
   z.object({
     type: z.literal("done"),

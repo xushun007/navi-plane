@@ -1,7 +1,7 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { chmod, mkdtemp, readdir, rename, rm } from "node:fs/promises";
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -105,7 +105,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       const prompt = `请记住项目编号 ${randomUUID()}`;
       const first = run.parse(await api("/runs", { ref: target.ref, text: prompt }));
       const path = `/sessions/${first.sessionId}/runs`;
-      const status = (id: string, expected: "SUCCEEDED" | "INTERRUPTED") =>
+      const status = (id: string, expected: "SUCCEEDED" | "INTERRUPTED" | "FAILED") =>
         expect
           .poll(
             async () =>
@@ -208,6 +208,44 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       );
       expect(requests.at(-1)).toContain("publishedFiles");
       expect(requests.at(-1)).toContain("idle_timeout");
+      // A missing workspace must not silently start a new history or call the model.
+      const calls = requests.length;
+      const offline = join(root, "offline");
+      await rename(snapshots, offline);
+      const missing = run.parse(await api(path, { text: "workspace missing" }));
+      await status(missing.id, "FAILED");
+      expect(requests).toHaveLength(calls);
+      const failed = run
+        .array()
+        .parse(await api(path))
+        .at(-1);
+      expect(failed).toMatchObject({ failure: "workspace_missing", answer: "" });
+      const events = await (await fetch(`${base}/runs/${missing.id}/events`)).text();
+      expect(events).toContain('"failure":"workspace_missing"');
+      expect(events).not.toContain(root);
+      // Even with the data present, an unsafe directory must not be used.
+      await chmod(snapshots, 0o777);
+      const invalid = run.parse(await api(path, { text: "unsafe workspace" }));
+      await status(invalid.id, "FAILED");
+      expect(
+        run
+          .array()
+          .parse(await api(path))
+          .at(-1)?.failure,
+      ).toBe("workspace_invalid");
+      expect(requests).toHaveLength(calls);
+      await chmod(snapshots, 0o700);
+      // Restore the same snapshots. A new user turn should resume the previous fork.
+      await rename(offline, snapshots);
+      const restored = run.parse(await api(path, { text: "resume after restore" }));
+      await status(restored.id, "SUCCEEDED");
+      expect(
+        run
+          .array()
+          .parse(await api(path))
+          .at(-1)?.context?.source,
+      ).toBe("sdk+postgres");
+      expect(messages(requests[calls])).toContain("workspace missing");
     } finally {
       stall.abort();
       gate.abort();
