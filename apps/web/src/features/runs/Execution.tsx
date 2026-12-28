@@ -14,6 +14,8 @@ import { toolTitle } from "./runActivity";
 import "./execution.css";
 
 const failures = {
+  environment: "环境准备失败，依赖该环境的命令未启动。请核对检查结果及已安装的依赖。",
+  environment_unknown: "环境准备结果未确认。请先核对实例和已执行的操作，不要重复安装。",
   not_started: "执行实例未接收任务，本次没有开始执行。请稍后重新发送。",
   turn_limit: "已达到本轮模型调用次数上限。已保留执行记录。",
   event_too_large: "单条响应事件超过传输上限，已保留此前的内容。请尝试分段生成。",
@@ -35,6 +37,16 @@ function duration(ms: number) {
 }
 
 function label(step: Step, status: Run["status"], disconnected: boolean) {
+  if (step.environment) {
+    const { stage, state } = step.environment;
+    if (state === "ready") return "已就绪";
+    if (state === "unknown") return "结果未确认，请先核对实例";
+    if (state === "cancelled") return "已取消，请核对已执行的操作";
+    const phase = { check: "检查", prepare: "安装", verify: "复核" }[stage];
+    if (state === "failed") return `${phase}失败`;
+    if (status !== "RUNNING" || disconnected) return `${phase}结果待确认`;
+    return `${phase}中`;
+  }
   if (step.approval?.status === "denied" || step.approval?.status === "expired") return "未执行";
   if (step.status === "failed") return "失败";
   if (step.status === "running") {

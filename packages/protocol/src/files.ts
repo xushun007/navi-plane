@@ -115,7 +115,23 @@ export const step = z.object({
     .optional(),
   planItem: planTitle.optional(),
   id: z.uuid(),
+  environment: z
+    .strictObject({
+      stage: z.enum(["check", "prepare", "verify"]),
+      state: z.enum(["running", "ready", "failed", "cancelled", "unknown"]),
+      digest: z.hash("sha256"),
+      instance: z
+        .string()
+        .regex(/^[a-f0-9]{16}$/)
+        .optional(),
+      baseCommit: z
+        .string()
+        .regex(/^[a-f0-9]{40}$/)
+        .optional(),
+    })
+    .optional(),
   tool: z.enum([
+    "environment",
     "extract",
     "save",
     "calculate",

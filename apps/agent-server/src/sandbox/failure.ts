@@ -1,4 +1,6 @@
 type Reason =
+  | "environment"
+  | "environment_unknown"
   | "mount_missing"
   | "mount_denied"
   | "mount_isolation"

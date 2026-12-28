@@ -2,6 +2,7 @@ import { createHash, createHmac } from "node:crypto";
 import { defaultSandboxRetentionSeconds } from "@navi/protocol/internal";
 import { z } from "zod";
 import { type AgenticFS, parseStorage } from "./agenticfs.ts";
+import { type EnvironmentDefinition, parseEnvironment } from "./environment.ts";
 
 const hostname = z.hostname().transform((host) => host.toLowerCase());
 const origin = z
@@ -36,7 +37,11 @@ const config = z.object({
   allowInternet: z.enum(["true", "false"]).transform((v) => v === "true"),
 });
 
-export type E2BConfig = z.infer<typeof config> & { agenticFS?: AgenticFS; legacyVolume?: true };
+export type E2BConfig = z.infer<typeof config> & {
+  environment?: EnvironmentDefinition;
+  agenticFS?: AgenticFS;
+  legacyVolume?: true;
+};
 
 export function volumeBacked(config?: E2BConfig) {
   return !!config?.agenticFS && !config.legacyVolume;
@@ -77,7 +82,10 @@ export function sandboxEnvironment(file: NodeJS.ProcessEnv, processEnv: NodeJS.P
 
 export function parseSandbox(env: NodeJS.ProcessEnv): E2BConfig | undefined {
   const engine = env.SANDBOX_PROVIDER?.trim() || "just-bash";
-  if (engine === "just-bash") return;
+  if (engine === "just-bash") {
+    if (env.SANDBOX_ENVIRONMENT?.trim()) throw Error("SANDBOX_ENVIRONMENT requires e2b");
+    return;
+  }
   if (engine !== "e2b") throw new Error("Invalid SANDBOX_PROVIDER");
   const result = config.safeParse({
     apiKey: env.SANDBOX_API_KEY,
@@ -101,7 +109,8 @@ export function parseSandbox(env: NodeJS.ProcessEnv): E2BConfig | undefined {
   if (result.data.allowedDomains && result.data.allowInternet)
     throw new Error("Choose SANDBOX_ALLOWED_DOMAINS or SANDBOX_ALLOW_INTERNET");
   const agenticFS = parseStorage(env, result.data.domain);
-  return agenticFS ? { ...result.data, agenticFS } : result.data;
+  const environment = parseEnvironment(env.SANDBOX_ENVIRONMENT);
+  return { ...result.data, ...(agenticFS && { agenticFS }), ...(environment && { environment }) };
 }
 
 // Images can point at regional mirrors outside the selected network policy.

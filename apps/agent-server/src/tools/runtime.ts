@@ -38,6 +38,10 @@ export async function openRuntime(
         workspaceGit: input.workspaceGit,
         authorizeMount: provider.cloud.agenticFS ? () => requestMount(input.runId) : undefined,
         id: input.sandboxId,
+        reportEnvironment(step) {
+          updates.push({ type: "step", step });
+          downloads.wake();
+        },
         report(sandbox) {
           updates.push({ type: "sandbox", sandbox });
           downloads.wake();

@@ -14,11 +14,11 @@
 
 ## ARCH-011 Agent 执行环境
 
-2026-12-28 · [ADR-024](ADR.md#adr-024) · 已确定设计边界，尚未实现
+2026-12-28 · [ADR-024](ADR.md#adr-024) · 云端 Bash 已接入[首版检查与准备](../docs/environment.md)，真实云端验证待执行
 
 Environment 描述 Agent 使用工具需要满足的条件。业务方定义如何准备和验证，平台约束权限并记录结果。Workspace 可跨实例保留文件，替换 Sandbox 后仍需重新验证执行条件。生成代码可以交给外部微服务运行，业务服务自行管理数据、计算资源与任务状态。
 
-当前 [工具装配](../apps/agent-server/src/tools/runtime.ts)和[云端沙箱](../apps/agent-server/src/sandbox/session.ts)维持原行为。首次接入以真实项目证明准备逻辑可以独立于 Harness、Git 检出和 Sandbox Provider 变化。
+当前 [工具装配](../apps/agent-server/src/tools/runtime.ts)和[云端沙箱](../apps/agent-server/src/sandbox/session.ts)共用准备流程，未配置时维持原行为。真实项目仍需验证依赖安装和换机复核。
 
 ## ARCH-010 云端工作区
 

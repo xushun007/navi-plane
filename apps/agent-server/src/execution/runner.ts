@@ -4,6 +4,7 @@ import type { SteerInput, Step } from "@navi/protocol/public";
 import { type DocumentPart, extract, LimitError } from "../attachments/extract.ts";
 import { type ResolveHarness, resolveHarness } from "../harness/registry.ts";
 import type { ModelObserver } from "../observability/tracing.ts";
+import { SandboxFailure } from "../sandbox/failure.ts";
 
 export function createRunner(resolve: ResolveHarness) {
   return async function* execute(
@@ -40,7 +41,19 @@ export function createRunner(resolve: ResolveHarness) {
       }
     }
     controller.signal.throwIfAborted();
-    yield* harness({ controller, documents, observer, steering });
+    try {
+      yield* harness({ controller, documents, observer, steering });
+    } catch (error) {
+      controller.signal.throwIfAborted();
+      if (
+        error instanceof SandboxFailure &&
+        (error.reason === "environment" || error.reason === "environment_unknown")
+      ) {
+        yield { type: "error", reason: error.reason };
+        return;
+      }
+      throw error;
+    }
   };
 }
 

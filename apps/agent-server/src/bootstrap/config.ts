@@ -116,6 +116,7 @@ function binding(identity: unknown[], cloud?: E2BConfig) {
     identity.push("e2b-v1", cloud.apiUrl, cloud.domain, cloud.template, cloud.allowInternet);
   if (cloud?.agenticFS)
     identity.push(volumeBacked(cloud) ? "agenticfs-work-v2" : "agenticfs-v1", cloud.agenticFS);
+  if (cloud?.environment) identity.push("environment-v1", cloud.environment.digest);
   if (cloud?.allowedDomains) identity.push(cloud.allowedDomains);
   return {
     ref: createHash("sha256").update(JSON.stringify(identity)).digest("hex"),

@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { type SandboxInfo, volumeReply } from "@navi/protocol/internal";
-import { previewPort, type WorkspaceGit } from "@navi/protocol/public";
+import { previewPort, type Step, type WorkspaceGit } from "@navi/protocol/public";
 import type { z } from "zod";
 import { type GuestInput, segmented, type shellState } from "../workspace/work-file.ts";
 import { captureWork } from "./checkpoint.ts";
 import { type E2BConfig, volumeBacked, volumePath } from "./config.ts";
 import { type Binding, createE2B, verifyMount } from "./e2b.ts";
+import { ensureEnvironment } from "./environment.ts";
 import { SandboxFailure } from "./failure.ts";
 import { prepareGit, supportsGit } from "./git.ts";
 import { systemdCommand } from "./systemd.ts";
@@ -48,10 +49,15 @@ export function cloudSession(
   config: E2BConfig,
   parent: AbortSignal,
   create = createE2B,
-  binding?: Binding & { workspaceGit?: WorkspaceGit; authorizeMount?: () => Promise<void> },
+  binding?: Binding & {
+    reportEnvironment?: (step: Step) => void;
+    workspaceGit?: WorkspaceGit;
+    authorizeMount?: () => Promise<void>;
+  },
 ) {
   const direct = volumeBacked(config);
   let gitFailed = false;
+  let environmentFailed = false;
   let boundId = binding?.id;
   let guest: Guest | undefined;
   const lifetime = new AbortController();
@@ -76,6 +82,8 @@ export function cloudSession(
   // A dropped command stream is not evidence that the process has exited.
   let unconfirmed = false;
   function assertSettled() {
+    if (environmentFailed)
+      throw new SandboxFailure(unconfirmed ? "environment_unknown" : "environment");
     if (unconfirmed) throw new SandboxFailure("execute");
   }
   async function reset() {
@@ -187,6 +195,22 @@ export function cloudSession(
                 "Git workspace unavailable. Command did not run. Check Git, GitHub access, pinned commit and existing checkout. Do not retry or delete files.",
               state,
             };
+          }
+        }
+        if (config.environment) {
+          try {
+            await ensureEnvironment(
+              config.environment,
+              guest,
+              signal,
+              binding?.reportEnvironment,
+              binding?.workspaceGit?.baseCommit,
+              progress,
+            );
+          } catch (error) {
+            environmentFailed = true;
+            unconfirmed = !(error instanceof SandboxFailure && error.reason === "environment");
+            throw error;
           }
         }
       }

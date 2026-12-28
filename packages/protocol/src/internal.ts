@@ -151,6 +151,8 @@ export const agentEvent = z.discriminatedUnion("type", [
       "model",
       "unavailable",
       "turn_limit",
+      "environment",
+      "environment_unknown",
       "workspace_missing",
       "workspace_invalid",
       "workspace_unavailable",
@@ -165,7 +167,7 @@ export const agentEvent = z.discriminatedUnion("type", [
 ]);
 export type AgentEvent = z.infer<typeof agentEvent>;
 
-export const executionProtocol = "workspace-v4-mount";
+export const executionProtocol = "workspace-v5-environment";
 export const runtimeHealth = capabilities.extend({
   storageScope: sandboxScope,
   skillPackages: z.literal(true).optional(),
