@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
 import type { SandboxInfo } from "@navi/protocol/internal";
-import { previewPort } from "@navi/protocol/public";
+import { previewPort, type WorkspaceGit } from "@navi/protocol/public";
 import type { z } from "zod";
 import { maxSnapshotBytes, type shellState } from "../workspace/work-file.ts";
 import type { E2BConfig } from "./config.ts";
 import { type Binding, createE2B } from "./e2b.ts";
 import { SandboxFailure } from "./failure.ts";
+import { prepareGit, supportsGit } from "./git.ts";
 import { systemdCommand } from "./systemd.ts";
 import { captureCommand, decodeSnapshot, reconcileCommand, restoreCommand } from "./transfer.ts";
 
@@ -38,8 +39,9 @@ export function cloudSession(
   config: E2BConfig,
   parent: AbortSignal,
   create = createE2B,
-  binding?: Binding,
+  binding?: Binding & { workspaceGit?: WorkspaceGit },
 ) {
+  let gitFailed = false;
   let boundId = binding?.id;
   let guest: Guest | undefined;
   const lifetime = new AbortController();
@@ -85,6 +87,8 @@ export function cloudSession(
     progress?: () => void,
   ) {
     assertSettled();
+    if (binding?.workspaceGit && (!supportsGit(config) || gitFailed))
+      throw new SandboxFailure("restore");
     const expiry = new AbortController();
     const signal = AbortSignal.any([runSignal, expiry.signal]);
     signal.throwIfAborted();
@@ -127,6 +131,29 @@ export function cloudSession(
           boundId = guest.info.id;
         }
         unconfirmed = false;
+        if (binding?.workspaceGit) {
+          const setup = prepareGit(binding.workspaceGit);
+          unconfirmed = true;
+          const checkout = await guest.run(setup, {
+            ...common,
+            timeoutMs: 0,
+            limit: 1048576,
+            progress,
+          });
+          unconfirmed = false;
+          signal.throwIfAborted();
+          if (checkout.exitCode !== 0) {
+            gitFailed = true;
+            await reset();
+            return {
+              exitCode: 1,
+              stdout: "",
+              stderr:
+                "Git workspace unavailable. Command did not run. Check Git, GitHub access, pinned commit and existing checkout. Do not retry or delete files.",
+              state,
+            };
+          }
+        }
       }
       phase = "execute";
       signal.throwIfAborted();
