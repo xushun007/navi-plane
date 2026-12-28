@@ -16,6 +16,7 @@ import {
   steeringItem,
   submissionConflict,
   submissionReceipt,
+  taskPage,
 } from "@navi/protocol/public";
 
 export class StaleVersion extends Error {}
@@ -97,6 +98,10 @@ export const api = {
         body: JSON.stringify({ version, enabled }),
       }),
     ),
+  tasks: async (query: string, signal: AbortSignal) =>
+    taskPage.parse(await request(`tasks?${query}`, { signal, cache: "no-store" })),
+  task: async (id: string, signal: AbortSignal) =>
+    run.parse(await request(`runs/${id}`, { signal, cache: "no-store" })),
   me: async () => identity.parse(await request("me")),
   list: async () => session.array().parse(await request("sessions")),
   capabilities: async () => capabilities.parse(await request("capabilities")),
@@ -162,5 +167,6 @@ export const api = {
     if (item.id !== input.id || item.text !== input.text) throw new Error("指令回执不匹配");
     return item;
   },
-  cancel: (id: string) => request(`runs/${id}/cancel`, { method: "POST" }),
+  cancel: (id: string, signal?: AbortSignal) =>
+    request(`runs/${id}/cancel`, { method: "POST", signal }),
 };

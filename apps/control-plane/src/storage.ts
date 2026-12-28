@@ -58,6 +58,7 @@ export {
   getRun,
   history,
   listSessions,
+  listTasks,
   receipt,
 } from "./infrastructure/postgres/session-queries.ts";
 export { activate, readRevision, revisions } from "./infrastructure/postgres/skills.ts";

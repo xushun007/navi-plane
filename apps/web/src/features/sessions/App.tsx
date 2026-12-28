@@ -2,6 +2,7 @@ import { type Capabilities, type Identity, type Session, session } from "@navi/p
 import {
   Activity,
   FolderOpen,
+  ListChecks,
   MessageSquare,
   PanelLeft,
   Plus,
@@ -17,6 +18,7 @@ import { CapabilityCenter } from "../capabilities/CapabilityCenter";
 import { Chat } from "../chat/Chat";
 import { LivePreview } from "../sandbox/LivePreview";
 import { SandboxButton } from "../sandbox/SandboxButton";
+import { TaskCenter } from "../tasks/TaskCenter";
 
 function activeSession() {
   return session.shape.id.safeParse(location.hash.slice(1)).data ?? "";
@@ -58,6 +60,7 @@ function Workspace({ actor }: { actor: Identity }) {
   const local = actor.tenantId === "local";
   const [sessions, setSessions] = useState<Session[]>([]);
   const [active, setActive] = useState(activeSession());
+  const [tasks, showTasks] = useState(false);
   const [sidebar, showSidebar] = useState(innerWidth > 760);
   useEffect(() => {
     const compact = matchMedia("(max-width: 760px)");
@@ -187,6 +190,10 @@ function Workspace({ actor }: { actor: Identity }) {
                 </Button>
               ))}
             </nav>
+            <Button variant="ghost" className="task-open" onClick={() => showTasks(true)}>
+              <ListChecks size={17} />
+              任务中心
+            </Button>
             <CapabilityCenter config={configured} refresh={refreshCapabilities} />
             <div className="profile">
               <UserRound size={17} />
@@ -198,6 +205,7 @@ function Workspace({ actor }: { actor: Identity }) {
           </aside>
         </>
       )}
+      {tasks && <TaskCenter select={select} close={() => showTasks(false)} />}
       <main>
         <header>
           <Button
