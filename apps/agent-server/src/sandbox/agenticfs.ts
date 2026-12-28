@@ -11,7 +11,7 @@ const settings = z.strictObject({
   vSwitchId: z.string().regex(/^vsw-[a-z0-9]+$/),
 });
 type DynamicStorage = z.infer<typeof settings>;
-export type AgenticFS = DynamicStorage | { volume: string };
+export type AgenticFS = DynamicStorage | { volume: string; endpointIp?: string };
 export const volumeRoot = "/mnt/navi/volume";
 
 export function parseStorage(env: NodeJS.ProcessEnv, domain: string) {
@@ -23,6 +23,17 @@ export function parseStorage(env: NodeJS.ProcessEnv, domain: string) {
     vSwitchId: env.SANDBOX_VSWITCH_ID,
   };
   const dynamic = Object.values(input).some(Boolean);
+  // Only an operator-supplied, single private storage endpoint may cross
+  // the sandbox egress deny rule. Never derive it from user or guest input.
+  const ip = env.SANDBOX_AGENTICFS_ENDPOINT_IP;
+  if (
+    ip &&
+    (!env.SANDBOX_AGENTICFS_VOLUME ||
+      !z.ipv4().safeParse(ip).success ||
+      !/^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)/.test(ip))
+  ) {
+    throw new Error("Invalid AgenticFS volume endpoint IPv4 address");
+  }
   if (env.SANDBOX_AGENTICFS_VOLUME) {
     const volume = z
       .string()
@@ -30,7 +41,7 @@ export function parseStorage(env: NodeJS.ProcessEnv, domain: string) {
       .safeParse(env.SANDBOX_AGENTICFS_VOLUME);
     if (dynamic || !volume.success)
       throw new Error("Invalid AgenticFS volume name or conflicting dynamic mount settings");
-    return { volume: volume.data };
+    return { volume: volume.data, ...(ip && { endpointIp: ip }) };
   }
   if (!dynamic) return;
   const result = settings.safeParse(input);

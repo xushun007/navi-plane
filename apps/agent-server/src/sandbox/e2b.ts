@@ -118,6 +118,8 @@ export async function createE2B(config: E2BConfig, binding?: Binding): Promise<G
   if (config.agenticFS && !binding) throw new SandboxFailure("create");
   const storage = config.agenticFS;
   const named = storage && "volume" in storage ? storage : undefined;
+  const allowOut = [...(config.allowedDomains ?? [])];
+  if (named?.endpointIp) allowOut.push(`${named.endpointIp}/32`);
   const setup = named && binding ? bindVolume(binding.sessionId) : undefined;
   const sandbox = await Sandbox.create(config.template, {
     ...(named && { volumeMounts: { [volumeRoot]: named.volume } }),
@@ -131,7 +133,7 @@ export async function createE2B(config: E2BConfig, binding?: Binding): Promise<G
     timeoutMs: config.idleSeconds * 1000,
     network: {
       allowPublicTraffic: false,
-      ...(config.allowedDomains && { allowOut: config.allowedDomains }),
+      ...(allowOut.length && { allowOut }),
       denyOut: config.allowInternet
         ? [
             "127.0.0.0/8",

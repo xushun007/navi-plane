@@ -252,3 +252,35 @@ it("pins private named volumes separately from dynamic mounts and local storage"
     /AgenticFS/,
   );
 });
+
+it("binds a single private endpoint to the named volume without publishing the address", () => {
+  const env = {
+    ...local,
+    ...cloud,
+    SANDBOX_AGENTICFS_VOLUME: "navi-test-fs",
+    SANDBOX_AGENTICFS_ENDPOINT_IP: "10.1.2.3",
+  };
+  const registry = loadRegistry(env);
+  const target = registry.capabilities.target;
+  if (!target) throw Error("missing target");
+  expect(registry.resolve(target)?.cloud?.agenticFS).toEqual({
+    volume: "navi-test-fs",
+    endpointIp: "10.1.2.3",
+  });
+  expect(JSON.stringify(registry.capabilities)).not.toContain("10.1.2.3");
+  expect(
+    loadRegistry({ ...env, SANDBOX_AGENTICFS_ENDPOINT_IP: "10.1.2.4" }).resolve(target),
+  ).toBeNull();
+  for (const ip of [
+    "127.0.0.1",
+    "169.254.169.254",
+    "10.1.2.0/24",
+    "172.32.1.1",
+    "8.8.8.8",
+    "10.1.2.300",
+    "10.1.2.3,10.1.2.4",
+  ]) {
+    expect(() => parseSandbox({ ...env, SANDBOX_AGENTICFS_ENDPOINT_IP: ip })).toThrow(/AgenticFS/);
+  }
+  expect(() => parseSandbox({ ...env, SANDBOX_AGENTICFS_VOLUME: "" })).toThrow(/AgenticFS/);
+});

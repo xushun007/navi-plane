@@ -275,3 +275,25 @@ it("sends a named Volume only for a bound guest and fails closed on mount denial
     expect(JSON.stringify(calls[0].body)).not.toContain("fc.sandbox.storage.agenticfs");
   }, 403);
 });
+
+it("keeps the default egress deny rule and scopes the storage exception to one address", async () => {
+  await withApi(async (config, calls) => {
+    for (const domains of [[], ["github.com"]]) {
+      const opts = {
+        ...config,
+        allowedDomains: domains.length ? domains : undefined,
+        agenticFS: { volume: "test-fs", endpointIp: "10.1.2.3" },
+      };
+      await expect(
+        createE2B(opts, { sessionId: "181a72da-34b5-42a4-b22c-3b03b0a0d263", report: vi.fn() }),
+      ).rejects.toThrow();
+      expect(calls.at(-1)?.body).toMatchObject({
+        network: {
+          allowPublicTraffic: false,
+          allowOut: [...domains, "10.1.2.3/32"],
+          denyOut: ["0.0.0.0/0"],
+        },
+      });
+    }
+  }, 403);
+});
