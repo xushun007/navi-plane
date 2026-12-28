@@ -98,7 +98,7 @@ export const openTerminal: TerminalProvider = async (request: TerminalOpen, outp
         return work.save();
       }
       // Explicit offline copy only. It never participates in volume restoration.
-      await verifyMount(config, guest);
+      await verifyMount(config, guest, request.sessionId);
       const point = await openWorkState(
         { ...request, workspaceVersion: null, workCheckpoint: null, action: "list" },
         { allowEmpty: true },

@@ -86,11 +86,18 @@ export async function dispatch(lease: Lease, nodes: NodeInfo[]) {
 }
 // Lock Session before Run. Cancellation and expiry before this grant leave
 // no writer. After commit, even a lost permit response must preserve it.
-export async function authorizeMount(lease: Lease, runtimeId: string) {
+export async function authorizeMount(lease: Lease, runtimeId: string, storageScope: string) {
   return db.transaction(async (tx) => {
+    // Dispatch and permission delivery are separated by network I/O. Pin the
+    // same workspace before locking its session and checking the live fence.
+    const [workspace] = await tx.execute(sql`SELECT w.id FROM workspaces w
+      JOIN runs r ON r."sessionId"=w.session_id WHERE r.id=${lease.id}
+      AND w.status='active' AND w.storage_scope=${storageScope} FOR UPDATE OF w`);
+    if (!workspace) return false;
     const [session] =
-      await tx.execute(sql`SELECT s.id FROM sessions s JOIN runs r ON r."sessionId"=s.id
- WHERE r.id=${lease.id} AND s.target->'cloud'->>'storage'='agenticfs'
+      await tx.execute(sql`SELECT s.id FROM sessions s JOIN workspaces w ON w.session_id=s.id
+ WHERE w.id=${workspace.id} AND w.tenant_id=s.tenant_id AND w.owner_id=s.owner_id
+ AND w.target->>'ref'=s.target->>'ref' AND s.target->'cloud'->>'storage'='agenticfs'
  AND s.sandbox_writer IS NULL AND s.sandbox->'pending' IS NULL
  AND (s.sandbox_until IS NULL OR s.sandbox_until<=clock_timestamp()) FOR UPDATE OF s`);
     if (!session) return false;

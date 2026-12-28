@@ -123,7 +123,7 @@ export function cloudSession(
       if (guest) {
         phase = "execute";
         await keepAlive(guest, expiry, signal);
-        await verifyMount(config, guest);
+        await verifyMount(config, guest, binding?.sessionId);
       } else {
         if (active >= config.maxConcurrent) throw new SandboxFailure("capacity");
         active++;
@@ -272,13 +272,16 @@ export function cloudSession(
       if (!direct || !config.agenticFS || !guest)
         throw Error("Run Bash to connect /work before publishing");
       const relative = path.replace(/^(?:\/work\/|\.\/)/, "");
-      const result = await guest.run(volumeCommand(config.agenticFS, relative, "/work", true), {
-        user: "user",
-        cwd: "/",
-        limit: 3 * 1024 * 1024,
-        timeoutMs: 20000,
-        signal: runSignal,
-      });
+      const result = await guest.run(
+        volumeCommand(config.agenticFS, relative, "/work", true, binding?.sessionId),
+        {
+          user: "user",
+          cwd: "/",
+          limit: 3 * 1024 * 1024,
+          timeoutMs: 20000,
+          signal: runSignal,
+        },
+      );
       if (result.exitCode !== 0) throw Error("Cannot read workspace file");
       const file = volumeReply.parse(JSON.parse(result.stdout));
       if (file.state !== "file") throw Error("Missing workspace file");

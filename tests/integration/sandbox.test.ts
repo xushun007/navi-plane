@@ -472,17 +472,26 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
           await sql`UPDATE runs SET lease_until=now()-interval '1 second' WHERE id=${lease.id}`;
           await store.reconcile();
         } else await store.finish(lease, "FAILED", reason);
-        expect(await store.authorizeMount(lease, runtimeId)).toBe(false);
+        expect(await store.authorizeMount(lease, runtimeId, sandboxScope)).toBe(false);
       }
       const first = await store.submit(users[0], mounted.id, "test", randomUUID());
       if (!first || typeof first === "string") throw Error("missing mounted session");
       const writer = await store.claim(first.data.id);
       if (!writer) throw Error("missing mount writer");
       expect(await store.dispatch(writer, [node])).toBe(node);
-      expect(await store.authorizeMount(writer, randomUUID())).toBe(false);
-      expect(await store.authorizeMount({ ...writer, fence: "0" }, runtimeId)).toBe(false);
-      expect(await store.authorizeMount(writer, runtimeId)).toBe(true);
-      expect(await store.authorizeMount(writer, runtimeId)).toBe(false);
+      expect(await store.authorizeMount(writer, randomUUID(), sandboxScope)).toBe(false);
+      expect(await store.authorizeMount({ ...writer, fence: "0" }, runtimeId, sandboxScope)).toBe(
+        false,
+      );
+      expect(await store.authorizeMount(writer, runtimeId, "f".repeat(64))).toBe(false);
+      await sql`UPDATE workspaces SET owner_id='other' WHERE session_id=${mounted.id}`;
+      expect(await store.authorizeMount(writer, runtimeId, sandboxScope)).toBe(false);
+      await sql`UPDATE workspaces SET owner_id=${users[0].ownerId} WHERE session_id=${mounted.id}`;
+      await sql`UPDATE runs SET lease_until=now()-interval '1 second' WHERE id=${writer.id}`;
+      expect(await store.authorizeMount(writer, runtimeId, sandboxScope)).toBe(false);
+      await sql`UPDATE runs SET lease_until=now()+interval '15 seconds' WHERE id=${writer.id}`;
+      expect(await store.authorizeMount(writer, runtimeId, sandboxScope)).toBe(true);
+      expect(await store.authorizeMount(writer, runtimeId, sandboxScope)).toBe(false);
       await store.cancelRun(users[0], writer.id);
       expect(await store.submit(users[0], mounted.id, "next", randomUUID())).toBe(
         "SANDBOX_UNCONFIRMED",

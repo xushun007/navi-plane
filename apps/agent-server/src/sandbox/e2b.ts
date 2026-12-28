@@ -99,10 +99,14 @@ export async function manageE2B(config: E2BConfig, { sessionId, id, action }: Sa
   return updated;
 }
 
-export async function verifyMount(config: E2BConfig, guest: Pick<Guest, "run">) {
+export async function verifyMount(
+  config: E2BConfig,
+  guest: Pick<Guest, "run">,
+  sessionId?: string,
+) {
   if (!config.agenticFS) return;
   const result = await guest
-    .run(mountCheck(config.agenticFS, volumePath(config)), {
+    .run(mountCheck(config.agenticFS, volumePath(config), sessionId), {
       user: "user",
       cwd: "/",
       signal: AbortSignal.timeout(15000),
@@ -122,7 +126,7 @@ export async function createE2B(config: E2BConfig, binding?: Binding): Promise<G
     if (current.state !== "released") {
       const sandbox = await Sandbox.connect(current.id, { timeoutMs: config.idleSeconds * 1000 });
       const guest = adapter(sandbox, { ...current, state: "running" }, true, config);
-      await verifyMount(config, guest);
+      await verifyMount(config, guest, binding?.sessionId);
       remember(config, binding.sessionId, sandbox);
       return guest;
     }
@@ -185,7 +189,7 @@ export async function createE2B(config: E2BConfig, binding?: Binding): Promise<G
       });
       if (result.exitCode !== 0) throw new SandboxFailure("mount_isolation");
     }
-    await verifyMount(config, guest);
+    await verifyMount(config, guest, binding?.sessionId);
     if (binding) remember(config, binding.sessionId, sandbox);
     return guest;
   } catch (error) {
@@ -317,7 +321,7 @@ export async function connectTerminal(
   const sandbox = await new E2B(options(config)).Sandbox.connect(id, {
     timeoutMs: config.idleSeconds * 1000,
   });
-  await verifyMount(config, adapter(sandbox, info, true, config));
+  await verifyMount(config, adapter(sandbox, info, true, config), sessionId);
   return remember(config, sessionId, sandbox);
 }
 

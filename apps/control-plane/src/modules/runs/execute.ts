@@ -110,7 +110,12 @@ export async function execute(lease: Lease, logger: FastifyBaseLogger) {
       await deltas.boundary();
       controller.signal.throwIfAborted();
       if (event.type === "mount.request") {
-        if (mountedAllowed || !node.sandboxScope || !(await authorizeMount(lease, node.runtimeId)))
+        if (
+          mountedAllowed ||
+          !node.sandboxScope ||
+          !node.storageScope ||
+          !(await authorizeMount(lease, node.runtimeId, node.storageScope))
+        )
           throw Error("Mount denied");
         await sendPermit(node, id, event.id, controller.signal);
         mountedAllowed = true;

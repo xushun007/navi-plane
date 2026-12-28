@@ -46,7 +46,7 @@ export async function importVolumeFile(config: E2BConfig, input: z.infer<typeof 
   if (!guest || typeof guest === "string") return "unavailable";
   let output = "";
   const stream = await guest.stream(
-    `${mountCheck(config.agenticFS)} && /usr/bin/python3 -I -S -c '${importProgram}'`,
+    `${mountCheck(config.agenticFS, "/work", sessionId)} && /usr/bin/python3 -I -S -c '${importProgram}'`,
     (chunk) => {
       output = (output + chunk).slice(0, 40);
     },

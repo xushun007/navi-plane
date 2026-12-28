@@ -11,8 +11,9 @@ export function volumeCommand(
   path?: string,
   root: VolumePath = "/work",
   single = false,
+  sessionId?: string,
 ) {
-  return `${mountCheck(storage, root)} || exit 1
+  return `${mountCheck(storage, root, sessionId)} || exit 1
 /usr/bin/python3 -I -S - <<'NAVI_VOLUME'
 ${volumeReader(`root = os.open("${root}",flags)`, path, single)}
 NAVI_VOLUME`;
@@ -26,7 +27,7 @@ export async function browseVolume(
   const guest = await previewGuest(config, request.sessionId, request.id);
   if (!guest || typeof guest === "string") return { state: "unavailable" } as const;
   const output = await guest.run(
-    volumeCommand(config.agenticFS, request.path, volumePath(config)),
+    volumeCommand(config.agenticFS, request.path, volumePath(config), false, request.sessionId),
     {
       user: "user",
       cwd: "/",

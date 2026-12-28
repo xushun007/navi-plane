@@ -111,6 +111,18 @@ mountpoint -q ${root}`;
 
 // Check from the unprivileged process namespace. A writable local directory
 // left by a previous command is never proof of a mounted volume.
-export function mountCheck(storage: AgenticFS, root: VolumePath = "/work") {
-  return `test ! -L ${root} && ${"volume" in storage ? "test ! -x /mnt/navi && " : ""}awk '$5 == "${root}" {found=1} END{exit !found}' /proc/self/mountinfo && test -r ${root} && test -w ${root} && test -x ${root}`;
+export function mountCheck(storage: AgenticFS, root: VolumePath = "/work", sessionId?: string) {
+  // A named volume is a bind mount. Both mount records must identify the same
+  // device and the visible root must be exactly the current session directory.
+  const named = "volume" in storage;
+  const folder = named && sessionId ? z.uuid().parse(sessionId).replaceAll("-", "") : "";
+  const match = named
+    ? `
+    $5 == "${volumeRoot}" { parents++; dev=$3; prefix=$4 == "/" ? "" : $4 }
+    END { exit !(parents==1 && roots==1 && !nested && device==dev && "${folder}"!="" && path==prefix "/${folder}") }`
+    : "END { exit !(roots==1 && !nested) }";
+  return `test ! -L ${root} && ${named ? "test ! -x /mnt/navi && " : ""}/usr/bin/awk '
+    $5 == "${root}" { roots++; device=$3; path=$4 }
+    index($5, "${root}/")==1 { nested++ }
+    ${match}' /proc/self/mountinfo && test -r ${root} && test -w ${root} && test -x ${root}`;
 }
