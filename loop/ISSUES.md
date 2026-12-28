@@ -206,11 +206,11 @@
 - 验证: 8fc963c，ADR-006。Lint、类型检查、构建、123 项单测、36 项隔离数据库集成测试、50 项 Chrome 回归通过。另用 7 个文件演练旧库拒绝启动、离线转换、逐字节比对及重启。未实测 Docker。
 
 ### LP-015 真实 provider 验证缺可重复自动化入口
-- 状态: OPEN
+- 状态: FIXED
 - 位置: `tests/`、`package.json`、`docs/progress.md`
 - 问题: 已有真实 DeepSeek 手工验收记录，SDK 自动化目前使用本地 Messages fixture；尚无显式开关控制、可重复执行的真实 provider 测试入口与对应自动化通过记录。
 - 验收: 提供默认跳过、需显式开关及凭证的真实集成测试，明确费用和数据边界；覆盖流式输出、续接与关键工具，并留存脱敏通过记录，不将 fixture 当真实 provider 验收。
-- 验证: 3cb3ea4，已提供 pnpm test:provider，Lint、类型检查、默认跳过及显式开启但缺少凭证时拒绝执行已验证。尚未执行付费请求，待真实模型通过后关闭。
+- 验证: 3cb3ea4 增加显式开关、默认跳过和凭据检查。168d572 的[真实直连记录](../docs/model-gateway.md)确认 `NAVI_LIVE_PROVIDER=1 pnpm test:provider` 在独立工作区通过（DeepSeek，11.84 秒）。[自动化用例](../tests/provider/live.test.ts)核对流式增量、SDK 续接和随机标记写入 code.txt。本次按历史证据校正，未重跑付费请求。故障切换另行验收。
 
 ---
 
