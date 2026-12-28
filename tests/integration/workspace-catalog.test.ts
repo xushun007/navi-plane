@@ -1,0 +1,174 @@
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, it, vi } from "vitest";
+import { workspaceServer } from "../../apps/agent-server/src/workspace/server.ts";
+import { executionProtocol } from "../../packages/protocol/src/internal.ts";
+
+it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
+  "keeps cloud workspace state and reads independent of compute and serializes writers",
+  async () => {
+    const ref = "d".repeat(64);
+    const selected = {
+      ref,
+      model: "cloud",
+      sandbox: true,
+      cloud: {
+        storage: "agenticfs" as const,
+        allowInternet: false,
+        allowedDomains: ["github.com"],
+      },
+    };
+    const actor = { tenantId: "local", ownerId: "local" };
+    const token = randomUUID();
+    const root = await mkdtemp(join(tmpdir(), "navi-storage-"));
+    vi.stubEnv("NAVI_DATA_DIR", root);
+    const storage = workspaceServer(token);
+    const url = await storage.listen({ host: "127.0.0.1", port: 0 });
+    const runtime = createServer((_req, res) =>
+      res.end(
+        JSON.stringify({
+          target: selected,
+          executionProtocol,
+          runtimeId: randomUUID(),
+          sandboxScope: "c".repeat(64),
+          active: 0,
+          capacity: 1,
+        }),
+      ),
+    );
+    runtime.listen(0, "127.0.0.1");
+    await once(runtime, "listening");
+    const address = runtime.address();
+    if (!address || typeof address === "string") throw Error("missing port");
+    vi.stubEnv("DATABASE_URL", process.env.NAVI_TEST_DATABASE_URL);
+    vi.stubEnv("LOG_LEVEL", "silent");
+    vi.stubEnv("NAVI_USERS", "");
+    vi.stubEnv("AGENT_URLS", `http://127.0.0.1:${address.port}`);
+    vi.stubEnv("NAVI_WORKSPACE_URL", url);
+    vi.stubEnv("NAVI_WORKSPACE_TOKEN", token);
+    const { app } = await import("../../apps/control-plane/src/http/app.ts");
+    const store = await import("../../apps/control-plane/src/storage.ts");
+    try {
+      const post = (url: string, payload: object = {}) =>
+        app.inject({ method: "POST", url, payload });
+      const base = "/v1/workspaces";
+      const created = await post(base, { ref });
+      expect(created.statusCode).toBe(200);
+      const { id } = created.json();
+      const path = `${base}/${id}`;
+      runtime.close();
+      expect(
+        (await storage.inject({ method: "POST", url: "/workspace", payload: {} })).statusCode,
+      ).toBe(403);
+      expect((await app.inject(path)).json()).toEqual({
+        id,
+        ref,
+        status: "active",
+        gitEligible: true,
+      });
+      expect(
+        await store.changeWorkspace({ ...actor, ownerId: "other" }, id, "archive"),
+      ).toBeUndefined();
+      expect(await store.listWorkspaces({ ...actor, tenantId: "other" }, id)).toEqual([]);
+      expect((await post(`${path}/archive`)).json().status).toBe("archived");
+      expect((await post(`${path}/sessions`)).statusCode).toBe(409);
+      await post(`${path}/resume`);
+      const git = {
+        repo: "https://github.com/example/project",
+        branch: "feature/test",
+        baseCommit: "a".repeat(40),
+      };
+      for (const bad of [
+        { repo: "https://user:secret@github.com/example/project" },
+        { branch: "a/../b" },
+        { baseCommit: "main" },
+      ]) {
+        expect((await post(`${path}/git`, { ...git, ...bad })).statusCode).toBe(400);
+      }
+      expect((await post(`${path}/git`, git)).json().git).toEqual(git);
+      expect((await post(`${path}/git`, { ...git, branch: "different" })).statusCode).toBe(409);
+      const [one, two] = await Promise.all([post(`${path}/sessions`), post(`${path}/sessions`)]);
+      const sid = one.json().id;
+      expect(two.json().id).toBe(sid);
+      const files = `/v1/sessions/${sid}/workspace`;
+      expect((await app.inject(files)).json()).toMatchObject({
+        workspace: { id, git, sessionId: sid },
+        entries: [],
+      });
+      const checkpoint = randomUUID();
+      const dir = join(root, sid, "work-checkpoints");
+      await mkdir(dir, { recursive: true, mode: 0o700 });
+      await writeFile(
+        join(dir, checkpoint),
+        JSON.stringify({ files: [["/work/demo.txt", "aGk="]], directories: [] }),
+        { mode: 0o600 },
+      );
+      expect(
+        await store.commitWorkspace(
+          actor,
+          { sessionId: sid, workspaceVersion: null, workCheckpoint: null },
+          checkpoint,
+        ),
+      ).toBeUndefined();
+      expect((await app.inject(files)).json().entries).toMatchObject([
+        { path: "demo.txt", bytes: 2 },
+      ]);
+      const key = randomUUID();
+      const run = await store.submit(actor, sid, "test", key);
+      if (!run || typeof run === "string") throw Error("expected run");
+      expect((await post(`${path}/archive`)).json().code).toBe("SESSION_BUSY");
+      const lease = await store.claim(run.data.id);
+      if (!lease) throw Error("expected lease");
+      expect((await store.loadInput(lease))?.workspaceGit).toEqual(git);
+      await store.finish(lease, "INTERRUPTED");
+      await post(`${path}/archive`);
+      expect(await store.submit(actor, sid, "test", key)).toMatchObject({
+        data: { id: run.data.id },
+      });
+      expect(await store.submit(actor, sid, "new", randomUUID())).toBe("WORKSPACE_ARCHIVED");
+      expect((await app.inject(files)).json().workspace.status).toBe("archived");
+      expect(
+        await store.commitWorkspace(
+          actor,
+          { sessionId: sid, workspaceVersion: null, workCheckpoint: checkpoint },
+          randomUUID(),
+        ),
+      ).toBe("WORKSPACE_ARCHIVED");
+      const automatic = await store.createSession(actor, {
+        ...selected,
+        cloud: { allowInternet: false },
+      });
+      const automaticInfo = (await app.inject(`/v1/sessions/${automatic.id}/workspace`)).json()
+        .workspace;
+      expect(automaticInfo.gitEligible).toBe(false);
+      expect(await store.changeWorkspace(actor, automaticInfo.id, git)).toBe("GIT_UNAVAILABLE");
+      const [admitted, changed] = await Promise.all([
+        store.submit(actor, automatic.id, "race", randomUUID()),
+        store.changeWorkspace(actor, automaticInfo.id, "archive"),
+      ]);
+      if (changed === "SESSION_BUSY") {
+        if (!admitted || typeof admitted === "string") throw Error("expected run");
+        const writer = await store.claim(admitted.data.id);
+        if (!writer) throw Error("missing lease");
+        await store.finish(writer, "INTERRUPTED");
+      } else {
+        expect(changed).toMatchObject({ status: "archived" });
+        expect(admitted).toBe("WORKSPACE_ARCHIVED");
+      }
+      await storage.close();
+      expect((await app.inject(files)).statusCode).toBe(503);
+      expect((await app.inject(path)).json().status).toBe("archived");
+    } finally {
+      runtime.close();
+      await storage.close();
+      await app.close();
+      await store.closeStore();
+      await rm(root, { recursive: true, force: true });
+      vi.unstubAllEnvs();
+    }
+  },
+);

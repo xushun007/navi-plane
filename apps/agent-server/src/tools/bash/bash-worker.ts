@@ -5,8 +5,9 @@ import { Bash, InMemoryFs, MountableFs, OverlayFs } from "just-bash";
 let input = "";
 process.stdin.setEncoding("utf8");
 for await (const chunk of process.stdin) input += chunk;
-const { command, files, directories, attachments } = JSON.parse(input) as {
+const { command, files, directories, attachments, workspaceLimits } = JSON.parse(input) as {
   command: string;
+  workspaceLimits: typeof import("@navi/protocol/public").localWorkspaceLimits;
   files: [string, string][];
   directories: string[];
   attachments: [string, string][];
@@ -87,7 +88,7 @@ const shell = new Bash({
     maxCommandCount: 5000,
     maxLoopIterations: 5000,
     maxOutputSize: 65536,
-    maxFileSystemBytes: 8388608,
+    maxFileSystemBytes: workspaceLimits.maxBytes + 8388608,
     maxLiveBytes: 33554432,
     maxStringLength: 1048576,
     maxArrayElements: 20000,
@@ -105,14 +106,18 @@ const next = { files: [] as [string, string][], directories: [] as string[] };
 let bytes = 0;
 for (const path of memory.getAllPaths()) {
   if (!path.startsWith("/work/")) continue;
-  if (next.files.length + next.directories.length >= 256 || path.length > 512)
+  if (
+    next.files.length + next.directories.length >= workspaceLimits.maxEntries ||
+    path.length > 512
+  )
     throw Error("File limit");
   const stat = await shell.fs.lstat(path);
   if (stat.isDirectory) next.directories.push(path);
   else if (stat.isFile) {
     const data = await shell.fs.readFileBuffer(path);
     bytes += data.byteLength;
-    if (bytes > 2097152) throw Error("Storage limit");
+    if (data.byteLength > workspaceLimits.maxFileBytes || bytes > workspaceLimits.maxBytes)
+      throw Error("Storage limit");
     next.files.push([path, Buffer.from(data).toString("base64")]);
   } else throw Error("Unsupported file");
 }

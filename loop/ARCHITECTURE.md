@@ -4,6 +4,14 @@
 
 本页用于架构评审和选择下一步改动。每轮评审回答三个问题：哪些边界已经稳定？替换一个实现会影响哪些模块？下一步用什么测试证明耦合已经解除？
 
+## ARCH-010 云端工作区
+
+2026-12-28 · [ADR-022 至 ADR-024](ADR.md#adr-022) · [接口与运维](../docs/workspace.md)
+
+Workspace 持有归属、状态和来源，Session 持有会话与检查点指针，Run 持有执行权，Sandbox 提供可回收的计算。控制面在数据库事务中绑定和校验，文件服务只处理版本内容。当前仍依赖会话命名空间和单写锁。跨会话复用、并行写入和跨存储迁移尚未开放。
+
+回归入口为 workspace-catalog、schema-migrations、cloud-git、workspace-io、sandbox-transfer 和浏览器 workspace 测试。真实云端验收还要检查实例释放、挂载恢复和保留未提交修改。
+
 ## 当前基线
 
 2026-12-28，基于 main `5ee4e57`，详见 [ARCH-009](#arch-009)。V1 保留 Web、Control Plane、Agent Server 和 PostgreSQL。下一步先验证跨实例恢复和存储边界，再用真实需求决定替换哪个实现。历史判断以各节注明的基线为准。

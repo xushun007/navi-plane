@@ -35,6 +35,7 @@ test("terminal renders split UTF-8, sends keystrokes, resizes, and waits for sav
 }) => {
   const { panel, terminal, reads, frames, send, connections } = await openTerminal(page);
   await expect(terminal.getByText(guest.id)).toBeVisible();
+  await expect(terminal).toContainText("/work 最多 100000 项、500 MiB，单文件最多 2 MiB");
   const output = Buffer.from("测试 /work");
   for (const bytes of [output.subarray(0, 1), output.subarray(1)])
     send({ type: "output", data: bytes.toString("base64") });

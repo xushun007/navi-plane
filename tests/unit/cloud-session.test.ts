@@ -5,6 +5,7 @@ import { expect, it, vi } from "vitest";
 import { loadRegistry } from "../../apps/agent-server/src/bootstrap/config.ts";
 import { codexTools } from "../../apps/agent-server/src/harness/codex/tools.ts";
 import * as e2b from "../../apps/agent-server/src/sandbox/e2b.ts";
+import { prepareGit } from "../../apps/agent-server/src/sandbox/git.ts";
 import { cloudSession, type Guest } from "../../apps/agent-server/src/sandbox/session.ts";
 import { captureCommand, restoreCommand } from "../../apps/agent-server/src/sandbox/transfer.ts";
 import { bashSession } from "../../apps/agent-server/src/tools/bash/bash.ts";
@@ -279,8 +280,19 @@ it("binds Codex Bash to the scoped cloud guest and checkpoints through the share
     SANDBOX_PROVIDER: "e2b",
     SANDBOX_API_KEY: "fake",
     SANDBOX_API_URL: "https://api.agent.example",
-    SANDBOX_DOMAIN: "agent.example",
+    SANDBOX_DOMAIN: "cn-hangzhou.sandbox.aliyuncs.com",
+    SANDBOX_AGENTICFS_ACCESS_POINT: "ap-abc.fs-abc.cn-hangzhou.nas.aliyuncs.com:/",
+    SANDBOX_ROLE_ARN: "acs:ram::1234567890123456:role/sandbox-role",
+    SANDBOX_VPC_ID: "vpc-abc",
+    SANDBOX_SECURITY_GROUP_ID: "sg-abc",
+    SANDBOX_VSWITCH_ID: "vsw-abc",
+    SANDBOX_ALLOWED_DOMAINS: "github.com",
   });
+  const workspaceGit = {
+    repo: "https://github.com/example/project",
+    branch: "feature/codex",
+    baseCommit: "a".repeat(40),
+  };
   const target = registry.capabilities.agents[0];
   const provider = registry.resolve(target);
   if (!provider?.cloud) throw Error("Missing cloud");
@@ -301,6 +313,7 @@ it("binds Codex Bash to the scoped cloud guest and checkpoints through the share
     const runtime = await openRuntime(
       {
         target,
+        workspaceGit,
         sessionId,
         sandboxId: info.id,
         sandboxScope: registry.sandboxScope,
@@ -314,6 +327,8 @@ it("binds Codex Bash to the scoped cloud guest and checkpoints through the share
       controller.signal,
     );
     try {
+      expect(runtime.guidance).toContain("100000 entries, 500 MiB total");
+      expect(runtime.guidance).toContain(workspaceGit.branch);
       expect(runtime.selected?.profile.name).toBe("review-guide");
       const tools = codexTools(runtime, controller.signal);
       expect(tools.specs.map((t) => t.name)).toEqual(["bash", "Skill"]);
@@ -328,6 +343,10 @@ it("binds Codex Bash to the scoped cloud guest and checkpoints through the share
         provider.cloud,
         expect.objectContaining({ sessionId, id: info.id }),
       );
+      expect(guest.run).toHaveBeenCalledWith(
+        prepareGit(workspaceGit),
+        expect.objectContaining({ user: "user" }),
+      );
       expect(events).toContainEqual({ type: "sandbox", sandbox: info });
       expect(events.at(-1)).toMatchObject({
         type: "step",
@@ -341,5 +360,36 @@ it("binds Codex Bash to the scoped cloud guest and checkpoints through the share
   } finally {
     create.mockRestore();
     await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+it("uses staged cloud transfers and removes staging files even on a failed download", async () => {
+  const { guest, controller } = fixture();
+  const large = { files: [], directories: Array.from({ length: 2050 }, (_, i) => `/work/dir${i}`) };
+  const uploadRecords = vi.fn().mockResolvedValue(undefined);
+  const downloadRecords = vi
+    .fn()
+    .mockResolvedValueOnce(large)
+    .mockRejectedValueOnce(Error("connection closed"));
+  const session = cloudSession(config, controller.signal, async () => ({
+    ...guest,
+    uploadRecords,
+    downloadRecords,
+  }));
+  try {
+    expect((await session.run("read", large, [])).state).toEqual(large);
+    expect(uploadRecords).toHaveBeenCalledTimes(1);
+    expect(guest.upload).not.toHaveBeenCalled();
+    await expect(session.run("second", large, [])).rejects.toMatchObject({ reason: "capture" });
+    expect(downloadRecords).toHaveBeenCalledTimes(2);
+    for (const [path] of downloadRecords.mock.calls) {
+      expect(path).toMatch(/^\/tmp\/navi-[a-f0-9-]+\.snapshot$/);
+      expect(guest.run).toHaveBeenCalledWith(
+        `/bin/rm -f -- ${path}`,
+        expect.objectContaining({ user: "user" }),
+      );
+    }
+  } finally {
+    await session.close();
   }
 });

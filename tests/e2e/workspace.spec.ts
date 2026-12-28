@@ -1,8 +1,9 @@
 import { expect, type Page, test } from "@playwright/test";
+import type { WorkspaceInfo } from "../../packages/protocol/src/public.ts";
 
 test.use({ channel: "chrome", baseURL: process.env.NAVI_E2E_URL ?? "http://127.0.0.1:4173" });
 
-async function workspace(page: Page, running = false) {
+async function workspace(page: Page, running = false, info?: WorkspaceInfo, extra = 0) {
   const sessionId = crypto.randomUUID();
   const id = crypto.randomUUID();
   const target = { model: "workspace-test", ref: "a".repeat(64), sandbox: true };
@@ -24,6 +25,7 @@ async function workspace(page: Page, running = false) {
     ],
     ["data.bin", "\0abc"],
   ]);
+  for (let i = 0; i < extra; i++) files.set(`src/sample${i}.txt`, `content ${i}`);
   let version = "a".repeat(64);
   let release = () => {};
   const gate = new Promise<void>((resolve) => {
@@ -57,6 +59,7 @@ async function workspace(page: Page, running = false) {
     const list = () =>
       route.fulfill({
         json: {
+          workspace: info,
           version,
           running,
           entries: empty
@@ -111,7 +114,14 @@ test("workspace stays read-only and follows Agent revisions", async ({ page }) =
   await expect(page.getByRole("heading", { name: "由任务更新" })).toBeVisible();
 });
 test("refreshes a running directory on tool events and keeps it read-only", async ({ page }) => {
-  const { release } = await workspace(page, true);
+  const { release } = await workspace(page, true, {
+    id: crypto.randomUUID(),
+    status: "active",
+    gitEligible: true,
+  });
+  await page.locator(".work-details > summary").click();
+  await expect(page.getByRole("button", { name: "归档工作区" })).toBeDisabled();
+  await page.locator(".work-details > summary").click();
   await expect(page.getByText(/工作区为空/)).toBeVisible();
   release();
   await page.getByText("说明.md", { exact: true }).click();
@@ -138,4 +148,110 @@ test("mobile tree switches between binary download and confirmed TSX preview", a
   await expect(
     page.frameLocator("iframe").frameLocator("iframe").getByText("工作台"),
   ).toBeVisible();
+});
+
+test("archive keeps files readable, refuses new runs and allows explicit resume", async ({
+  page,
+}) => {
+  const info: WorkspaceInfo = { id: crypto.randomUUID(), status: "active", gitEligible: false };
+  await workspace(page, false, info);
+  const actions: string[] = [];
+  await page.route(`**/v1/workspaces/${info.id}/*`, async (route) => {
+    const req = route.request();
+    expect(req.method()).toBe("POST");
+    expect(req.postDataJSON()).toEqual({});
+    const action = req.url().split("/").at(-1) ?? "";
+    actions.push(action);
+    info.status = action === "archive" ? "archived" : "active";
+    await route.fulfill({ json: info });
+  });
+  const summary = page.locator(".work-details > summary");
+  await expect(summary).toContainText("500 MiB · 4 / 100000 项");
+  await summary.click();
+  await expect(page.getByText(/单文件最多 2 MiB/)).toBeVisible();
+  await expect(page.getByText("绑定 Git 仓库")).toHaveCount(0);
+  await page.getByRole("button", { name: "归档工作区" }).click();
+  await expect(summary).toContainText("已归档");
+  await page.getByText("说明.md", { exact: true }).click();
+  await expect(page.locator(".work-editor .cm-content")).toHaveAttribute(
+    "contenteditable",
+    "false",
+  );
+  await page.getByRole("button", { name: "关闭预览" }).click();
+  let posts = 0;
+  await page.route("**/v1/sessions/*/runs", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    posts++;
+    await route.fulfill({ status: 409, json: { code: "WORKSPACE_ARCHIVED" } });
+  });
+  const input = page.getByRole("textbox", { name: "输入消息" });
+  await input.fill("整理项目");
+  await input.press("Enter");
+  await expect(page.getByRole("alert")).toContainText("工作区已归档");
+  await expect(input).toHaveValue("整理项目");
+  await page.getByRole("button", { name: "工作区", exact: true }).click();
+  await expect(summary).toContainText("已归档");
+  await summary.click();
+  await page.getByRole("button", { name: "恢复工作区" }).click();
+  await expect(summary).toContainText("工作区管理");
+  expect(actions).toEqual(["archive", "resume"]);
+  expect(posts).toBe(1);
+});
+
+test("Git binding validates locally and reconciles after conflict or lost response without replay", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 800 });
+  const info: WorkspaceInfo = { id: crypto.randomUUID(), status: "active", gitEligible: true };
+  await workspace(page, false, info);
+  const binding = {
+    repo: "https://github.com/example/docs",
+    branch: "feature/docs",
+    baseCommit: "a".repeat(40),
+  };
+  let calls = 0;
+  await page.route(`**/v1/workspaces/${info.id}/git`, async (route) => {
+    expect(route.request().method()).toBe("POST");
+    expect(route.request().postDataJSON()).toEqual(binding);
+    if (++calls === 1) return route.fulfill({ status: 409, json: {} });
+    info.git = binding;
+    return route.abort();
+  });
+  await page.locator(".work-details > summary").click();
+  await page.getByText("绑定 Git 仓库", { exact: true }).click();
+  await page.getByLabel("公开 GitHub 仓库").fill("https://example.com/invalid");
+  await page.getByLabel("新工作分支").fill(binding.branch);
+  await page.getByLabel("基准提交 SHA").fill(binding.baseCommit);
+  await page.getByLabel(/绑定后不可更改/).check();
+  const submit = page.getByRole("button", { name: "确认绑定" });
+  await submit.click();
+  await expect(page.getByRole("alert")).toContainText("请使用公开 GitHub");
+  expect(calls).toBe(0);
+  await page.getByLabel("公开 GitHub 仓库").fill(binding.repo);
+  await submit.click();
+  await expect(page.getByRole("alert")).toContainText("工作区正在使用");
+  await submit.click();
+  await expect(page.getByText("已绑定 Git 仓库")).toBeVisible();
+  await expect(page.getByText(binding.branch)).toBeVisible();
+  await expect(page.getByText(binding.baseCommit)).toBeVisible();
+  await expect(submit).toHaveCount(0);
+  expect(calls).toBe(2);
+});
+
+test("large cloud directories page and search across all paths", async ({ page }) => {
+  await workspace(
+    page,
+    false,
+    { id: crypto.randomUUID(), status: "active", gitEligible: false },
+    99996,
+  );
+  await expect(page.locator(".work-tree button")).toHaveCount(100);
+  await page.locator(".work-pages").getByRole("button", { name: "下一页" }).click();
+  await expect(page.locator(".work-pages")).toContainText("2 / 1000");
+  const search = page.getByRole("searchbox", { name: "搜索工作区路径" });
+  await search.fill("missing");
+  await expect(page.getByText("没有匹配的路径")).toBeVisible();
+  await search.fill("sample99995.txt");
+  await page.locator(".work-tree button").click();
+  await expect(page.locator(".work-editor .cm-content")).toContainText("content 99995");
 });

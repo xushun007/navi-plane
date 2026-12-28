@@ -2,10 +2,75 @@ import { hotkeysCoreFeature, syncDataLoaderFeature } from "@headless-tree/core";
 import { useTree } from "@headless-tree/react";
 import type { WorkEntry } from "@navi/protocol/public";
 import { ChevronDown, ChevronRight, File, FileText } from "lucide-react";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 
 type Props = { entries: WorkEntry[]; selected?: string; onSelect: (path: string) => void };
-export function FileTree({ entries, selected, onSelect }: Props) {
+export function FileTree(props: Props) {
+  return props.entries.length > 2048 ? <PagedFiles {...props} /> : <SmallTree {...props} />;
+}
+
+function PagedFiles({ entries, selected, onSelect }: Props) {
+  const [query, search] = useState("");
+  const [page, move] = useState(0);
+  const size = 100;
+  const matches = useMemo(() => {
+    const text = query.toLowerCase();
+    return text ? entries.filter((entry) => entry.path.toLowerCase().includes(text)) : entries;
+  }, [entries, query]);
+  const pages = Math.max(1, Math.ceil(matches.length / size));
+  function filter(value: string) {
+    search(value);
+    move(0);
+  }
+  return (
+    <>
+      <div className="work-pages">
+        <input
+          type="search"
+          aria-label="搜索工作区路径"
+          placeholder="搜索路径"
+          value={query}
+          onChange={(e) => filter(e.target.value)}
+        />
+        <div>
+          <button type="button" aria-label="上一页" disabled={!page} onClick={() => move(page - 1)}>
+            ‹
+          </button>
+          <span>
+            {page + 1} / {pages}
+          </span>
+          <button
+            type="button"
+            aria-label="下一页"
+            disabled={page + 1 >= pages}
+            onClick={() => move(page + 1)}
+          >
+            ›
+          </button>
+        </div>
+      </div>
+      <div className="work-tree" key={JSON.stringify([query, page])}>
+        {!matches.length && <span>没有匹配的路径</span>}
+        {matches.slice(page * size, (page + 1) * size).map(({ path, kind }) => (
+          <button
+            key={path}
+            type="button"
+            title={path}
+            aria-current={selected === path}
+            onClick={() => (kind === "directory" ? filter(`${path}/`) : onSelect(path))}
+          >
+            {kind === "directory" ? <ChevronRight size={15} /> : <File size={15} />}
+            <bdi>
+              {path}
+              {kind === "directory" ? "/" : ""}
+            </bdi>
+          </button>
+        ))}
+      </div>
+    </>
+  );
+}
+function SmallTree({ entries, selected, onSelect }: Props) {
   const { children, files } = useMemo(() => {
     const children = new Map<string, string[]>();
     const files = new Map<string, WorkEntry>();

@@ -65,6 +65,8 @@ export async function dueSandboxes() {
     AND ${free} AND ${idle} ORDER BY s.sandbox_due LIMIT 16`);
 }
 
+import { archived } from "./workspace-catalog.ts";
+
 type Action = Pick<SandboxRequest, "id" | "action">;
 async function claimSandbox(
   sessionId: string,
@@ -77,6 +79,11 @@ async function claimSandbox(
     if (!row) return 404;
     const selected = target.parse(row.target);
     if (!selected?.cloud) return 404;
+    if (
+      (manual?.command.action === "terminal" || manual?.command.action === "resume") &&
+      (await archived(tx, sessionId))
+    )
+      return 409;
     const saved = binding.nullable().parse(row.sandbox);
     if (
       !saved ||

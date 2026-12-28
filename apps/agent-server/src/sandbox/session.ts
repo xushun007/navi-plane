@@ -1,13 +1,15 @@
 import { randomUUID } from "node:crypto";
 import type { SandboxInfo } from "@navi/protocol/internal";
-import { previewPort } from "@navi/protocol/public";
+import { previewPort, type WorkspaceGit } from "@navi/protocol/public";
 import type { z } from "zod";
-import type { shellState } from "../workspace/work-file.ts";
+import { segmented, type shellState } from "../workspace/work-file.ts";
+import { captureWork } from "./checkpoint.ts";
 import type { E2BConfig } from "./config.ts";
 import { type Binding, createE2B } from "./e2b.ts";
 import { SandboxFailure } from "./failure.ts";
+import { prepareGit, supportsGit } from "./git.ts";
 import { systemdCommand } from "./systemd.ts";
-import { captureCommand, decodeSnapshot, reconcileCommand, restoreCommand } from "./transfer.ts";
+import { reconcileCommand, restoreCommand } from "./transfer.ts";
 
 type State = z.infer<typeof shellState>;
 type Output = { stdout: string; stderr: string; exitCode: number };
@@ -23,6 +25,13 @@ export interface Guest {
   info?: SandboxInfo;
   reused?: boolean;
   renew(seconds: number, signal: AbortSignal): Promise<void>;
+  uploadRecords?(
+    state: State,
+    attachments: [string, string][],
+    signal: AbortSignal,
+    path?: string,
+  ): Promise<void>;
+  downloadRecords?(path: string, signal: AbortSignal, progress?: () => void): Promise<State>;
   upload(data: string, signal: AbortSignal, path?: string): Promise<void>;
   run(command: string, options: Options): Promise<Output>;
   close(): Promise<void>;
@@ -38,8 +47,9 @@ export function cloudSession(
   config: E2BConfig,
   parent: AbortSignal,
   create = createE2B,
-  binding?: Binding,
+  binding?: Binding & { workspaceGit?: WorkspaceGit },
 ) {
+  let gitFailed = false;
   let boundId = binding?.id;
   let guest: Guest | undefined;
   const lifetime = new AbortController();
@@ -85,6 +95,8 @@ export function cloudSession(
     progress?: () => void,
   ) {
     assertSettled();
+    if (binding?.workspaceGit && (!supportsGit(config) || gitFailed))
+      throw new SandboxFailure("restore");
     const expiry = new AbortController();
     const signal = AbortSignal.any([runSignal, expiry.signal]);
     signal.throwIfAborted();
@@ -114,11 +126,16 @@ export function cloudSession(
         phase = "restore";
         await keepAlive(guest, expiry, signal);
         const staging = guest.reused ? `/tmp/navi-${randomUUID()}.json` : undefined;
-        await guest.upload(JSON.stringify({ ...state, attachments }), signal, staging);
+        const large = segmented(state);
+        if (large) {
+          if (!guest.uploadRecords) throw new SandboxFailure(phase);
+          await guest.uploadRecords(state, attachments, signal, staging);
+        } else await guest.upload(JSON.stringify({ ...state, attachments }), signal, staging);
         unconfirmed = !!binding;
         const init = await guest.run(staging ? reconcileCommand(staging) : restoreCommand(), {
           ...common,
           user: "root",
+          timeoutMs: large ? 0 : common.timeoutMs,
         });
         if (init.exitCode !== 0) throw new SandboxFailure(phase);
         signal.throwIfAborted();
@@ -127,6 +144,29 @@ export function cloudSession(
           boundId = guest.info.id;
         }
         unconfirmed = false;
+        if (binding?.workspaceGit) {
+          const setup = prepareGit(binding.workspaceGit);
+          unconfirmed = true;
+          const checkout = await guest.run(setup, {
+            ...common,
+            timeoutMs: 0,
+            limit: 1048576,
+            progress,
+          });
+          unconfirmed = false;
+          signal.throwIfAborted();
+          if (checkout.exitCode !== 0) {
+            gitFailed = true;
+            await reset();
+            return {
+              exitCode: 1,
+              stdout: "",
+              stderr:
+                "Git workspace unavailable. Command did not run. Check Git, GitHub access, pinned commit and existing checkout. Do not retry or delete files.",
+              state,
+            };
+          }
+        }
       }
       phase = "execute";
       signal.throwIfAborted();
@@ -161,10 +201,8 @@ export function cloudSession(
         return { ...result, state };
       }
       phase = "capture";
-      const captured = await guest.run(captureCommand(), { ...common, limit: 4194304 });
+      const next = await captureWork(guest, signal, progress);
       signal.throwIfAborted();
-      if (captured.exitCode !== 0) throw new SandboxFailure(phase);
-      const next = decodeSnapshot(captured.stdout);
       if (binding && guest.info) {
         await guest.renew(config.idleSeconds, signal);
         expiresAt = Date.now() + config.idleSeconds * 1000;

@@ -64,5 +64,11 @@ export {
   markSteering,
   pendingSteering,
 } from "./infrastructure/postgres/steering.ts";
-export { createSession, submit, submitEvent } from "./infrastructure/postgres/submission.ts";
+export { submit, submitEvent } from "./infrastructure/postgres/submission.ts";
 export { commitWorkspace, getWorkspace, workHistory } from "./infrastructure/postgres/workspace.ts";
+export {
+  changeWorkspace,
+  createSession,
+  createWorkspace,
+  listWorkspaces,
+} from "./infrastructure/postgres/workspace-catalog.ts";

@@ -15,12 +15,20 @@ import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { restoreStream } from "../../apps/agent-server/src/sandbox/checkpoint.ts";
 import {
   captureCommand,
   decodeSnapshot,
   reconcileCommand,
   restoreCommand,
 } from "../../apps/agent-server/src/sandbox/transfer.ts";
+import {
+  decodeState,
+  encodeState,
+  maxSnapshotBytes,
+  RecordReader,
+} from "../../apps/agent-server/src/workspace/work-file.ts";
+import { workspaceLimits } from "../../packages/protocol/src/public.ts";
 
 let root: string;
 const execute = promisify(execFile);
@@ -42,7 +50,7 @@ async function guest(command: string) {
     .replace(" - / user ", ' - . "$1" ');
   const result = await execute("/bin/sh", ["-c", local, "sh", userInfo().username], {
     cwd: root,
-    maxBuffer: 4 * 1024 * 1024,
+    maxBuffer: maxSnapshotBytes,
   });
   return result.stdout;
 }
@@ -65,17 +73,57 @@ it("round-trips bytes, nested paths and empty folders, excludes attachments and 
   }
   expect(decodeSnapshot(await guest(captureCommand()))).toEqual(state);
 });
-it("enforces the 2 MiB boundary on both sides", async () => {
+it("round-trips legacy 16 MiB checkpoints", async () => {
   const data = Buffer.alloc(2 * 1024 * 1024).toString("base64");
-  const state = { ...empty, files: [["/work/file", data]] };
+  const state = { ...empty, files: Array.from({ length: 8 }, (_, i) => [`/work/file${i}`, data]) };
   await restore(state);
   const snapshot = decodeSnapshot(await guest(captureCommand()));
-  expect(snapshot.files[0]?.[1] === data).toBe(true);
-  await writeFile(join(root, "work/more"), "x");
-  await expect(guest(captureCommand())).rejects.toThrow();
-  snapshot.files.push(["/work/more", "eA=="]);
-  expect(() => decodeSnapshot(JSON.stringify(snapshot))).toThrow("Invalid sandbox snapshot");
+  expect(snapshot.files).toHaveLength(8);
+  expect(snapshot.files.every(([, content]) => content === data)).toBe(true);
 });
+it("round-trips staged snapshots across split records and rejects incomplete or trailing data", async () => {
+  const files: Array<[string, string]> = Array.from({ length: 2050 }, (_, i) => [
+    `/work/中文/文件-${i}`,
+    "YWJj",
+  ]);
+  const state = { files, directories: ["/work/中文"] };
+  const encoded = encodeState(state);
+  const bytes = Buffer.isBuffer(encoded) ? encoded : Buffer.concat([...encoded]);
+  expect(decodeState(bytes)).toEqual(state);
+  expect(() => decodeState(bytes.subarray(0, -1))).toThrow();
+  expect(() => decodeState(Buffer.concat([bytes, Buffer.from("extra")]))).toThrow();
+  await writeFile(
+    join(root, "tmp/.navi-restore.json"),
+    Buffer.from(await new Response(restoreStream(state, [["note", "ok"]])).arrayBuffer()),
+  );
+  await guest(restoreCommand());
+  const path = `/tmp/navi-${randomUUID()}.snapshot`;
+  await guest(captureCommand(path));
+  const result = await readFile(join(root, path));
+  const reader = new RecordReader();
+  for (let i = 0; i < result.length; i += 13) reader.push(result.subarray(i, i + 13));
+  expect(new Map(reader.finish().files)).toEqual(new Map(files));
+  expect(await readFile(join(root, "input/note"), "utf8")).toBe("ok");
+}, 15000);
+it("enforces the 500 MiB total independently of the number of files", () => {
+  expect(workspaceLimits.maxBytes).toBe(500 * 1024 * 1024);
+  expect(workspaceLimits.maxEntries).toBe(100000);
+  const reader = new RecordReader();
+  reader.push(Buffer.from("NAVI2\n"));
+  const data = Buffer.alloc(2 * 1024 * 1024).toString("base64");
+  for (let i = 0; i < 250; i++) reader.push(Buffer.from(`["/work/${i}","${data}"]\n`));
+  expect(() => reader.push(Buffer.from('["/work/extra","YQ=="]\n'))).toThrow("Oversized files");
+}, 30000);
+it("rejects a file over 2 MiB even below the total limit", async () => {
+  const bytes = Buffer.alloc(2 * 1024 * 1024 + 1);
+  const state = { files: [["/work/data", bytes.toString("base64")]], directories: [] };
+  expect(() => decodeSnapshot(JSON.stringify(state))).toThrow("Invalid sandbox snapshot");
+  await expect(restore({ ...state, attachments: [] })).rejects.toThrow();
+  await restore(empty);
+  await writeFile(join(root, "work/data"), bytes);
+  await expect(guest(captureCommand())).rejects.toThrow();
+});
+
 it("refuses symlinks, hard links and FIFOs", async () => {
   await restore(empty);
   const target = join(root, "work/other");
@@ -100,6 +148,14 @@ it("does not restore through a pre-existing work symlink", async () => {
   await expect(readFile(join(root, "tmp/new"))).rejects.toMatchObject({ code: "ENOENT" });
 });
 it("checks guest responses independently before they reach the checkpoint", () => {
+  // JSON delimiters that occur inside a valid filename do not consume the structural budget.
+  const paths = Array.from({ length: workspaceLimits.maxEntries }, (_, i) => `/work/,"[{,${i}`);
+  expect(decodeSnapshot(JSON.stringify({ directories: paths, files: [] })).directories).toEqual(
+    paths,
+  );
+  expect(() => decodeSnapshot(`{"files":[${"[],".repeat(10000)}[]],"directories":[]}`)).toThrow(
+    "Invalid sandbox snapshot",
+  );
   for (const invalid of [
     { files: [["/work/../escape", ""]] },
     { files: [["/work/hidden/data", ""]] },
@@ -108,7 +164,7 @@ it("checks guest responses independently before they reach the checkpoint", () =
     { directories: ["/work/sub", "/work/sub/node_modules"] },
     {
       files: [["/work/extra", ""]],
-      directories: Array.from({ length: 256 }, (_, i) => `/work/${i}`),
+      directories: Array.from({ length: workspaceLimits.maxEntries }, (_, i) => `/work/${i}`),
     },
   ]) {
     expect(() =>
@@ -193,3 +249,30 @@ it("refuses a replaced attachment directory and unsafe staging names", async () 
     expect(() => reconcileCommand(path)).toThrow();
   }
 });
+
+// Opt in on a machine with at least 2 GiB of temporary storage.
+it.runIf(process.env.NAVI_LARGE_WORKSPACE_TEST === "1")(
+  "restores and captures 500 MiB through the actual guest scripts",
+  async () => {
+    const { createReadStream, createWriteStream } = await import("node:fs");
+    const { pipeline } = await import("node:stream/promises");
+    const data = Buffer.alloc(2 * 1024 * 1024, 65).toString("base64");
+    const files: Array<[string, string]> = Array.from({ length: 250 }, (_, i) => [
+      `/work/file${i}`,
+      data,
+    ]);
+    const upload = restoreStream({ files, directories: [] }, []);
+    await pipeline(upload, createWriteStream(join(root, "tmp/.navi-restore.json")));
+    await guest(restoreCommand());
+    const stage = `/tmp/navi-${randomUUID()}.snapshot`;
+    await guest(captureCommand(stage));
+    const reader = new RecordReader();
+    for await (const chunk of createReadStream(join(root, stage))) reader.push(chunk);
+    const snapshot = reader.finish();
+    expect(snapshot.files).toHaveLength(250);
+    expect(snapshot.files.every(([, value]) => value === data)).toBe(true);
+    await writeFile(join(root, "work/extra"), "x");
+    await expect(guest(captureCommand(`/tmp/navi-${randomUUID()}.snapshot`))).rejects.toThrow();
+  },
+  120000,
+);

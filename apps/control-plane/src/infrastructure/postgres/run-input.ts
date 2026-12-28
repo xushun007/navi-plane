@@ -39,7 +39,7 @@ async function contextFor(sessionId: string) {
 
 export async function loadInput(lease: Lease) {
   const [row] =
-    await db.execute(sql`SELECT r.*,s.target,s.personal_skills,s.workspace_version,s.harness_state,s.work_checkpoint,
+    await db.execute(sql`SELECT r.*,(SELECT git FROM workspaces WHERE session_id=s.id) AS workspace_git,s.target,s.personal_skills,s.workspace_version,s.harness_state,s.work_checkpoint,
  CASE WHEN s.sandbox->>'state' IN ('running','paused') THEN s.sandbox->>'id' END AS sandbox_id,s.sandbox->>'sandboxScope' AS sandbox_scope,s.tenant_id,s.owner_id FROM
  (SELECT * FROM runs WHERE ${owned(lease)} AND NOT dispatched) r
  JOIN sessions s ON s.id=r."sessionId"`);
@@ -71,6 +71,7 @@ export async function loadInput(lease: Lease) {
     text: data.text,
     target: row.target,
     workspaceVersion: row.workspace_version,
+    workspaceGit: row.workspace_git ?? undefined,
     harnessState: row.harness_state,
     workCheckpoint: row.work_checkpoint ?? undefined,
     sandboxScope: row.sandbox_id ? (row.sandbox_scope ?? undefined) : undefined,

@@ -5,11 +5,10 @@ import type { AgentEvent, Execution } from "@navi/protocol/internal";
 import type { SteerInput, Step } from "@navi/protocol/public";
 import type { DocumentPart } from "../../attachments/extract.ts";
 import type { Provider } from "../../bootstrap/config.ts";
-
 import { reviewPackage } from "../../capabilities/skill-package.ts";
 import { stageSkills } from "../../capabilities/skills.ts";
-
 import type { ModelObserver } from "../../observability/tracing.ts";
+import { supportsGit } from "../../sandbox/git.ts";
 import { safeName } from "../../tools/bash/bash-display.ts";
 import { openRuntime, type Runtime } from "../../tools/runtime.ts";
 import { WorkspaceError } from "../../workspace/workspace.ts";
@@ -51,6 +50,10 @@ export async function* claude(
   steering?: AsyncIterable<SteerInput>,
 ): AsyncGenerator<AgentEvent> {
   if (!provider.key) throw new Error("Missing API key");
+  if (input.workspaceGit && !supportsGit(provider.cloud)) {
+    yield { type: "error", reason: "workspace_unavailable" };
+    return;
+  }
   let attempt: Awaited<ReturnType<typeof prepareClaudeWorkspace>>;
   try {
     attempt = await prepareClaudeWorkspace(input, abortController.signal);

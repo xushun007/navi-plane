@@ -3,6 +3,7 @@ import type { AgentEvent, Execution } from "@navi/protocol/internal";
 import { plan } from "@navi/protocol/public";
 import { z } from "zod";
 import type { Provider } from "../../bootstrap/config.ts";
+import { supportsGit } from "../../sandbox/git.ts";
 import { openRuntime, type Runtime } from "../../tools/runtime.ts";
 import { prepareWorkspace, WorkspaceError } from "../../workspace/workspace.ts";
 import { recoverContext } from "../context.ts";
@@ -52,6 +53,10 @@ export async function* codex(
   context: HarnessContext,
 ): AsyncGenerator<AgentEvent> {
   const signal = context.controller.signal;
+  if (input.workspaceGit && !supportsGit(provider.cloud)) {
+    yield { type: "error", reason: "workspace_unavailable" };
+    return;
+  }
   let attempt: Awaited<ReturnType<typeof prepareWorkspace>>;
   try {
     attempt = await prepareWorkspace(input, signal);

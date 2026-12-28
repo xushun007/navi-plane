@@ -25,6 +25,8 @@ async function request(path: string, init?: RequestInit): Promise<unknown> {
   const response = await fetch(`/v1/${path}`, init);
   if (response.status === 409) {
     const body = submissionConflict.parse(await response.json());
+    if (body.code === "WORKSPACE_ARCHIVED")
+      throw new Error("未发送。工作区已归档，请在工作区面板恢复后再发送。");
     if (body.code === "SANDBOX_UNCONFIRMED")
       throw new Error("未发送。上次沙箱操作结果尚未确认，请打开云沙箱面板核对并处理。");
     if (body.code === "STALE_VERSION") throw new StaleVersion();

@@ -5,6 +5,7 @@ import {
   capabilities,
   contextReport,
   fileName,
+  gitEligible,
   plan,
   previewInactive,
   previewPort,
@@ -19,8 +20,16 @@ import {
   terminalServer,
   traceRef,
   usage,
+  workspaceGit,
 } from "./public.ts";
-import { workChanges, workEdit, workEntries, workPath, workSources } from "./workspace.ts";
+import {
+  workChanges,
+  workEdit,
+  workEntries,
+  workPath,
+  workSources,
+  workspaceLimits,
+} from "./workspace.ts";
 // Private control-to-agent data. Never include recovery text in public Run snapshots.
 export const contextWindow = 16;
 export const answerPreview = 1500;
@@ -92,6 +101,7 @@ export const dispatchRejection = z.strictObject({
 
 export const execution = prompt
   .extend({
+    workspaceGit: workspaceGit.optional(),
     personalSkill: skillPreview.optional(),
     disabledSkills: capabilities.shape.disabledSkills,
     projectSource: z.array(artifact).min(1).max(5).optional(),
@@ -107,6 +117,10 @@ export const execution = prompt
     harnessState,
     workCheckpoint: z.uuid().optional(),
   })
+  .refine(
+    (input) => !input.workspaceGit || gitEligible(input.target),
+    "Git requires a compatible cloud workspace",
+  )
   .refine(
     (input) => !input.harnessState || input.workspaceVersion !== null,
     "Missing workspace version",
@@ -148,7 +162,7 @@ export const agentEvent = z.discriminatedUnion("type", [
 ]);
 export type AgentEvent = z.infer<typeof agentEvent>;
 
-export const executionProtocol = "workspace-v1-bound-sandbox";
+export const executionProtocol = "workspace-v3-cloud";
 export const runtimeHealth = capabilities.extend({
   skillPackages: z.literal(true).optional(),
   sandboxScope,
@@ -179,7 +193,10 @@ export const workspaceReply = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("list"), entries: workEntries }),
   z.strictObject({ action: z.literal("compare"), result: z.union([workChanges, workSources]) }),
   z.strictObject({ action: z.literal("restore"), checkpoint: z.uuid() }),
-  z.strictObject({ action: z.literal("read"), data: z.base64().max(2796204) }),
+  z.strictObject({
+    action: z.literal("read"),
+    data: z.base64().max(4 * Math.ceil(workspaceLimits.maxFileBytes / 3)),
+  }),
   z.strictObject({ action: z.literal("edit"), checkpoint: z.uuid(), entries: workEntries }),
 ]);
 export type WorkspaceReply = z.infer<typeof workspaceReply>;

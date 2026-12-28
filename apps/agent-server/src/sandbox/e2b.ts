@@ -5,7 +5,9 @@ import {
   sandboxInfo,
 } from "@navi/protocol/internal";
 import type { Sandbox } from "e2b";
+import { RecordReader } from "../workspace/work-file.ts";
 import { storageMetadata } from "./agenticfs.ts";
+import { restoreStream } from "./checkpoint.ts";
 import { type E2BConfig, packageEnvironment, sandboxScope } from "./config.ts";
 import { SandboxFailure } from "./failure.ts";
 import type { Guest } from "./session.ts";
@@ -178,6 +180,35 @@ export function adapter(
     reused,
     renew(seconds, signal) {
       return sandbox.setTimeout(seconds * 1000, { signal, requestTimeoutMs: 10000 });
+    },
+    async uploadRecords(state, attachments, signal, path = "/tmp/.navi-restore.json") {
+      await sandbox.files.write(path, restoreStream(state, attachments), {
+        user: "root",
+        signal,
+        requestTimeoutMs: 0,
+      });
+    },
+    async downloadRecords(path, signal, progress) {
+      const stream = await sandbox.files.read(path, {
+        format: "stream",
+        user: "user",
+        signal,
+        requestTimeoutMs: 0,
+      });
+      const reader = new RecordReader();
+      const source = stream.getReader();
+      try {
+        while (true) {
+          signal.throwIfAborted();
+          const { done, value } = await source.read();
+          if (done) break;
+          reader.push(Buffer.from(value));
+          if (value.length) progress?.();
+        }
+        return reader.finish();
+      } finally {
+        await source.cancel().catch(() => {});
+      }
     },
     async upload(data, signal, path = "/tmp/.navi-restore.json") {
       await sandbox.files.write(path, data, {

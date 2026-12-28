@@ -2,22 +2,36 @@ import { type WorkspaceRequest, workspaceReply } from "@navi/protocol/internal";
 import { workPath, workRead, workRestore } from "@navi/protocol/public";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { headers, probe } from "../modules/scheduling/registry.ts";
+import { addresses, headers, probe } from "../modules/scheduling/registry.ts";
 import { commitWorkspace, getWorkspace, workHistory, workspaceVersion } from "../storage.ts";
-
 import { sendDownload } from "./download.ts";
+import { registerWorkspaceCatalog } from "./workspace-catalog.ts";
 
 const base = "/v1/sessions/:id/workspace";
 const params = z.object({ id: z.uuid() });
 
+function storageEndpoint() {
+  const origin = process.env.NAVI_WORKSPACE_URL;
+  if (!origin) return;
+  const endpoints = addresses(origin);
+  const token = process.env.NAVI_WORKSPACE_TOKEN;
+  if (endpoints.length !== 1 || !token || token.trim().length < 24)
+    throw new Error("Invalid workspace service configuration");
+  return {
+    endpoint: endpoints[0],
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+  };
+}
+const storage = storageEndpoint();
+
 // The shared workspace volume is independent of model availability and execution capacity.
 async function access(request: Exclude<WorkspaceRequest, { action: "edit" }>) {
-  for (const node of await probe()) {
+  for (const node of storage ? [storage] : await probe()) {
     if (!node) continue;
     try {
       const res = await fetch(`${node.endpoint}/workspace`, {
         method: "POST",
-        headers,
+        headers: storage?.headers ?? headers,
         body: JSON.stringify(request),
         redirect: "error",
         signal: AbortSignal.timeout(10000),
@@ -37,6 +51,7 @@ async function access(request: Exclude<WorkspaceRequest, { action: "edit" }>) {
 }
 
 export function registerWorkspace(app: FastifyInstance) {
+  registerWorkspaceCatalog(app);
   app.get(base, async (req, reply) => {
     const state = await getWorkspace(req.principal, params.parse(req.params).id);
     if (!state) return reply.code(404).send();
@@ -47,6 +62,7 @@ export function registerWorkspace(app: FastifyInstance) {
       version: workspaceVersion(state.ref),
       running: state.running,
       entries: result.entries,
+      workspace: state.workspace,
     };
   });
 
@@ -71,6 +87,8 @@ export function registerWorkspace(app: FastifyInstance) {
     const { version, point } = workRestore.parse(req.body);
     const state = await getWorkspace(req.principal, id);
     if (!state) return reply.code(404).send();
+    if (state.workspace?.status === "archived")
+      return reply.code(409).send({ code: "WORKSPACE_ARCHIVED" });
     if (state.running) return reply.code(409).send({ code: "SESSION_BUSY" });
     if (workspaceVersion(state.ref) !== version)
       return reply.code(409).send({ code: "STALE_VERSION" });

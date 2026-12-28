@@ -1,4 +1,9 @@
-import { type TerminalClient, terminalClient, terminalServer } from "@navi/protocol/public";
+import {
+  type TerminalClient,
+  terminalClient,
+  terminalServer,
+  workspaceLimits,
+} from "@navi/protocol/public";
 import { CornerUpLeft, RotateCw, Save, SquareTerminal } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Button } from "../../shared/ui/Button";
@@ -199,7 +204,8 @@ function Connection({ sessionId, sandboxId, back, reconnect }: Props & { reconne
       <div className="terminal-bar">
         <div>
           {saved && <span>上次保存 {saved} · </span>}
-          /work 最多 256 项、2 MiB。临时依赖请放 /tmp。
+          /work 最多 {workspaceLimits.maxEntries} 项、{workspaceLimits.maxBytes / 2 ** 20}{" "}
+          MiB，单文件最多 {workspaceLimits.maxFileBytes / 2 ** 20} MiB。临时依赖请放 /tmp。
         </div>
         {saveFailed && ready && (
           <Button

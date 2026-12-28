@@ -4,15 +4,19 @@ import { sql } from "drizzle-orm";
 import type { WorkspaceRef } from "../../domain/workspace.ts";
 import { db } from "./database.ts";
 import { visible } from "./guards.ts";
+import { archived, describeWorkspace } from "./workspace-catalog.ts";
 export async function getWorkspace(actor: Principal, id: string) {
-  const [row] = await db.execute<WorkspaceRef & { running: boolean; target: unknown }>(sql`
-    SELECT s.id AS "sessionId",s.workspace_version AS "workspaceVersion",s.work_checkpoint AS "workCheckpoint",s.target,
+  const [row] = await db.execute<
+    WorkspaceRef & { running: boolean; target: unknown; metadata: Record<string, unknown> | null }
+  >(sql`
+    SELECT (SELECT to_jsonb(w) FROM workspaces w WHERE session_id=s.id AND w.tenant_id=s.tenant_id AND w.owner_id=s.owner_id) AS metadata,s.id AS "sessionId",s.workspace_version AS "workspaceVersion",s.work_checkpoint AS "workCheckpoint",s.target,
       (s.sandbox_writer IS NOT NULL OR s.sandbox->'pending' IS NOT NULL OR coalesce(s.sandbox_until > clock_timestamp(),false) OR EXISTS (SELECT FROM runs WHERE "sessionId"=s.id AND status='RUNNING')) AS running
     FROM sessions s WHERE s.id=${id} AND ${visible(actor)}`);
   if (!row) return;
-  const { target, running, ...ref } = row;
+  const { metadata, target, running, ...ref } = row;
   const bound = session.shape.target.parse(target);
-  if (bound?.sandbox || bound?.agent?.tools.includes("bash")) return { ref, running };
+  if (bound?.sandbox || bound?.agent?.tools.includes("bash"))
+    return { ref, running, workspace: metadata ? describeWorkspace(metadata) : undefined };
 }
 
 // Stage immutable files outside the transaction. Compare pointers after locking the
@@ -24,6 +28,7 @@ export async function commitWorkspace(actor: Principal, ref: WorkspaceRef, check
       AND s.workspace_version IS NOT DISTINCT FROM ${ref.workspaceVersion}
       AND s.work_checkpoint IS NOT DISTINCT FROM ${ref.workCheckpoint} FOR UPDATE`);
     if (!current) return "STALE_VERSION";
+    if (await archived(tx, ref.sessionId)) return "WORKSPACE_ARCHIVED";
     const [saved] = await tx.execute(sql`
       UPDATE sessions SET work_checkpoint=${checkpoint},updated=now()
       WHERE id=${ref.sessionId} AND sandbox_writer IS NULL AND sandbox->'pending' IS NULL AND (sandbox_until IS NULL OR sandbox_until<=clock_timestamp()) AND NOT EXISTS (

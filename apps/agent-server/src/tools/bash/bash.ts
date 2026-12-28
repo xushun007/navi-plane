@@ -4,11 +4,12 @@ import { readFile, rename, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { localWorkspaceLimits as workspaceLimits } from "@navi/protocol/public";
 import { z } from "zod";
 import type { DocumentPart } from "../../attachments/extract.ts";
 import { SandboxFailure } from "../../sandbox/failure.ts";
 import type { CloudSession } from "../../sandbox/session.ts";
-import { shellState } from "../../workspace/work-file.ts";
+import { decodeState, encodeState, legacyLimit, shellState } from "../../workspace/work-file.ts";
 import { defineTool } from "../definition.ts";
 import { fileChanges, type ShellChanges } from "./bash-display.ts";
 import { repositories } from "./github-download.ts";
@@ -57,7 +58,7 @@ function invoke(input: string, signal: AbortSignal, references?: string) {
         timeout: 12000,
         signal,
         killSignal: "SIGKILL",
-        maxBuffer: 4194304,
+        maxBuffer: legacyLimit,
         encoding: "utf8",
       },
       (err, stdout) => (err ? reject(new Error("Bash worker failed")) : resolve(stdout)),
@@ -89,18 +90,18 @@ export function bashSession(
       return repos.download(command.parse(script).slice("github-list ".length), true);
     if (repos && script.trim().startsWith("github-download "))
       return repos.download(command.parse(script).slice("github-download ".length));
-    const previous = await readFile(filename, "utf8").catch((error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return '{"files":[],"directories":[]}';
+    const previous = await readFile(filename).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return undefined;
       throw error;
     });
-    const state = shellState.parse(JSON.parse(previous));
+    const state = previous ? decodeState(previous) : { files: [], directories: [] };
     const parsed = command.parse(script);
     const { state: next, ...output } = result.parse(
       cloud
         ? await cloud.run(parsed, state, attachments, received)
         : JSON.parse(
             await invoke(
-              JSON.stringify({ ...state, attachments, command: parsed }),
+              JSON.stringify({ ...state, attachments, command: parsed, workspaceLimits }),
               signal,
               repos ? await repos.ready() : references,
             ),
@@ -110,7 +111,7 @@ export function bashSession(
     if (output.exitCode === 0) {
       const temp = `${filename}.tmp`;
       try {
-        await writeFile(temp, JSON.stringify(next), { mode: 0o600, signal, flag: "wx" });
+        await writeFile(temp, encodeState(next), { mode: 0o600, signal, flag: "wx" });
         signal.throwIfAborted();
         await rename(temp, filename);
         committed?.(fileChanges(state.files, next.files));
