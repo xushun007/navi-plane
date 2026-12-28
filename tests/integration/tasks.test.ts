@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { expect, it, vi } from "vitest";
-import { taskDetail } from "../../packages/protocol/src/public.ts";
+import { taskDetail, type Usage } from "../../packages/protocol/src/public.ts";
 
 it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
   "keeps business tasks independent, scopes admission, and accepts only the reviewed attempt",
@@ -152,13 +152,13 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         stage: 1,
         attempts: [{ instruction: "核对输入", scheduled: true }],
       });
-      async function finishStage(taskId: string, content: string) {
+      async function finishStage(taskId: string, content: string, usage?: Usage) {
         const attempt = (await store.getTask(actor, taskId))?.attempts[0];
         if (!attempt) throw Error("missing stage");
         const lease = await store.claim(attempt.id);
         if (!lease) throw Error("missing lease");
         expect((await store.getRun(actor, attempt.id))?.text).toContain(attempt.instruction);
-        expect(await store.succeed(lease, null, undefined, [{ name, content }])).toBe(true);
+        expect(await store.succeed(lease, null, usage, [{ name, content }])).toBe(true);
         return attempt.id;
       }
       const stage1 = await finishStage(planned, "verified");
@@ -204,6 +204,113 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         count: 0,
       });
       expect((await store.getTask(actor, busy))?.count).toBe(0);
+      // A dependent task must not run on partial approval, even if its timer has expired.
+      const create = async (extra: object) => {
+        const response = await call("", { ...spec, ...extra });
+        expect(response.statusCode).toBe(200);
+        return String(response.json().id);
+      };
+      const parent = await create({ ...policy, stageChecks: [{ ...autoAccept, stage: 1 }] });
+      expect((await call("", { ...spec, dependsOn: [parent] }, randomUUID(), 1)).statusCode).toBe(
+        404,
+      );
+      expect((await call("", { ...spec, dependsOn: [parent, parent] })).statusCode).toBe(400);
+      expect(
+        (await call("", { ...policy, stageChecks: [{ ...autoAccept, stage: 2 }] })).statusCode,
+      ).toBe(400);
+      const child = await create({ ...single, dependsOn: [parent, id] });
+      expect(await store.getTask(actor, child)).toMatchObject({ status: "WAITING" });
+      expect((await call(`/${child}/actions`, run)).json().code).toBe("DEPENDENCY_PENDING");
+      await tick();
+      await finishStage(parent, "verified");
+      await tick();
+      expect(await store.getTask(actor, parent)).toMatchObject({ stage: 2, status: "SCHEDULED" });
+      expect(await store.getTask(actor, child)).toMatchObject({ status: "WAITING", count: 0 });
+      await tick();
+      await finishStage(parent, "verified");
+      await tick();
+      await Promise.all([tick(), tick()]);
+      expect(await store.getTask(actor, child)).toMatchObject({ status: "RUNNING", count: 1 });
+      await finishStage(child, "verified");
+      await tick();
+      expect((await store.getTask(actor, child))?.status).toBe("DELIVERED");
+      const stopped = await create({ dependsOn: [later] });
+      expect(await store.getTask(actor, stopped)).toMatchObject({
+        status: "BLOCKED",
+        dispatchError: "DEPENDENCY_CANCELLED",
+      });
+      const cost = { currency: "USD", amount: 0.1 } as const;
+      const measured = { input: 1, output: 2, read: 3, write: 4, cost };
+      for (const [limits, usage, reason] of [
+        [{ maxTokens: 10 }, measured, "TOKEN_LIMIT"],
+        [{ maxCost: cost }, measured, "COST_LIMIT"],
+        [{ maxCost: { ...cost, currency: "CNY" } }, measured, "COST_UNKNOWN"],
+        [{ maxTokens: 20 }, undefined, "USAGE_UNKNOWN"],
+      ] as const) {
+        const capped = await create({
+          ...policy,
+          ...limits,
+          stageChecks: [{ stage: 1, ...autoAccept }],
+        });
+        await tick();
+        await finishStage(capped, "verified", usage);
+        await tick();
+        await tick();
+        expect(await store.getTask(actor, capped)).toMatchObject({
+          count: 1,
+          status: "BLOCKED",
+          dispatchError: reason,
+          budget: { reason, tokens: usage ? 10 : 0 },
+        });
+        expect((await call(`/${capped}/actions`, { ...run, revision: 3 })).json().code).toBe(
+          reason,
+        );
+      }
+      const cumulative = await create({
+        ...policy,
+        maxCost: { currency: "USD", amount: 0.3 },
+        maxRuns: 3,
+        stageChecks: [{ stage: 1, ...autoAccept }],
+      });
+      await tick();
+      await finishStage(cumulative, "verified", measured);
+      await tick();
+      await tick();
+      await finishStage(cumulative, "wrong", { ...measured, cost: { ...cost, amount: 0.2 } });
+      await tick();
+      expect(await store.getTask(actor, cumulative)).toMatchObject({
+        budget: { tokens: 20, amount: 0.3, reason: "COST_LIMIT" },
+        status: "REVIEW",
+      });
+      const interrupted = await create({ sessionId: session });
+      const route = `/${interrupted}/actions`;
+      expect((await call(route, run)).statusCode).toBe(200);
+      const stopAttempt = async () => {
+        const last = (await store.getTask(actor, interrupted))?.attempts[0].id;
+        if (!last) throw Error();
+        const lease = await store.claim(last);
+        if (!lease) throw Error();
+        await store.finish(lease, "INTERRUPTED");
+        await tick();
+        expect((await store.getTask(actor, interrupted))?.status).toBe("BLOCKED");
+        return last;
+      };
+      const interruptedRun = await stopAttempt();
+      const resume = {
+        ...run,
+        revision: 1,
+        continueFrom: interruptedRun,
+        instruction: "检查已有成果后继续",
+      };
+      expect((await call(route, { ...resume, continueFrom: randomUUID() })).statusCode).toBe(409);
+      expect((await call(route, resume)).statusCode).toBe(200);
+      const secondStop = await stopAttempt();
+      const newer = await store.submit(actor, session, "ordinary", randomUUID());
+      if (!newer || typeof newer === "string") throw Error();
+      await store.cancelRun(actor, newer.data.id);
+      expect(
+        (await call(route, { ...resume, revision: 2, continueFrom: secondStop })).json().code,
+      ).toBe("STALE_CONTINUATION");
       const cloud = await store.createSession(actor, {
         ref: "c".repeat(64),
         model: "cloud",

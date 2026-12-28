@@ -16,6 +16,7 @@ import { Button } from "../../shared/ui/Button";
 import { RunVerification } from "../verification/RunVerification";
 
 const labels = {
+  WAITING: "等待前置任务",
   SCHEDULED: "等待调度",
   CHECKING: "核验交付物中",
   DRAFT: "待执行",
@@ -54,13 +55,15 @@ function useMutation() {
       if (response.status === 409) {
         const code = (await response.json()).code;
         fail(
-          code === "SESSION_BUSY"
-            ? "会话正在执行，请稍后再试。"
-            : code === "WORKSPACE_ARCHIVED"
-              ? "工作区已归档，请先恢复。"
-              : code === "TARGET_UNAVAILABLE"
-                ? "执行目标不可用。"
-                : "任务状态已变化，请刷新后核对。",
+          code === "STALE_CONTINUATION"
+            ? "会话已有更新，请先核对最新记录。"
+            : code === "SESSION_BUSY"
+              ? "会话正在执行，请稍后再试。"
+              : code === "WORKSPACE_ARCHIVED"
+                ? "工作区已归档，请先恢复。"
+                : code === "TARGET_UNAVAILABLE"
+                  ? "执行目标不可用。"
+                  : "任务状态已变化，请刷新后核对。",
         );
         return;
       }
@@ -81,6 +84,11 @@ function useMutation() {
 
 function Create({ sessions, created }: { sessions: Session[]; created: (id: string) => void }) {
   const { busy, error, send } = useMutation();
+  const [plan, setPlan] = useState("");
+  const lines = plan
+    .split("\n")
+    .map((x) => x.trim())
+    .filter(Boolean);
   const [invalid, mark] = useState(false);
   return (
     <form
@@ -88,12 +96,23 @@ function Create({ sessions, created }: { sessions: Session[]; created: (id: stri
       onSubmit={async (e) => {
         e.preventDefault();
         const data = new FormData(e.currentTarget);
-        const stages = String(data.get("stages") ?? "")
-          .split("\n")
-          .map((x) => x.trim())
-          .filter(Boolean);
+        const stages = lines;
         const start = String(data.get("startAt") ?? "");
+        const dependsOn = String(data.get("dependsOn") ?? "")
+          .split(/[\s,，]+/)
+          .filter(Boolean);
+        const stageChecks = lines.slice(0, -1).flatMap((_, i) => {
+          const name = data.get(`file${i}`),
+            sha256 = data.get(`hash${i}`);
+          return name || sha256 ? [{ stage: i + 1, name, sha256 }] : [];
+        });
         const spec = taskSpec.safeParse({
+          dependsOn: dependsOn.length ? dependsOn : undefined,
+          stageChecks: stageChecks.length ? stageChecks : undefined,
+          maxTokens: data.get("maxTokens") ? Number(data.get("maxTokens")) : undefined,
+          maxCost: data.get("amount")
+            ? { currency: data.get("currency"), amount: Number(data.get("amount")) }
+            : undefined,
           ...Object.fromEntries(fields.map(([k]) => [k, data.get(k)])),
           stages: stages.length ? stages : undefined,
           maxRuns: data.get("maxRuns") ? Number(data.get("maxRuns")) : undefined,
@@ -133,9 +152,46 @@ function Create({ sessions, created }: { sessions: Session[]; created: (id: stri
         <div className="business-form">
           <label>
             阶段指令（每行一个阶段，最多 160 字）
-            <textarea name="stages" rows={3} disabled={busy} />
+            <textarea
+              name="stages"
+              rows={3}
+              disabled={busy}
+              value={plan}
+              onChange={(e) => setPlan(e.target.value)}
+            />
           </label>
-          <small>中间阶段需人工验收，通过后自动执行下一阶段。每次执行都可能产生费用。</small>
+          <Button
+            variant="outline"
+            disabled={busy || !!plan.trim()}
+            onClick={() =>
+              setPlan(
+                "核对输入版本和现有资料，列出缺口、风险与执行计划。\n按已确认的计划制作交付物，记录改动与未完成项。\n逐项核对验收标准，提供最终交付物和可复核的验证证据。",
+              )
+            }
+          >
+            按准备、执行、验收拆分
+          </Button>
+          <small>中间阶段默认人工验收。通过后会自动执行下一阶段，可能产生费用。</small>
+          {lines.slice(0, -1).map((line, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: Reset the check if its stage number or instruction changes.
+            <details key={`${i}-${line}`}>
+              <summary>阶段 {i + 1} 自动验收（可选）</summary>
+              <label>
+                阶段 {i + 1} 文件名
+                <input name={`file${i}`} disabled={busy} />
+              </label>
+              <label>
+                阶段 {i + 1} SHA-256
+                <input name={`hash${i}`} disabled={busy} />
+              </label>
+              <small>填入两项即授权在本轮唯一输出匹配后自动执行下一阶段。</small>
+            </details>
+          ))}
+          <label>
+            前置任务 ID（可选，多个用逗号分隔）
+            <textarea name="dependsOn" rows={2} disabled={busy} />
+          </label>
+          <small>可在任务详情复制 ID。前置任务全部交付后才可启动，定时任务到期后会继续等待。</small>
           <label>
             定时启动（本地时间）
             <input type="datetime-local" name="startAt" disabled={busy} />
@@ -146,6 +202,24 @@ function Create({ sessions, created }: { sessions: Session[]; created: (id: stri
             <input type="number" min={1} step={1} name="maxRuns" disabled={busy} />
           </label>
           <small>次数不能少于阶段数。失败、停止和重试都占用次数。</small>
+          <label>
+            累计 Token 阈值
+            <input name="maxTokens" type="number" step="1" min="1" disabled={busy} />
+          </label>
+          <label>
+            累计费用阈值
+            <input name="amount" type="number" step="any" min="0" disabled={busy} />
+          </label>
+          <label>
+            费用币种
+            <select name="currency" disabled={busy}>
+              <option>USD</option>
+              <option>CNY</option>
+            </select>
+          </label>
+          <small>
+            按已结束轮次的用量判断。达到阈值或缺少对应数据时停止后续执行，单轮可能超额。
+          </small>
           <label>
             自动验收文件名
             <input name="name" placeholder="report.md" disabled={busy} />
@@ -160,7 +234,11 @@ function Create({ sessions, created }: { sessions: Session[]; created: (id: stri
         </div>
       </details>
       {error && <span role="alert">{error}</span>}
-      {invalid && <span role="alert">请检查必填项、阶段长度、定时依赖、次数和验收文件配置。</span>}
+      {invalid && (
+        <span role="alert">
+          请检查必填项、阶段长度、前置任务 ID、定时依赖、预算和验收文件配置。
+        </span>
+      )}
       <Button type="submit" disabled={busy}>
         保存任务
       </Button>
@@ -232,6 +310,7 @@ function Actions({
 }) {
   const { busy, error, send } = useMutation();
   const [note, write] = useState("");
+  const [resume, setResume] = useState(false);
   const [stopping, stop] = useState(false);
   const [unknown, warn] = useState(false);
   const { id, status, revision, attempts, sessionId } = item;
@@ -240,7 +319,11 @@ function Actions({
   const nextStage = item.stage < (item.spec.stages?.length ?? 1);
   const exhausted = item.spec.maxRuns !== undefined && item.count >= item.spec.maxRuns;
   const planned = item.spec.stages?.[item.stage - 1];
-  const canRun = status !== "SCHEDULED" && !exhausted;
+  const canRun =
+    status !== "SCHEDULED" &&
+    !exhausted &&
+    !item.budget.reason &&
+    item.prerequisites.every((p) => p.state === "delivered");
   if (status === "CHECKING") return null;
   if (status === "DELIVERED" || status === "CANCELLED") return null;
   if (status === "RUNNING")
@@ -284,6 +367,25 @@ function Actions({
             : "请核对本轮输出和验收标准。交付后任务关闭，后续会话不会修改验收结果。"}
         </small>
       )}
+      {canRun && status === "BLOCKED" && current && current.stage === item.stage && (
+        <Button
+          variant="outline"
+          disabled={busy || !!note}
+          onClick={() => {
+            setResume(current.status === "INTERRUPTED");
+            const prefix = "先检查工作区已有成果与副作用，避免重复操作。仅继续未完成部分。";
+            write(
+              prefix +
+                (prefix.length + current.instruction.length <= 160
+                  ? current.instruction
+                  : "请核对上一轮指令和验收标准后再操作。"),
+            );
+          }}
+        >
+          起草恢复指令
+        </Button>
+      )}
+      {resume && <small>将从中断轮次发起新执行。请核对已有成果，确认后再继续。</small>}
       {exhausted && <small>执行次数已用完，不能再启动新一轮。</small>}
       <label>
         {review ? "验收意见与证据" : canRun ? "本轮指令或取消原因" : "取消原因"}
@@ -293,7 +395,10 @@ function Actions({
           maxLength={review ? 500 : 160}
           disabled={busy}
           value={note}
-          onChange={(e) => write(e.target.value)}
+          onChange={(e) => {
+            write(e.target.value);
+            if (!e.target.value) setResume(false);
+          }}
         />
       </label>
       {error && <span role="alert">{error}</span>}
@@ -318,17 +423,18 @@ function Actions({
           <>
             {canRun && (
               <Button
-                disabled={busy || (!note.trim() && !planned)}
+                disabled={busy || (!note.trim() && (resume || !planned))}
                 onClick={() =>
                   void act({
                     action: "run",
                     revision,
+                    continueFrom: resume ? current.id : undefined,
                     instruction: note.trim() || planned || "",
                     ref: sessionId ? null : (target?.ref ?? null),
                   })
                 }
               >
-                {item.count ? "再次执行" : "开始执行"}
+                {resume ? "确认恢复执行" : item.count ? "再次执行" : "开始执行"}
               </Button>
             )}
             <Button
@@ -377,12 +483,16 @@ export function TaskBoard({ sessions, target, select }: Props) {
           const next = taskDetail.parse(data);
           if (next.id !== id) throw Error();
           set(next);
-          if (["SCHEDULED", "CHECKING", "RUNNING"].includes(next.status))
+          if (["WAITING", "SCHEDULED", "CHECKING", "RUNNING"].includes(next.status))
             timer = window.setTimeout(read, 4000);
         } else {
           const next = taskPage.parse(data);
           show(next);
-          if (next.items.some((task) => ["SCHEDULED", "CHECKING", "RUNNING"].includes(task.status)))
+          if (
+            next.items.some((task) =>
+              ["WAITING", "SCHEDULED", "CHECKING", "RUNNING"].includes(task.status),
+            )
+          )
             timer = window.setTimeout(read, 5000);
         }
         fail(false);
@@ -436,6 +546,44 @@ export function TaskBoard({ sessions, target, select }: Props) {
                     <small>{title}</small> <span>{item.spec[name]}</span>
                   </div>
                 ))}
+                <small>任务 ID · {item.id}</small>
+                {item.prerequisites.map((p) => (
+                  <div key={p.id}>
+                    <Button variant="ghost" onClick={() => navigate(p.id)}>
+                      前置 · {p.goal} ·{" "}
+                      {{ waiting: "等待交付", cancelled: "已取消", delivered: "已交付" }[p.state]}
+                    </Button>
+                  </div>
+                ))}
+                {item.spec.maxTokens && (
+                  <div>
+                    已报告 Token · {item.budget.tokens} / {item.spec.maxTokens}
+                  </div>
+                )}
+                {item.spec.maxCost && (
+                  <div>
+                    已报告费用 · {item.budget.amount} / {item.spec.maxCost.amount}{" "}
+                    {item.spec.maxCost.currency}
+                  </div>
+                )}
+                {item.budget.reason && (
+                  <p>
+                    {
+                      {
+                        TOKEN_LIMIT: "Token 已达阈值",
+                        COST_LIMIT: "费用已达阈值",
+                        USAGE_UNKNOWN: "用量缺失",
+                        COST_UNKNOWN: "费用缺失或币种不符",
+                      }[item.budget.reason]
+                    }
+                    ，不再启动新一轮。
+                  </p>
+                )}
+                {item.spec.stageChecks?.map((c) => (
+                  <div key={c.stage}>
+                    阶段 {c.stage} 自动验收 · {c.name} · SHA-256 {c.sha256}
+                  </div>
+                ))}
                 {item.spec.stages && (
                   <div>
                     阶段 {item.stage} / {item.spec.stages.length}
@@ -457,8 +605,13 @@ export function TaskBoard({ sessions, target, select }: Props) {
                     {item.spec.autoAccept.sha256}
                   </div>
                 )}
-                {item.dispatchError && (
-                  <p role="alert">调度已停止 · {item.dispatchError}，请处理后手动执行。</p>
+                {item.dispatchError === "DEPENDENCY_CANCELLED" ? (
+                  <p role="alert">前置任务已取消，无法执行。可取消本任务后重新创建。</p>
+                ) : (
+                  item.dispatchError &&
+                  !item.budget.reason && (
+                    <p role="alert">调度已停止 · {item.dispatchError}，请处理后手动执行。</p>
+                  )
                 )}
                 {item.workspaceId && <small>工作区 {item.workspaceId}</small>}
                 {item.sessionId && (

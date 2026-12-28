@@ -15,9 +15,38 @@ import { admit } from "./submission.ts";
 
 const owned = (actor: Identity) =>
   sql`t.tenant_id=${actor.tenantId} AND t.owner_id=${actor.ownerId}`;
-const projection = sql`t.id,t.spec,t.session_id AS "sessionId",w.id AS "workspaceId",t.revision,t.cancellation,t.stage,t.due_at::text AS "dueAt",t.dispatch_error AS "dispatchError",
+// Immutable edges point only to existing tasks. A stage approval is not a delivery.
+const dependencies = sql`LEFT JOIN LATERAL (
+ SELECT coalesce(jsonb_agg(jsonb_build_object('id',p.id,'goal',p.spec->>'goal','state',p.state)),'[]'::jsonb) AS items,
+ bool_or(p.state='cancelled') AS cancelled,bool_or(p.state<>'delivered') AS waiting
+ FROM (
+ SELECT d.id,d.spec,CASE WHEN d.cancellation IS NOT NULL THEN 'cancelled'
+ WHEN d.due_at IS NULL AND d.dispatch_error IS NULL AND a.stage=d.stage AND a.decision='accept' THEN 'delivered'
+ ELSE 'waiting' END AS state
+ FROM jsonb_array_elements_text(t.spec->'dependsOn') refs(id)
+ LEFT JOIN tasks d ON d.id=refs.id::uuid AND d.tenant_id=t.tenant_id AND d.owner_id=t.owner_id
+ LEFT JOIN LATERAL (SELECT stage,decision FROM task_runs WHERE task_id=d.id ORDER BY ordinal DESC LIMIT 1) a ON true
+ ) p
+ ) deps ON true`;
+
+// Compare decimal charges in PostgreSQL before converting totals for display.
+const budget = sql`(SELECT jsonb_build_object('tokens',tokens,'amount',amount,'reason',
+ CASE WHEN t.spec ? 'maxTokens' AND missing THEN 'USAGE_UNKNOWN'
+ WHEN tokens >= (t.spec->>'maxTokens')::numeric THEN 'TOKEN_LIMIT'
+ WHEN t.spec ? 'maxCost' AND unpriced THEN 'COST_UNKNOWN'
+ WHEN amount >= (t.spec#>>'{maxCost,amount}')::numeric THEN 'COST_LIMIT' END)
+ FROM (SELECT
+ coalesce(sum((usage->>'input')::numeric+(usage->>'output')::numeric+(usage->>'read')::numeric+(usage->>'write')::numeric),0) tokens,
+ coalesce(sum((usage#>>'{cost,amount}')::numeric) FILTER(WHERE usage#>>'{cost,currency}'=t.spec#>>'{maxCost,currency}'),0) amount,
+ bool_or(usage->>'input' IS NULL) missing,
+ bool_or(usage#>>'{cost,amount}' IS NULL OR usage#>>'{cost,currency}' IS DISTINCT FROM t.spec#>>'{maxCost,currency}') unpriced
+ FROM task_runs a JOIN runs x ON x.id=a.run_id WHERE a.task_id=t.id AND x.status<>'RUNNING'
+ AND (x.dispatched OR x.status='SUCCEEDED' OR x.usage IS NOT NULL)) totals) AS budget`;
+const projection = sql`t.id,t.spec,t.session_id AS "sessionId",w.id AS "workspaceId",t.revision,t.cancellation,t.stage,t.due_at::text AS "dueAt",deps.items AS prerequisites,CASE WHEN deps.cancelled THEN 'DEPENDENCY_CANCELLED' ELSE t.dispatch_error END AS "dispatchError",
  t.updated_at::text AS updated,coalesce(last_run.ordinal,0) AS count,
  CASE WHEN t.cancellation IS NOT NULL THEN 'CANCELLED'
+ WHEN deps.cancelled THEN 'BLOCKED'
+ WHEN deps.waiting THEN 'WAITING'
  WHEN t.dispatch_error IS NOT NULL THEN 'BLOCKED'
  WHEN t.due_at IS NOT NULL THEN 'SCHEDULED'
  WHEN r.status='SUCCEEDED' AND t.check_run=r.id THEN 'CHECKING'
@@ -30,7 +59,7 @@ const projection = sql`t.id,t.spec,t.session_id AS "sessionId",w.id AS "workspac
 const source = sql`FROM tasks t LEFT JOIN workspaces w ON w.session_id=t.session_id
  AND w.tenant_id=t.tenant_id AND w.owner_id=t.owner_id
  LEFT JOIN LATERAL (SELECT * FROM task_runs WHERE task_id=t.id ORDER BY ordinal DESC LIMIT 1) last_run ON true
- LEFT JOIN runs r ON r.id=last_run.run_id`;
+ LEFT JOIN runs r ON r.id=last_run.run_id ${dependencies}`;
 
 export async function tasks(actor: Identity, before?: string) {
   const rows = await db.execute(sql`SELECT ${projection} ${source} WHERE ${owned(actor)}
@@ -40,7 +69,7 @@ export async function tasks(actor: Identity, before?: string) {
 }
 
 async function detail(actor: Identity, id: string, tx: Transaction | typeof db) {
-  const [row] = await tx.execute(sql`SELECT ${projection},
+  const [row] = await tx.execute(sql`SELECT ${projection},${budget},
  (SELECT coalesce(jsonb_agg(jsonb_build_object('id',x.id,'started',x.started,'status',x.status,
  'stage',a.stage,'scheduled',a.scheduled,'verification',a.verification,'instruction',a.instruction,'decision',a.decision,'note',a.note,'reviewedAt',a.reviewed_at)
  ORDER BY a.ordinal DESC),'[]'::jsonb)
@@ -57,6 +86,12 @@ export function createTask(actor: Identity, key: string, spec: TaskSpec) {
         sql`SELECT 1 FROM sessions s WHERE s.id=${spec.sessionId} AND ${visible(actor)}`,
       );
       if (!session) return;
+    }
+    if (spec.dependsOn) {
+      const rows = await tx.execute(
+        sql`SELECT id FROM tasks t WHERE ${owned(actor)} AND id IN (SELECT value::uuid FROM jsonb_array_elements_text(${JSON.stringify(spec.dependsOn)}::jsonb))`,
+      );
+      if (rows.length !== spec.dependsOn.length) return;
     }
     const body = JSON.stringify(spec);
     const [row] = await tx.execute<{
@@ -109,6 +144,8 @@ async function applyTask(
   let advance = false;
   const final = stage === (task.spec.stages?.length ?? 1);
   if (input.action === "run") {
+    if (task.prerequisites.some((d) => d.state !== "delivered")) return "DEPENDENCY_PENDING";
+    if (task.budget.reason) return task.budget.reason;
     if (task.status === "SCHEDULED" && !scheduled) return "TASK_SCHEDULED";
     if (task.spec.maxRuns && task.count >= task.spec.maxRuns) return "BUDGET_EXHAUSTED";
     if (task.status === "REVIEW") return "REVIEW_REQUIRED";
@@ -119,14 +156,21 @@ async function applyTask(
     const text = prompt.shape.text.parse(
       `目标：${goal}\n输入版本：${inputVersion}\n交付物：${deliverable}\n验收标准：${criteria}\n本轮指令：${input.instruction}`,
     );
+    if (
+      input.continueFrom &&
+      (task.attempts[0]?.id !== input.continueFrom || task.attempts[0].status !== "INTERRUPTED")
+    )
+      return "STALE_CONTINUATION";
     const result = await admit(tx, actor, sessionId ?? target ?? null, {
       key: randomUUID(),
+      continueFrom: input.continueFrom,
       text,
       files: [],
     });
     if (!result || typeof result === "string") return result ?? undefined;
     sessionId = result.data.sessionId;
-    if (final && task.spec.autoAccept) checkRun = result.data.id;
+    if (final ? task.spec.autoAccept : task.spec.stageChecks?.some((c) => c.stage === stage))
+      checkRun = result.data.id;
     await tx.execute(
       sql`INSERT INTO task_runs(task_id,ordinal,run_id,instruction,stage,scheduled) VALUES(${id},${task.count + 1},${result.data.id},${input.instruction},${stage},${scheduled})`,
     );
@@ -159,8 +203,8 @@ export function tickTask(enabled: (actor: Identity) => boolean) {
       check_run: string | null;
     }>(sql`
  SELECT t.id,t.tenant_id AS "tenantId",t.owner_id AS "ownerId",t.check_run
- FROM tasks t LEFT JOIN runs r ON r.id=t.check_run
- WHERE t.due_at<=now() OR (t.check_run IS NOT NULL AND r.status<>'RUNNING')
+ FROM tasks t LEFT JOIN runs r ON r.id=t.check_run ${dependencies}
+ WHERE (t.due_at<=now() AND deps.waiting IS NOT TRUE) OR (t.check_run IS NOT NULL AND r.status<>'RUNNING')
  ORDER BY t.updated_at,t.id LIMIT 1 FOR UPDATE OF t SKIP LOCKED`);
     if (!row) return;
     const { id, tenantId, ownerId, check_run } = row;
@@ -172,7 +216,10 @@ export function tickTask(enabled: (actor: Identity) => boolean) {
         await tx.execute(sql`UPDATE tasks SET check_run=NULL WHERE id=${id}`);
         return;
       }
-      const expected = task.spec.autoAccept;
+      const intermediate = task.stage < (task.spec.stages?.length ?? 1);
+      const expected = intermediate
+        ? task.spec.stageChecks?.find((c) => c.stage === task.stage)
+        : task.spec.autoAccept;
       if (!expected || task.attempts[0]?.id !== check_run)
         throw Error("Invalid verification target");
       const [match] = await tx.execute(sql`SELECT 1 FROM runs r
@@ -184,7 +231,8 @@ export function tickTask(enabled: (actor: Identity) => boolean) {
      reviewed_at=CASE WHEN ${Boolean(match)} THEN now() END
      WHERE task_id=${id} AND run_id=${check_run}`);
       await tx.execute(
-        sql`UPDATE tasks SET check_run=NULL,revision=revision+1,updated_at=now() WHERE id=${id}`,
+        sql`UPDATE tasks SET check_run=NULL,stage=stage+${match && intermediate ? 1 : 0}::int,
+          due_at=CASE WHEN ${Boolean(match && intermediate)} THEN now() END,revision=revision+1,updated_at=now() WHERE id=${id}`,
       );
       return;
     }

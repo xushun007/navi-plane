@@ -163,3 +163,36 @@ test("validates the budget and automatically starts the approved next stage", as
   await expect(dialog.getByText("已退回 · 2 次执行")).toBeVisible();
   await expect(button("再次执行")).toHaveCount(0);
 });
+
+test("builds a staged plan and gates admission on another business task", async ({
+  page,
+  request,
+}) => {
+  test.skip(process.env.NAVI_TASK_DEMO !== "1", "Requires isolated Fake Harness");
+  expect((await (await request.get("/v1/capabilities")).json()).target).toBeNull();
+  const response = await request.post("/v1/tasks", {
+    headers: { "Idempotency-Key": crypto.randomUUID() },
+    data: { goal: "前置审批", inputVersion: "r1", deliverable: "资料", criteria: "确认" },
+  });
+  expect(response.ok()).toBeTruthy();
+  const { id } = await response.json();
+  await page.goto("/");
+  await page.getByRole("button", { name: "任务中心" }).click();
+  const dialog = page.getByRole("dialog", { name: "任务中心" });
+  const button = (name: string) => dialog.getByRole("button", { name, exact: true });
+  await button("新建任务").click();
+  for (const label of ["任务目标", "输入版本", "预期交付物", "验收标准"])
+    await dialog.getByLabel(label, { exact: true }).fill(label);
+  await dialog.getByText("阶段、调度与验收（可选）").click();
+  await button("按准备、执行、验收拆分").click();
+  await dialog.getByLabel(/前置任务 ID/).fill(id);
+  await dialog.getByLabel("累计 Token 阈值").fill("12000");
+  await dialog.getByLabel("累计费用阈值").fill("0.5");
+  await button("保存任务").click();
+  await expect(dialog.getByText("等待前置任务 · 0 次执行")).toBeVisible();
+  await expect(dialog.getByText("阶段 1 / 3", { exact: false })).toBeVisible();
+  await expect(dialog.getByText("已报告费用 · 0 / 0.5 USD")).toBeVisible();
+  await expect(button("开始执行")).toHaveCount(0);
+  await button("前置 · 前置审批 · 等待交付").click();
+  await expect(dialog.getByText(`任务 ID · ${id}`)).toBeVisible();
+});

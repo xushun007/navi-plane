@@ -525,6 +525,10 @@ const taskText = (max: number) =>
     .min(1)
     .max(max)
     .refine((s) => !/[\0\p{Cs}]/u.test(s));
+const fileCheck = z.strictObject({
+  name: artifact.shape.name,
+  sha256: z.hash("sha256").toLowerCase(),
+});
 export const taskSpec = z
   .strictObject({
     goal: taskText(300),
@@ -538,10 +542,27 @@ export const taskSpec = z
       .refine((x) => !x.startsWith("0000"))
       .optional(),
     maxRuns: z.int32().positive().optional(),
-    autoAccept: z
-      .strictObject({ name: artifact.shape.name, sha256: z.hash("sha256").toLowerCase() })
+    dependsOn: z
+      .array(z.uuid().toLowerCase())
+      .nonempty()
+      .refine((ids) => new Set(ids).size === ids.length)
       .optional(),
+    maxTokens: z.int().positive().optional(),
+    maxCost: z
+      .strictObject({ currency: z.enum(["USD", "CNY"]), amount: z.number().positive() })
+      .optional(),
+    stageChecks: z
+      .array(fileCheck.extend({ stage: z.int().positive() }))
+      .nonempty()
+      .optional(),
+    autoAccept: fileCheck.optional(),
   })
+  .refine(
+    (s) =>
+      !s.stageChecks ||
+      (s.stageChecks.every((c) => c.stage < (s.stages?.length ?? 1)) &&
+        new Set(s.stageChecks.map((c) => c.stage)).size === s.stageChecks.length),
+  )
   .refine((s) => !s.startAt || Boolean(s.sessionId && s.stages))
   .refine((s) => !s.maxRuns || s.maxRuns >= (s.stages?.length ?? 1));
 export type TaskSpec = z.infer<typeof taskSpec>;
@@ -551,6 +572,7 @@ export const taskAction = z.discriminatedUnion("action", [
     action: z.literal("run"),
     revision,
     instruction: taskText(160),
+    continueFrom: z.uuid().optional(),
     ref: z.string().length(64).nullish(),
   }),
   z.strictObject({
@@ -571,7 +593,15 @@ export const taskSummary = z.object({
   stage: z.int().positive(),
   dueAt: z.string().nullable(),
   dispatchError: z.string().nullable(),
+  prerequisites: z.array(
+    z.object({
+      id: z.uuid(),
+      goal: z.string(),
+      state: z.enum(["waiting", "cancelled", "delivered"]),
+    }),
+  ),
   status: z.enum([
+    "WAITING",
     "SCHEDULED",
     "CHECKING",
     "DRAFT",
@@ -588,6 +618,11 @@ export const taskSummary = z.object({
 });
 export const taskPage = z.object({ items: taskSummary.array(), more: z.boolean() });
 export const taskDetail = taskSummary.extend({
+  budget: z.object({
+    tokens: z.number(),
+    amount: z.number(),
+    reason: z.enum(["USAGE_UNKNOWN", "TOKEN_LIMIT", "COST_LIMIT", "COST_UNKNOWN"]).nullable(),
+  }),
   attempts: z.array(
     run.pick({ id: true, status: true, started: true }).extend({
       stage: z.int().positive(),
