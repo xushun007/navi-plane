@@ -9,7 +9,20 @@
 | M4 | [本地多用户授权](identity.md)、SDK 目录检查、跨实例文件恢复、进程回收、Office 限额、结构化日志、追踪跳转和[旧实例写入隔离](workspace.md) | 跨主机快照清理验证 |
 | M5 | [Agent 注册](agents.md)、[交互式 HTML、版本管理与多文件项目预览](artifacts.md) | 真实场景 PoC 与部署验收 |
 | M08 | [技能包、MCP 服务发现和逐次授权发布验收](m08-acceptance.md) | 跨主机回归及企业凭据接入 |
-| M09 | [候选网关源码初筛和真实模型直连基线](model-gateway.md) | 透传、取消、故障与预算隔离实测 |
+| M09 | [真实模型直连、agentgateway v1.8.1 透传与 detect 验证](model-gateway.md) | 取消、故障与预算隔离实测 |
+
+## 云端能力核对
+
+按 `55732b4` 核对。实现列指可用入口，测试列指回归覆盖，实测列仅列有记录的结果。新增实测时记录版本、环境、通过范围和剩余限制，并同步[路线图](../loop/ROADMAP.md)与[问题清单](../loop/ISSUES.md)。
+
+| 已实现 | 测试或检查 | 已有实测 | 待验收 |
+| --- | --- | --- | --- |
+| [Compose 双 Agent 与持久卷](../compose.yaml) | `docker compose config --quiet` 通过 | [本机停写、异库恢复和续聊](#2026-12-28-m5-本机恢复演练) | 空卷启动、升级、从备份还原卷、节点退出 |
+| [Claude 与 Codex 路由](../apps/agent-server/src/harness/registry.ts) | [真实模型入口](../tests/provider/live.test.ts)、[Codex 适配器](../tests/unit/codex.test.ts) | [Claude SDK 直连 DeepSeek](model-gateway.md)通过流式、续接和写文件，[Codex 经 LiteLLM](codex.md)有单次真实调用 | 同一任务比较取消、恢复和工具权限，真实模型故障切换 |
+| [节点级环境定义](environment.md)与沙箱归属校验 | [环境单测](../tests/unit/environment.test.ts)、[刷新回归](../tests/e2e/environment.spec.ts)、[双节点归属](../loop/ISSUES.md#lp-022) | 归属已做本地双节点回归 | 真实双账号拒绝接管、原账号恢复，跨节点环境版本一致 |
+| [工作区持久化与 Git](workspace.md#跨实例验收) | [挂载校验](../tests/unit/mounted-workspace.test.ts)、[交接测试](../tests/integration/workspace-handoff.test.ts) | 阿里云杭州释放重建后，命名卷上的分支、提交、未提交修改及未跟踪文件匹配 | [两台独立主机交接](workspace.md#双主机交接验收)，保留两端脱敏记录和释放证据 |
+
+当前问题状态按 [Issues](../loop/ISSUES.md) 各条目统计。此次核对共 24 项，全部标记 FIXED。LP-015 的直连证据见 [M09](model-gateway.md)。历史评审中的 OPEN 数量仅适用于当时版本，部署和业务验收仍按上表跟踪。
 
 ## 2026-12-28 M5 本机恢复演练
 
