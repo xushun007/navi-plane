@@ -518,3 +518,66 @@ test("compares parallel runs after a lost receipt and cancels only A", async ({ 
   );
   expect(sends).toBe(1);
 });
+
+test("recovers an uncertain pair outside the latest page after reload without a second POST", async ({
+  page,
+}) => {
+  const info: WorkspaceInfo = {
+    id: crypto.randomUUID(),
+    status: "active",
+    gitEligible: true,
+    git: {
+      repo: "https://github.com/example/demo",
+      baseCommit: "b".repeat(40),
+      branch: "original",
+    },
+  };
+  await workspace(page, false, info);
+  const slot = `navi:parallel:${info.id}`;
+  let key = "";
+  let visible = false;
+  let posts = 0;
+  const task = {
+    id: crypto.randomUUID(),
+    sessionId: crypto.randomUUID(),
+    text: "first",
+    status: "SUCCEEDED",
+    branch: "navi/a",
+    answer: "confirmed after reload",
+    truncated: false,
+  };
+  await page.route(`**/workspaces/${info.id}/parallel`, (route) => {
+    const req = route.request();
+    if (req.method() === "POST") {
+      posts++;
+      key = req.headers()["idempotency-key"];
+      return route.abort();
+    }
+    return route.fulfill({
+      json:
+        visible && req.headers()["idempotency-key"] === key
+          ? [{ key, a: task, b: { ...task, id: crypto.randomUUID(), answer: "peer" } }]
+          : [],
+    });
+  });
+  const open = async () => {
+    await page
+      .getByText(/工作区管理/)
+      .first()
+      .click();
+    await page.getByText("并行任务与结果对比").click();
+  };
+  await open();
+  await page.getByLabel("任务 A", { exact: true }).fill("first");
+  await page.getByLabel("任务 B", { exact: true }).fill("second");
+  await page.getByRole("button", { name: "提交两个任务" }).click();
+  await expect(page.getByText(/提交结果未知/)).toBeVisible();
+  expect(await page.evaluate((k) => sessionStorage.getItem(k), slot)).toBe(key);
+  await page.reload();
+  visible = true;
+  await page.getByRole("button", { name: "工作区", exact: true }).click();
+  await open();
+  await expect(page.getByText("confirmed after reload")).toBeVisible();
+  expect(await page.evaluate((k) => sessionStorage.getItem(k), slot)).toBeNull();
+  expect(posts).toBe(1);
+});

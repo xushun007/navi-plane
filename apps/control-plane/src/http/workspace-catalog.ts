@@ -16,7 +16,11 @@ export function registerWorkspaceCatalog(app: FastifyInstance) {
   const base = "/v1/workspaces";
   app.get(`${base}/:id/parallel`, (req, reply) => {
     reply.header("Cache-Control", "no-store");
-    return listPairs(req.principal, params.parse(req.params).id);
+    return listPairs(
+      req.principal,
+      params.parse(req.params).id,
+      z.uuid().optional().parse(req.headers["idempotency-key"]),
+    );
   });
   app.post(`${base}/:id/parallel`, async (req, reply) => {
     const result = await startPair(

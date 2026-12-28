@@ -1,5 +1,5 @@
 import { type ParallelPair, parallelPair } from "@navi/protocol/public";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api } from "../../shared/api/api";
 import { Button } from "../../shared/ui/Button";
 
@@ -22,7 +22,26 @@ export function ParallelTasks({ source, archived }: { source: string; archived: 
   const [revision, reload] = useState(0);
   const [a, setA] = useState("");
   const [b, setB] = useState("");
-  const [uncertain, setUncertain] = useState("");
+  const slot = `navi:parallel:${source}`;
+  // Keep only the receipt key across reloads. Never cache prompts or answers.
+  const [uncertain, setUncertain] = useState(() => {
+    try {
+      return sessionStorage.getItem(slot) ?? "";
+    } catch {
+      return "";
+    }
+  });
+  const clearReceipt = useCallback(
+    (key: string) => {
+      try {
+        if (sessionStorage.getItem(slot) === key) sessionStorage.removeItem(slot);
+      } catch {
+        // A stale key only triggers a read on the next mount.
+      }
+      setUncertain("");
+    },
+    [slot],
+  );
   const current = pairs.find((pair) => pair.key === selected) ?? pairs[0];
 
   useEffect(() => {
@@ -39,12 +58,27 @@ export function ParallelTasks({ source, archived }: { source: string; archived: 
         });
         if (!response.ok) throw new Error();
         const rows = parallelPair.array().parse(await response.json());
+        // A pending or selected pair can fall outside the latest 20.
+        const lookup = uncertain || selected;
+        if (lookup && !rows.some((row) => row.key === lookup)) {
+          const receipt = await fetch(url, {
+            headers: { "Idempotency-Key": lookup },
+            cache: "no-store",
+            signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
+          });
+          if (!receipt.ok) throw new Error();
+          const found = parallelPair
+            .array()
+            .parse(await receipt.json())
+            .find((row) => row.key === lookup);
+          if (found) rows.unshift(found);
+        }
         if (!active) return;
         setPairs(rows);
         warn("");
         if (uncertain && rows.some((row) => row.key === uncertain)) {
           select(uncertain);
-          setUncertain("");
+          clearReceipt(uncertain);
           fail("");
           setA("");
           setB("");
@@ -61,11 +95,22 @@ export function ParallelTasks({ source, archived }: { source: string; archived: 
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [url, open, pending, revision, uncertain]);
+  }, [url, open, pending, revision, uncertain, selected, clearReceipt]);
 
   async function start() {
     if (pending || archived || !a.trim() || !b.trim()) return;
     const key = uncertain || crypto.randomUUID();
+    try {
+      const saved = sessionStorage.getItem(slot);
+      if (saved && saved !== key) {
+        setUncertain(saved);
+        return;
+      }
+      sessionStorage.setItem(slot, key);
+    } catch {
+      fail("无法保存请求编号，未提交。请允许当前标签页使用会话存储。");
+      return;
+    }
     busy(true);
     fail("");
     try {
@@ -76,7 +121,11 @@ export function ParallelTasks({ source, archived }: { source: string; archived: 
         signal: AbortSignal.timeout(30000),
       });
       if ([400, 404, 409].includes(response.status)) {
-        setUncertain("");
+        if (uncertain) {
+          fail("原请求未确认，请核对原指令并刷新任务。");
+          return;
+        }
+        clearReceipt(key);
         fail("任务未提交，请核对工作区状态和输入。");
         return;
       }
@@ -85,7 +134,7 @@ export function ParallelTasks({ source, archived }: { source: string; archived: 
       if (pair.key !== key) throw new Error();
       setPairs((prev) => [pair, ...prev.filter((row) => row.key !== key)]);
       select(key);
-      setUncertain("");
+      clearReceipt(key);
       setA("");
       setB("");
     } catch {
@@ -115,12 +164,18 @@ export function ParallelTasks({ source, archived }: { source: string; archived: 
             <span>
               从上方基准提交创建两个独立会话，不复制当前修改或对话。两项分别排队，运行可能产生模型与沙箱费用。
             </span>
+            {uncertain && (
+              <span role="status">
+                请求 {uncertain.slice(0, 8)}{" "}
+                仍待确认。请先刷新任务，未找到时可填写原指令并沿用原编号提交。
+              </span>
+            )}
             <label>
               任务 A
               <textarea
                 rows={2}
                 maxLength={1000}
-                disabled={pending || !!uncertain}
+                disabled={pending}
                 value={a}
                 onChange={(e) => setA(e.target.value)}
               />
@@ -130,7 +185,7 @@ export function ParallelTasks({ source, archived }: { source: string; archived: 
               <textarea
                 rows={2}
                 maxLength={1000}
-                disabled={pending || !!uncertain}
+                disabled={pending}
                 value={b}
                 onChange={(e) => setB(e.target.value)}
               />
@@ -148,7 +203,7 @@ export function ParallelTasks({ source, archived }: { source: string; archived: 
         {current && (
           <>
             <label>
-              最近 20 组任务
+              最近任务
               <select value={current.key} onChange={(e) => select(e.target.value)}>
                 {pairs.map((pair) => (
                   <option key={pair.key} value={pair.key}>

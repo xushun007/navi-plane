@@ -118,6 +118,11 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       expect((await start({ ...input, b: "changed" })).statusCode).toBe(409);
       expect(await store.listPairs({ ...actor, tenantId: "other" }, id)).toEqual([]);
       expect(new Set([pair.a.sessionId, pair.b.sessionId, sid]).size).toBe(3);
+      const lookup = (key: string) =>
+        app.inject({ url: pairUrl, headers: { "Idempotency-Key": key } });
+      expect((await lookup(requestKey)).json()).toEqual([pair]);
+      expect((await lookup(randomUUID())).json()).toEqual([]);
+      expect((await lookup("invalid")).statusCode).toBe(400);
       expect(pair.a.branch).not.toBe(pair.b.branch);
       const [a, b] = await Promise.all([store.claim(pair.a.id), store.claim(pair.b.id)]);
       if (!a || !b) throw Error("missing leases");
