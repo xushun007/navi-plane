@@ -5,6 +5,7 @@ import {
   capabilities,
   contextReport,
   fileName,
+  gitEligible,
   plan,
   previewInactive,
   previewPort,
@@ -19,6 +20,7 @@ import {
   terminalServer,
   traceRef,
   usage,
+  workspaceGit,
 } from "./public.ts";
 import { workChanges, workEdit, workEntries, workPath, workSources } from "./workspace.ts";
 // Private control-to-agent data. Never include recovery text in public Run snapshots.
@@ -92,6 +94,7 @@ export const dispatchRejection = z.strictObject({
 
 export const execution = prompt
   .extend({
+    workspaceGit: workspaceGit.optional(),
     personalSkill: skillPreview.optional(),
     disabledSkills: capabilities.shape.disabledSkills,
     projectSource: z.array(artifact).min(1).max(5).optional(),
@@ -107,6 +110,10 @@ export const execution = prompt
     harnessState,
     workCheckpoint: z.uuid().optional(),
   })
+  .refine(
+    (input) => !input.workspaceGit || gitEligible(input.target),
+    "Git requires a compatible cloud workspace",
+  )
   .refine(
     (input) => !input.harnessState || input.workspaceVersion !== null,
     "Missing workspace version",
@@ -148,7 +155,7 @@ export const agentEvent = z.discriminatedUnion("type", [
 ]);
 export type AgentEvent = z.infer<typeof agentEvent>;
 
-export const executionProtocol = "workspace-v1-bound-sandbox";
+export const executionProtocol = "workspace-v2-cloud";
 export const runtimeHealth = capabilities.extend({
   skillPackages: z.literal(true).optional(),
   sandboxScope,

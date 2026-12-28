@@ -3,6 +3,7 @@ import { artifactRef, fileInfo, planTitle, step, uploads } from "./files.ts";
 
 export * from "./files.ts";
 export * from "./registry.ts";
+export * from "./workspace-model.ts";
 
 import { z } from "zod";
 export const identity = z.object({
@@ -301,6 +302,7 @@ export const firstPrompt = prompt.extend({
 export const submissionReceipt = run.pick({ id: true, sessionId: true });
 export const submissionConflict = z.object({
   code: z.enum([
+    "WORKSPACE_ARCHIVED",
     "KEY_CONFLICT",
     "SESSION_BUSY",
     "SANDBOX_UNCONFIRMED",

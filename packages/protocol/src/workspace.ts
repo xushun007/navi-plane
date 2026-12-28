@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { workspaceInfo } from "./workspace-model.ts";
 export const workPath = z
   .string()
   .min(1)
@@ -19,6 +20,7 @@ export const workEntry = z.strictObject({
 export const workEntries = z.array(workEntry).max(256);
 export type WorkEntry = z.infer<typeof workEntry>;
 export const workList = z.strictObject({
+  workspace: workspaceInfo.optional(),
   version: workVersion,
   running: z.boolean(),
   entries: workEntries,
