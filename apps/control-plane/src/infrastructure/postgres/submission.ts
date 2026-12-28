@@ -1,6 +1,20 @@
 import { randomUUID } from "node:crypto";
-import type { ArtifactRef, HttpEvent, Identity as Principal, Upload } from "@navi/protocol/public";
-import { type Run, run, session, submissionReceipt, type Target } from "@navi/protocol/public";
+import type {
+  ArtifactRef,
+  HttpEvent,
+  Identity as Principal,
+  SessionInput,
+} from "@navi/protocol/public";
+import {
+  type FileInfo,
+  fileInfo,
+  type Run,
+  run,
+  session,
+  submissionReceipt,
+  type Target,
+  totalLimit,
+} from "@navi/protocol/public";
 import { sql } from "drizzle-orm";
 import { sameSubmission } from "../../domain/submission.ts";
 import { htmlHistory, projectChain } from "./artifact-queries.ts";
@@ -15,7 +29,7 @@ export function submit(
   destination: string | Target,
   text: string,
   key: string,
-  files: Upload[] = [],
+  files: SessionInput[] = [],
   continueFrom?: string,
   artifact?: ArtifactRef,
 ) {
@@ -60,7 +74,7 @@ export function submitEvent(actor: Principal, input: HttpEvent, target: Target |
 type Submission = {
   text: string;
   key: string;
-  files: Upload[];
+  files: SessionInput[];
   continueFrom?: string;
   artifact?: ArtifactRef;
   origin?: Run["origin"];
@@ -96,10 +110,31 @@ async function admit(
   const [existing] = await tx.execute(
     sql`SELECT * FROM runs WHERE "sessionId"=${id} AND request_key=${key}`,
   );
-  const inputs = files.map((file) =>
-    prepareFile(file.name, Buffer.from(file.data, "base64"), "input"),
-  );
-  const metadata = inputs.map((file) => file.info);
+  const inputs: ReturnType<typeof prepareFile>[] = [];
+  const metadata: FileInfo[] = [];
+  for (const file of files) {
+    if ("fileId" in file) {
+      // The locked parent above establishes owner visibility. Only the original
+      // upload row may supply metadata, never a client or an output revision.
+      if (typeof destination !== "string") return null;
+      const [row] = await tx.execute(sql`SELECT item FROM run_files f
+        JOIN runs r ON r.id=f.run_id
+        CROSS JOIN LATERAL jsonb_array_elements(r.files) item
+        WHERE r."sessionId"=${id} AND f.id=${file.fileId}
+        AND item->>'id'=f.id::text AND item->>'kind'='input'`);
+      if (!row) return null;
+      metadata.push(fileInfo.parse(row.item));
+    } else {
+      const input = prepareFile(file.name, Buffer.from(file.data, "base64"), "input");
+      inputs.push(input);
+      metadata.push(input.info);
+    }
+  }
+  if (
+    new Set(metadata.map((file) => file.name)).size !== metadata.length ||
+    metadata.reduce((sum, file) => sum + file.bytes, 0) > totalLimit
+  )
+    return "INVALID_INPUTS" as const;
   if (existing) {
     const data = run.parse(existing);
     if (!!data.origin !== !!origin || !sameSubmission(data, text, metadata, artifact))

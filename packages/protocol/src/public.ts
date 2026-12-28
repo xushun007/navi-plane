@@ -1,5 +1,5 @@
 import { count, timing } from "./common.ts";
-import { artifactRef, fileInfo, planTitle, step, uploads } from "./files.ts";
+import { artifactRef, fileInfo, planTitle, sessionInputs, step, uploads } from "./files.ts";
 
 export * from "./files.ts";
 export * from "./registry.ts";
@@ -294,10 +294,14 @@ export const run = z.object({
   finished: z.number().nullable(),
 });
 export const sessionPrompt = prompt.extend({
+  files: sessionInputs.optional(),
   continueFrom: z.uuid().optional(),
   artifact: artifactRef.optional(),
 });
 export const firstPrompt = prompt.extend({
+  files: uploads
+    .refine((items) => new Set(items.map((item) => item.name)).size === items.length)
+    .optional(),
   artifact: z.never().optional(),
   continueFrom: z.never().optional(),
   ref: z.string().length(64).nullish(),
@@ -305,6 +309,7 @@ export const firstPrompt = prompt.extend({
 export const submissionReceipt = run.pick({ id: true, sessionId: true });
 export const submissionConflict = z.object({
   code: z.enum([
+    "INVALID_INPUTS",
     "WORKSPACE_ARCHIVED",
     "KEY_CONFLICT",
     "SESSION_BUSY",

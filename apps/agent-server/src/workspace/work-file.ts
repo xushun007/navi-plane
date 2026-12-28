@@ -88,7 +88,8 @@ export function segmented(state: State) {
   );
 }
 
-export function* records(state: State, attachments?: [string, string][]) {
+export type GuestInput = [name: string, content: string, encoding?: "base64"];
+export function* records(state: State, attachments?: GuestInput[]) {
   yield Buffer.from(magic);
   if (attachments) yield Buffer.from(`${JSON.stringify(attachments)}\n`);
   for (const dir of state.directories) yield Buffer.from(`${JSON.stringify(dir)}\n`);

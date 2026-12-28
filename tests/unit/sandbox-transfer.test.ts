@@ -303,3 +303,15 @@ it("refreshes attachments without ever reconciling a mounted /work or exporting 
     });
   }
 });
+
+it("restores exact read-only binary originals on a new guest and clears them on reuse", async () => {
+  const data = Buffer.from([0, 255, 10, 13, 128]);
+  await restore({ ...empty, attachments: [["sales.xlsx", data.toString("base64"), "base64"]] });
+  const path = join(root, "input/sales.xlsx");
+  expect(await readFile(path)).toEqual(data);
+  expect((await stat(path)).mode & 0o777).toBe(0o444);
+  expect((await stat(join(root, "input"))).mode & 0o777).toBe(0o555);
+  expect(decodeSnapshot(await guest(captureCommand()))).toEqual({ directories: [], files: [] });
+  await reconcile(empty);
+  await expect(readFile(path)).rejects.toMatchObject({ code: "ENOENT" });
+});

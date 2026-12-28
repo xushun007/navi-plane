@@ -78,8 +78,10 @@ def safe(name):
         raise ValueError()
 
 `;
-  const inputs = `for name, text in state["attachments"]:
+  const inputs = `for name, text, *encoding in state["attachments"]:
     safe(name)
+    if encoding and encoding != ["base64"]:
+        raise ValueError()
 
 os.umask(0o077)
 inputs = os.path.join(root, "input")
@@ -93,9 +95,9 @@ os.fchmod(fd, 0o700)
 try:
     for name in os.listdir(fd):
         os.unlink(name, dir_fd=fd)
-    for name, text in state["attachments"]:
+    for name, text, *encoding in state["attachments"]:
         with os.fdopen(os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=fd), "wb") as f:
-            f.write(text.encode("utf-8"))
+            f.write(base64.b64decode(text,validate=True) if encoding else text.encode("utf-8"))
             os.fchmod(f.fileno(), 0o444)
 finally:
     os.fchmod(fd, 0o555)

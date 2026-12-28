@@ -106,13 +106,21 @@ async function verify(
       { sessionId, workspaceGit: saved.workspace.git, report: () => {} },
     );
     try {
-      const run = bashSession(work.cwd, [], signal, undefined, undefined, false, undefined, cloud);
+      const original = Buffer.concat([Buffer.from([0, 255, 13, 10]), Buffer.from(marker)]);
+      const hash = createHash("sha256").update(original).digest("hex");
+      const run = bashSession(work.cwd, [], signal, undefined, undefined, false, undefined, cloud, [
+        { name: "proof.csv", data: original.toString("base64") },
+      ]);
       const command = `set -eu
+test ! -w /input
+test ! -w /input/proof.csv
+printf '%s  /input/proof.csv\n' '${hash}' | sha256sum -c -
 ${first ? `printf '%s' '${marker}' > /work/proof.txt` : ""}
 printf '%s' '${marker}' | cmp /work/proof.txt -
 ${partial ? "" : verifyGit("/work", first)}`;
       const result = await run(command);
       check(result.exitCode === 0, first ? "首次命令或 Git 检出失败" : "重建后文件或 Git 校验失败");
+      console.log("只读 /input 原件 SHA-256 一致");
       const current = guest?.info?.id;
       check(current && current !== previous, "未确认新实例身份");
       previous = current;

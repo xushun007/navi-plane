@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { type SandboxInfo, volumeReply } from "@navi/protocol/internal";
 import { previewPort, type WorkspaceGit } from "@navi/protocol/public";
 import type { z } from "zod";
-import { segmented, type shellState } from "../workspace/work-file.ts";
+import { type GuestInput, segmented, type shellState } from "../workspace/work-file.ts";
 import { captureWork } from "./checkpoint.ts";
 import { type E2BConfig, volumeBacked, volumePath } from "./config.ts";
 import { type Binding, createE2B, verifyMount } from "./e2b.ts";
@@ -28,7 +28,7 @@ export interface Guest {
   renew(seconds: number, signal: AbortSignal): Promise<void>;
   uploadRecords?(
     state: State,
-    attachments: [string, string][],
+    attachments: GuestInput[],
     signal: AbortSignal,
     path?: string,
   ): Promise<void>;
@@ -93,7 +93,7 @@ export function cloudSession(
   async function execute(
     command: string,
     state: State,
-    attachments: [string, string][],
+    attachments: GuestInput[],
     progress?: () => void,
   ) {
     assertSettled();

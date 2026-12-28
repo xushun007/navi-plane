@@ -34,9 +34,9 @@ curl -sS "$base/submission" -H "Idempotency-Key: $key"
 | GET /v1/sessions/:id/runs | 查询历史和当前状态 |
 | POST /v1/events | [认证事件提交与去重](http-events.md)，返回 Run 和 Session ID |
 | GET /v1/runs/:id | 查询当前用户可见的 Run 状态与结果，见[事件回执](http-events.md) |
-| POST /v1/runs | 首条消息，携带 Idempotency-Key。正文和附件格式与会话内提交相同，可选 ref 绑定模型 |
+| POST /v1/runs | 首条消息，携带 Idempotency-Key。附件仅接受 name 与 Base64 编码的 data，可选 ref 绑定模型 |
 | GET /v1/submission | 请求头携带 Idempotency-Key，首发省略 sessionId，续发用查询参数 sessionId。返回 id、sessionId 或 null |
-| POST /v1/sessions/:id/runs | 发送 `{"text":"计算 24 × 7"}`，可选 files 数组中每项包含 name 和 Base64 编码的 data，请求头 Idempotency-Key 为 UUID |
+| POST /v1/sessions/:id/runs | 发送 `{"text":"计算 24 × 7"}`，可选 files 数组可混合上传项（name 和 Base64 编码的 data）与同会话原件引用 `{"fileId":"<UUID>"}`，按数组顺序处理，拒绝重名、跨会话和输出文件引用，请求头 Idempotency-Key 为 UUID |
 | GET /v1/sessions/:id/files/:fileId | 下载该会话的原件、生成文件或指定版本 |
 | GET /v1/sessions/:id/files/:fileId/versions | 使用原始 HTML 输出文件 ID 查询版本，按创建顺序返回文件元数据 |
 | GET /v1/sessions/:id/files/:fileId/project-versions | 查询项目历史版本 |

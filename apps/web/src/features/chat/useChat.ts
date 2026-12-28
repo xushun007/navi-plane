@@ -112,7 +112,11 @@ export function useChat(
       clearTimeout(retry);
     };
   }, [running]);
-  async function send(text: string, files: File[] = [], continueFrom?: string) {
+  async function send(
+    text: string,
+    files: (File | { id: string; name: string })[] = [],
+    continueFrom?: string,
+  ) {
     if (sending.current || !available || pending || running || (!text.trim() && !files.length))
       return;
     const artifact = draft.reference?.artifact;
@@ -121,13 +125,25 @@ export function useChat(
     setError("");
     let key: string | undefined;
     try {
-      if (files.length > maxFiles || files.reduce((sum, f) => sum + f.size, 0) > totalLimit)
+      const selected = files.map((file) => {
+        if (file instanceof File) return file;
+        const info = runs
+          .flatMap((run) => run.files)
+          .find((item) => item.kind === "input" && item.id === file.id);
+        if (!info) throw new Error("历史附件不可用，请重新选择");
+        return { name: info.name, size: info.bytes, fileId: info.id };
+      });
+      if (new Set(selected.map((item) => item.name)).size !== selected.length)
+        throw new Error("附件名称重复，请移除同名文件");
+      if (files.length > maxFiles || selected.reduce((sum, f) => sum + f.size, 0) > totalLimit)
         throw new Error("每次最多 5 个附件，合计不超过 10 MB");
-      for (const file of files) {
+      for (const file of selected) {
         const invalid = fileError(file.name, file.size);
         if (invalid) throw new Error(invalid);
       }
-      const payload = await Promise.all(files.map(encode));
+      const payload = await Promise.all(
+        selected.map((item) => (item instanceof File ? encode(item) : { fileId: item.fileId })),
+      );
       const message = text.trim() || "请分析附件";
       key = await submissionKey(pendingId, choice, message, payload, continueFrom, artifact);
       const item = await api.send(id, choice, message, payload, key, continueFrom, artifact);
@@ -149,7 +165,10 @@ export function useChat(
       }
       if (!continueFrom) {
         runtime.thread.composer.setText(text);
-        for (const file of files) await runtime.thread.composer.addAttachment(file);
+        for (const file of files)
+          await runtime.thread.composer.addAttachment(
+            file instanceof File ? file : { ...file, content: [] },
+          );
       }
       if (e instanceof StaleVersion && key) {
         acknowledge(pendingId, key);
@@ -187,7 +206,8 @@ export function useChat(
       const text = message.content
         .flatMap((part) => (part.type === "text" ? [part.text] : []))
         .join("\n");
-      const files = message.attachments?.flatMap((item) => (item.file ? [item.file] : [])) ?? [];
+      const files =
+        message.attachments?.map((item) => item.file ?? { id: item.id, name: item.name }) ?? [];
       await send(text, files);
     },
     onCancel: async () => {

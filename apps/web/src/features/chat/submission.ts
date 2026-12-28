@@ -1,4 +1,4 @@
-import type { ArtifactRef, Upload } from "@navi/protocol/public";
+import type { ArtifactRef, SessionInput } from "@navi/protocol/public";
 import { z } from "zod";
 
 const pending = z.object({ key: z.uuid(), digest: z.string().length(64) });
@@ -20,7 +20,7 @@ export async function submissionKey(
   id: string,
   ref: string | null,
   text: string,
-  files: Upload[],
+  files: SessionInput[],
   continueFrom?: string,
   artifact?: ArtifactRef,
 ) {

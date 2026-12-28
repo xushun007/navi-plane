@@ -79,3 +79,19 @@ a.file:hover {
   background: #f0f4ff;
   color: #2257c8;
 }
+.session-input {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+.session-input button {
+  font-size: 13px;
+  color: #355cb8;
+  background: transparent;
+  padding: 6px;
+}
+.session-input button:disabled {
+  opacity: 0.5;
+}

@@ -2,8 +2,10 @@ import {
   type AttachmentAdapter,
   AttachmentPrimitive,
   ComposerPrimitive,
+  useAui,
+  useAuiState,
 } from "@assistant-ui/react";
-import { extensions, fileError, type Run, type Upload } from "@navi/protocol/public";
+import { extensions, type FileInfo, fileError, type Run, type Upload } from "@navi/protocol/public";
 import { Download, FileText, Paperclip, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { PreviewCard } from "../artifacts/PreviewCard";
@@ -84,7 +86,7 @@ export function PendingFiles() {
               <div>
                 <span>{attachment.name}</span>
                 <small role={error ? "alert" : undefined}>
-                  {error || size(attachment.file?.size ?? 0)}
+                  {error || (attachment.file ? size(attachment.file.size) : "历史附件")}
                 </small>
               </div>
               <AttachmentPrimitive.Remove aria-label={`移除 ${attachment.name}`}>
@@ -98,10 +100,57 @@ export function PendingFiles() {
   );
 }
 
+function SessionAttachment({ file, href }: { file: FileInfo; href: string }) {
+  const { id, name, bytes } = file;
+  const aui = useAui();
+  const disabled = useAuiState(
+    (s) =>
+      s.thread.isRunning ||
+      s.thread.isDisabled ||
+      s.thread.composer.attachments.some((item) => item.name === name),
+  );
+  return (
+    <div className="session-input">
+      {isSourceFile(name) ? (
+        <PreviewCard file={file} href={href} size={size(bytes)} />
+      ) : (
+        <a className="file" href={href} download={name} title={`下载 ${name}`}>
+          <FileText size={19} />
+          <div>
+            <span>{name}</span>
+            <small>附件 · {size(bytes)}</small>
+          </div>
+          <Download size={16} />
+        </a>
+      )}
+      <button
+        type="button"
+        disabled={disabled}
+        aria-label={`再次引用 ${name}`}
+        onClick={() => void aui.thread().composer().addAttachment({ id, name, content: [] })}
+      >
+        再次引用
+      </button>
+    </div>
+  );
+}
+
 export function Files({ run, kind }: { run: Run; kind: "input" | "output" }) {
   const files = run.files.filter((file) => file.kind === kind);
   if (!files.length) return null;
-  if (kind === "output" && run.artifact?.projectVersion)
+  if (kind === "input")
+    return (
+      <div className="files">
+        {files.map((file) => (
+          <SessionAttachment
+            key={file.id}
+            file={file}
+            href={`/v1/sessions/${run.sessionId}/files/${file.id}`}
+          />
+        ))}
+      </div>
+    );
+  if (run.artifact?.projectVersion)
     return <ProjectProposal run={run} files={files} reference={run.artifact} />;
   const document = webProject(files, run.sessionId);
   return (
@@ -131,9 +180,7 @@ export function Files({ run, kind }: { run: Run; kind: "input" | "output" }) {
             <FileText size={19} />
             <div>
               <span>{file.name}</span>
-              <small>
-                {kind === "output" ? "生成文件" : "附件"} · {size(file.bytes)}
-              </small>
+              <small>生成文件 · {size(file.bytes)}</small>
             </div>
             <Download size={16} />
           </a>

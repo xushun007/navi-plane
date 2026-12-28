@@ -136,7 +136,7 @@ export function Recovery({ run, onRecover }: { run: Run; onRecover: () => void }
           : interrupted
             ? "请先核对已执行的操作。点击将发送新消息“继续”。"
             : "仅填回原文，确认后再发送。"}
-        {hasFiles && "原附件需重新选择。"}
+        {hasFiles && "原附件需重新选择，可点击附件旁的“再次引用”。"}
         {run.steps.some((step) => step.tool === "save" && step.status === "success") &&
           !run.files.some((file) => file.kind === "output") &&
           "暂存的文件未发布。"}

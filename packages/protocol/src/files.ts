@@ -36,6 +36,8 @@ export const upload = z.object({
     .base64(),
 });
 export type Upload = z.infer<typeof upload>;
+const inputReference = z.strictObject({ fileId: z.uuid().toLowerCase() });
+export type SessionInput = Upload | z.infer<typeof inputReference>;
 export const uploads = z
   .array(upload)
   .max(maxFiles)
@@ -50,6 +52,10 @@ export const uploads = z
     }
     return total <= totalLimit;
   });
+export const sessionInputs = z
+  .array(z.union([upload.strict(), inputReference]))
+  .max(maxFiles)
+  .refine((items) => uploads.safeParse(items.filter((item) => "data" in item)).success);
 export const artifactRef = z.strictObject({
   fileId: z.uuid().toLowerCase(),
   baseId: z.uuid().toLowerCase(),

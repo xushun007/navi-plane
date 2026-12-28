@@ -1,12 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { legacyLimit, records } from "../workspace/work-file.ts";
+import { type GuestInput, legacyLimit, records } from "../workspace/work-file.ts";
 import type { Guest } from "./session.ts";
 import { captureCommand, decodeSnapshot, validateTree } from "./transfer.ts";
 
-export function restoreStream(
-  state: Parameters<typeof records>[0],
-  attachments: [string, string][],
-) {
+export function restoreStream(state: Parameters<typeof records>[0], attachments: GuestInput[]) {
   const chunks = records(state, attachments);
   return new ReadableStream<Uint8Array>({
     pull(controller) {

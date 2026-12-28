@@ -7,6 +7,7 @@ import {
   type Run,
   registryPage,
   run,
+  type SessionInput,
   type SteerInput,
   session,
   skillPreference,
@@ -15,7 +16,6 @@ import {
   steeringItem,
   submissionConflict,
   submissionReceipt,
-  type Upload,
 } from "@navi/protocol/public";
 
 export class StaleVersion extends Error {}
@@ -25,6 +25,7 @@ async function request(path: string, init?: RequestInit): Promise<unknown> {
   const response = await fetch(`/v1/${path}`, init);
   if (response.status === 409) {
     const body = submissionConflict.parse(await response.json());
+    if (body.code === "INVALID_INPUTS") throw new Error("请检查附件重名或总大小是否超过 10 MB");
     if (body.code === "WORKSPACE_ARCHIVED")
       throw new Error("未发送。工作区已归档，请在工作区面板恢复后再发送。");
     if (body.code === "SANDBOX_UNCONFIRMED")
@@ -112,7 +113,7 @@ export const api = {
     id: string,
     ref: string | null,
     text: string,
-    files: Upload[],
+    files: SessionInput[],
     key: string,
     continueFrom?: string,
     artifact?: ArtifactRef,
