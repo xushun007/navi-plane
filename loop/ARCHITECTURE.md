@@ -10,7 +10,7 @@
 
 Workspace 持有归属、状态和来源，Session 持有会话与检查点指针，Run 持有执行权，Sandbox 提供可回收的计算。控制面在数据库事务中绑定和校验，文件服务只处理版本内容。当前仍依赖会话命名空间和单写锁。跨会话复用、并行写入和跨存储迁移尚未开放。
 
-回归入口为 workspace-catalog、schema-migrations、cloud-git、workspace-io、sandbox-transfer 和浏览器 workspace 测试。真实云端验收还要检查实例释放、挂载恢复和保留未提交修改。
+回归入口为 workspace-catalog、schema-migrations、cloud-git、workspace-io、sandbox-transfer 和浏览器 workspace 测试。杭州 AgenticFS 命名卷已通过[真实云端验收](../docs/workspace.md#跨实例验收)，覆盖实例释放、重新挂载和未提交修改。
 
 ## 当前基线
 

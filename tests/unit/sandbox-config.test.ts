@@ -237,3 +237,50 @@ it("keeps cleanup independent of the model but fences credentials, endpoints and
     expect(other.resolveBound(request)).toBeUndefined();
   }
 });
+
+it("pins private named volumes separately from dynamic mounts and local storage", () => {
+  const env = { ...local, ...cloud, SANDBOX_AGENTICFS_VOLUME: "navi-test-fs" };
+  const configured = loadRegistry(env);
+  const target = configured.capabilities.target;
+  expect(target?.cloud?.storage).toBe("agenticfs");
+  expect(JSON.stringify(configured.capabilities)).not.toContain("navi-test-fs");
+  if (!target) throw Error("missing target");
+  expect(loadRegistry({ ...env, SANDBOX_AGENTICFS_VOLUME: "other" }).resolve(target)).toBeNull();
+  expect(loadRegistry({ ...env, SANDBOX_AGENTICFS_VOLUME: "" }).resolve(target)).toBeNull();
+  expect(() => parseSandbox({ ...fsEnv, SANDBOX_AGENTICFS_VOLUME: "both" })).toThrow(/AgenticFS/);
+  expect(() => parseSandbox({ ...env, SANDBOX_AGENTICFS_VOLUME: "../unsafe" })).toThrow(
+    /AgenticFS/,
+  );
+});
+
+it("binds a single private endpoint to the named volume without publishing the address", () => {
+  const env = {
+    ...local,
+    ...cloud,
+    SANDBOX_AGENTICFS_VOLUME: "navi-test-fs",
+    SANDBOX_AGENTICFS_ENDPOINT_IP: "10.1.2.3",
+  };
+  const registry = loadRegistry(env);
+  const target = registry.capabilities.target;
+  if (!target) throw Error("missing target");
+  expect(registry.resolve(target)?.cloud?.agenticFS).toEqual({
+    volume: "navi-test-fs",
+    endpointIp: "10.1.2.3",
+  });
+  expect(JSON.stringify(registry.capabilities)).not.toContain("10.1.2.3");
+  expect(
+    loadRegistry({ ...env, SANDBOX_AGENTICFS_ENDPOINT_IP: "10.1.2.4" }).resolve(target),
+  ).toBeNull();
+  for (const ip of [
+    "127.0.0.1",
+    "169.254.169.254",
+    "10.1.2.0/24",
+    "172.32.1.1",
+    "8.8.8.8",
+    "10.1.2.300",
+    "10.1.2.3,10.1.2.4",
+  ]) {
+    expect(() => parseSandbox({ ...env, SANDBOX_AGENTICFS_ENDPOINT_IP: ip })).toThrow(/AgenticFS/);
+  }
+  expect(() => parseSandbox({ ...env, SANDBOX_AGENTICFS_VOLUME: "" })).toThrow(/AgenticFS/);
+});
