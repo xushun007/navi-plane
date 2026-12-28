@@ -104,6 +104,8 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
           ),
         );
       }
+      if (req.url === "/mount-permit")
+        return res.writeHead(body.runtimeId === runtimeId ? 204 : 409).end();
       if (req.url === "/execute") {
         if (body.sandboxId && body.sandboxScope !== sandboxScope) return res.writeHead(403).end();
         ids.push(body.sandboxId);
@@ -122,6 +124,8 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
             .writeHead(rejection === "status" ? 429 : 503, { "Content-Type": "application/json" })
             .end(rejection === "bare" ? "" : JSON.stringify(receipt));
         }
+        if (body.target?.cloud?.storage)
+          res.write(`${JSON.stringify({ type: "mount.request", id: randomUUID() })}\n`);
         return res.end(
           JSON.stringify({ type: "sandbox", sandbox: info }) +
             "\n" +
@@ -455,11 +459,28 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         ...target,
         cloud: { allowInternet: false, storage: "agenticfs" },
       });
+      for (const reason of ["parse", "model", "cancel", "lost"]) {
+        const submitted = await store.submit(users[0], mounted.id, reason, randomUUID());
+        if (!submitted || typeof submitted === "string") throw Error("stuck before mount");
+        const lease = await store.claim(submitted.data.id);
+        if (!lease) throw Error("missing lease");
+        expect(await store.dispatch(lease, [node])).toBe(node);
+        if (reason === "cancel") await store.cancelRun(users[0], lease.id);
+        else if (reason === "lost") {
+          await sql`UPDATE runs SET lease_until=now()-interval '1 second' WHERE id=${lease.id}`;
+          await store.reconcile();
+        } else await store.finish(lease, "FAILED", reason);
+        expect(await store.authorizeMount(lease, runtimeId)).toBe(false);
+      }
       const first = await store.submit(users[0], mounted.id, "test", randomUUID());
       if (!first || typeof first === "string") throw Error("missing mounted session");
       const writer = await store.claim(first.data.id);
       if (!writer) throw Error("missing mount writer");
       expect(await store.dispatch(writer, [node])).toBe(node);
+      expect(await store.authorizeMount(writer, randomUUID())).toBe(false);
+      expect(await store.authorizeMount({ ...writer, fence: "0" }, runtimeId)).toBe(false);
+      expect(await store.authorizeMount(writer, runtimeId)).toBe(true);
+      expect(await store.authorizeMount(writer, runtimeId)).toBe(false);
       await store.cancelRun(users[0], writer.id);
       expect(await store.submit(users[0], mounted.id, "next", randomUUID())).toBe(
         "SANDBOX_UNCONFIRMED",

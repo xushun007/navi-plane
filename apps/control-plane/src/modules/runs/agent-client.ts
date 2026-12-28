@@ -4,12 +4,23 @@ import {
   dispatchHeader,
   dispatchRejection,
   type Execution,
+  mountPermit,
   rejectionStatus,
 } from "@navi/protocol/internal";
 import { bodyLimit } from "@navi/protocol/public";
 import type { NodeInfo } from "../../domain/scheduling.ts";
 import { headers } from "../scheduling/registry.ts";
 
+export async function sendPermit(node: NodeInfo, runId: string, id: string, signal: AbortSignal) {
+  const response = await fetch(`${node.endpoint}/mount-permit`, {
+    method: "POST",
+    headers,
+    redirect: "error",
+    body: JSON.stringify(mountPermit.parse({ runtimeId: node.runtimeId, runId, id })),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+  });
+  if (response.status !== 204) throw Error("Unconfirmed mount authorization");
+}
 // Never retry here. A missing, malformed or unrelated receipt leaves execution uncertain.
 export async function startExecution(node: NodeInfo, input: Execution, signal: AbortSignal) {
   const dispatchId = randomUUID();

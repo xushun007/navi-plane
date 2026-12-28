@@ -14,7 +14,7 @@ it("filters by model ref, rotates equal candidates, and drops failed probes", as
   );
   const target = { model: "fixture", ref: "a".repeat(64) };
   const first = {
-    executionProtocol: "workspace-v3-cloud",
+    executionProtocol: "workspace-v4-mount",
     runtimeId: randomUUID(),
     active: 0,
     capacity: 1,
@@ -50,7 +50,7 @@ it("deduplicates agent versions for selection while retaining all matching repli
   const agent = { id: "writer", name: "Writer", description: "", tools: [] };
   const version = { model: "fixture", ref: "f".repeat(64), agent };
   const nodes = ["one", "two"].map(() => ({
-    executionProtocol: "workspace-v3-cloud",
+    executionProtocol: "workspace-v4-mount",
     runtimeId: randomUUID(),
     active: 0,
     capacity: 1,
@@ -82,7 +82,7 @@ it.each([false, true])(
       target,
       active: 0,
       capacity: 1,
-      executionProtocol: "workspace-v3-cloud",
+      executionProtocol: "workspace-v4-mount",
       runtimeId: randomUUID(),
     }));
     const urls = ["http://plain", "http://sandbox"];

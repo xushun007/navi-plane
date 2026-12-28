@@ -21,6 +21,7 @@ export {
 export type { Lease } from "./infrastructure/postgres/guards.ts";
 export { versions } from "./infrastructure/postgres/html.ts";
 export {
+  authorizeMount,
   claim,
   dispatch,
   reconcile,

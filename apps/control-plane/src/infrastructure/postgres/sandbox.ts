@@ -25,7 +25,9 @@ export async function recordSandbox(lease: Lease, info: SandboxInfo) {
   return db.transaction(async (tx) => {
     const [row] = await tx.execute(sql`SELECT s.id,s.sandbox FROM sessions s
       JOIN (SELECT "sessionId" FROM runs WHERE ${owned(lease)} AND dispatched) r
-      ON s.id=r."sessionId" WHERE s.target->'cloud' IS NOT NULL AND ${free} FOR UPDATE OF s`);
+      ON s.id=r."sessionId" WHERE s.target->'cloud' IS NOT NULL AND ${free}
+      AND (s.target->'cloud'->>'storage' IS DISTINCT FROM 'agenticfs' OR s.sandbox_writer=${lease.id})
+      FOR UPDATE OF s`);
     if (!row) return false;
     const [owner] = await tx.execute(sql`SELECT ${clock} AS ms FROM runs WHERE ${writable(lease)}`);
     if (!owner) return false;

@@ -7,6 +7,7 @@ import {
   type Execution,
   execution,
   executionProtocol,
+  mountPermit,
   previewLookup,
   rejectionStatus,
   sandboxRequest,
@@ -23,6 +24,7 @@ import { registerSkillSource } from "./capabilities/github.ts";
 import { probeMcp } from "./capabilities/mcp.ts";
 import { decide } from "./execution/approvals.ts";
 import { installDrain } from "./execution/drain.ts";
+import { grantMount, guardedEvents } from "./execution/mount.ts";
 import { execute } from "./execution/runner.ts";
 import { SteeringInbox } from "./execution/steering.ts";
 import { checkCodex } from "./harness/codex/server.ts";
@@ -175,6 +177,12 @@ app.get("/traces/:id", async (req, reply) => {
     return reply.code(503).send();
   }
 });
+app.post("/mount-permit", async (req, reply) => {
+  const permit = mountPermit.parse(req.body);
+  if (permit.runtimeId !== runtimeId || !grantMount(permit.runId, permit.id))
+    return reply.code(409).send();
+  return reply.code(204).send();
+});
 const inboxes = new Map<string, SteeringInbox>();
 const decision = approvalDecision.extend({ runtimeId: z.uuid(), runId: z.uuid() });
 app.post("/approval", async (req, reply) => {
@@ -218,7 +226,7 @@ async function* events(input: Execution, controller: AbortController, inbox?: St
       },
       inbox,
     );
-    for await (const event of stream) {
+    for await (const event of guardedEvents(input, stream, controller.signal)) {
       trace?.record(event);
       if (event.type === "error") log.warn({ reason: event.reason }, "agent.failed");
       if (event.type === "step")

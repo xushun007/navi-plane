@@ -23,7 +23,7 @@ export async function dispatch(lease: Lease, nodes: NodeInfo[]) {
     // Reserve before exposing a reusable guest or a persistent mount to the agent.
     // Acquire Session before Run and before the global capacity lock.
     const [guest] =
-      await tx.execute(sql`SELECT s.id,s.sandbox->>'state' AS state,s.sandbox->>'sandboxScope' AS scope FROM sessions s
+      await tx.execute(sql`SELECT s.id,s.target->'cloud'->>'storage' AS storage,s.sandbox->>'state' AS state,s.sandbox->>'sandboxScope' AS scope FROM sessions s
       JOIN runs r ON r."sessionId"=s.id WHERE r.id=${lease.id}
       AND (s.sandbox->>'state' IN ('running','paused') OR s.target->'cloud'->>'storage'='agenticfs')
       FOR UPDATE OF s`);
@@ -58,12 +58,27 @@ export async function dispatch(lease: Lease, nodes: NodeInfo[]) {
       sql`UPDATE runs SET dispatched=true,"runtimeId"=${selected.runtimeId},sequence=sequence+1 WHERE ${writable(lease)} AND NOT dispatched RETURNING id`,
     );
     if (!rows.length) return;
-    if (guest) {
+    if (guest && guest.storage !== "agenticfs") {
       const [reserved] = await tx.execute(sql`UPDATE sessions SET sandbox_writer=${lease.id}
         WHERE id=${guest.id} AND sandbox_writer IS NULL RETURNING id`);
       if (!reserved) throw Error("Sandbox writer not released");
     }
     return selected;
+  });
+}
+// Lock Session before Run. Cancellation and expiry before this grant leave
+// no writer. After commit, even a lost permit response must preserve it.
+export async function authorizeMount(lease: Lease, runtimeId: string) {
+  return db.transaction(async (tx) => {
+    const [session] =
+      await tx.execute(sql`SELECT s.id FROM sessions s JOIN runs r ON r."sessionId"=s.id
+ WHERE r.id=${lease.id} AND s.target->'cloud'->>'storage'='agenticfs'
+ AND s.sandbox_writer IS NULL AND s.sandbox->'pending' IS NULL
+ AND (s.sandbox_until IS NULL OR s.sandbox_until<=clock_timestamp()) FOR UPDATE OF s`);
+    if (!session) return false;
+    const [row] = await tx.execute(sql`UPDATE sessions SET sandbox_writer=${lease.id}
+ WHERE id=${session.id} AND EXISTS(SELECT FROM runs WHERE ${writable(lease)} AND dispatched AND "runtimeId"=${runtimeId}) RETURNING id`);
+    return !!row;
   });
 }
 // Only a matching pre-execution receipt can end a dispatched Run without
