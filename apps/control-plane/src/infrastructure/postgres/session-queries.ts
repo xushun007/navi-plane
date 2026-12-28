@@ -1,5 +1,12 @@
 import type { Identity as Principal } from "@navi/protocol/public";
-import { run, session, submissionReceipt } from "@navi/protocol/public";
+import {
+  run,
+  session,
+  submissionReceipt,
+  type TaskScope,
+  type TaskSummary,
+  taskPage,
+} from "@navi/protocol/public";
 import { sql } from "drizzle-orm";
 import { db } from "./database.ts";
 import { visible, visibleRun } from "./guards.ts";
@@ -33,4 +40,29 @@ export async function receipt(actor: Principal, key: string, sessionId?: string)
   return row
     ? { data: submissionReceipt.parse(row), target: session.shape.target.parse(row.target) }
     : null;
+}
+
+// Keep the cross-session feed small. Details use the normal owner-checked Run route.
+export async function listTasks(
+  actor: Principal,
+  scope: TaskScope,
+  before?: Pick<TaskSummary, "started" | "id">,
+) {
+  const limit = 30;
+  const status =
+    scope === "all"
+      ? sql``
+      : scope === "active"
+        ? sql`AND r.status='RUNNING'`
+        : sql`AND r.status<>'RUNNING'`;
+  const cursor = before
+    ? sql`AND (r.started,r.id)<(${before.started}::double precision,${before.id}::uuid)`
+    : sql``;
+  const rows =
+    await db.execute(sql`SELECT r.id,r."sessionId",s.title,left(r.text,160) AS text,r.status,r.started,r.finished,
+   r.dispatched,r.sequence,jsonb_array_length(r.steps) AS steps
+   FROM sessions s JOIN runs r ON r."sessionId"=s.id
+   WHERE ${visible(actor)} ${status} ${cursor}
+   ORDER BY r.started DESC,r.id DESC LIMIT ${limit + 1}`);
+  return taskPage.parse({ items: rows.slice(0, limit), more: rows.length > limit });
 }

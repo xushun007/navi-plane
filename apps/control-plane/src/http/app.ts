@@ -9,6 +9,7 @@ import {
   projectDecision,
   sessionPrompt,
   steerInput,
+  taskScope,
   traceLink,
 } from "@navi/protocol/public";
 import Fastify from "fastify";
@@ -23,6 +24,7 @@ import {
   getRun,
   history,
   listSessions,
+  listTasks,
   projectVersions,
   receipt,
   recordDecision,
@@ -63,6 +65,20 @@ app.setErrorHandler((error, _req, reply) => {
 
 app.get("/v1/me", (req) => identity.parse(req.principal));
 app.get("/v1/sessions", (req) => listSessions(req.principal));
+const tasksQuery = z.strictObject({
+  scope: taskScope.default("all"),
+  before: z.coerce.number().nonnegative().optional(),
+  id: z.uuid().optional(),
+});
+app.get("/v1/tasks", (req, reply) => {
+  const { scope, before, id } = tasksQuery.parse(req.query);
+  if ((before === undefined) !== (id === undefined)) return reply.code(400).send();
+  return listTasks(
+    req.principal,
+    scope,
+    before !== undefined && id ? { started: before, id } : undefined,
+  );
+});
 registerCapabilities(app);
 app.get("/v1/runtimes", async () =>
   (await probe()).map((node, index) => ({

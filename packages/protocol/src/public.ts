@@ -489,3 +489,23 @@ const parallelTask = run
   });
 export const parallelPair = z.object({ key: z.uuid(), a: parallelTask, b: parallelTask });
 export type ParallelPair = z.infer<typeof parallelPair>;
+
+export const taskScope = z.enum(["all", "active", "history"]);
+export type TaskScope = z.infer<typeof taskScope>;
+export const taskSummary = run
+  .pick({
+    id: true,
+    sessionId: true,
+    text: true,
+    status: true,
+    started: true,
+    finished: true,
+    sequence: true,
+  })
+  .extend({
+    dispatched: z.boolean(),
+    steps: z.number().int().nonnegative(),
+    title: z.string(),
+  });
+export type TaskSummary = z.infer<typeof taskSummary>;
+export const taskPage = z.object({ items: taskSummary.array(), more: z.boolean() });
