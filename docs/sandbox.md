@@ -44,7 +44,7 @@ SANDBOX_ALLOW_INTERNET=false
 - 使用 [E2B TypeScript SDK](https://help.aliyun.com/zh/agent-sandbox/using-the-cloud-sandbox-via-the-sdk) 2.51.0（MIT）。`sandbox/e2b.ts` 处理厂商协议，`sandbox/session.ts` 管理执行连接，`sandbox/transfer.ts` 负责文件转换。每个 Agent Server 默认限制同时执行的沙箱连接为 3 个。该配置不限制所有会话保留的实例总数。
 - 模板需具备 python3、/usr/bin/python3、user 用户，并预留 /work 与 /input。工作区同步程序以 root 读取临时载荷并更新只读附件，降权后同步 /work。模型发出的命令由 user 执行。请使用可信模板，禁止预装密钥、挂载宿主目录或授予不必要的云角色。
 - 同一会话跨轮连接同一实例。重新连接时以最近确认的工作区为准，包括用户手动保存的内容。保留 /tmp 和项目内 .git、node_modules、.venv、__pycache__ 等临时目录，移除上轮过期的附件。临时数据、进程和可执行权限不保证在实例销毁重建后恢复。
-- /work 检查点仍限制 256 项、合计 2 MiB。只保存普通文件内容和目录结构，拒绝链接、设备和特殊文件。大仓库可在 /tmp 临时处理。单次命令输出超过 1 MiB 会中止，返回给模型的每路输出最多 8192 字符加截断提示。
+- /work 检查点限制 2048 项、合计 16 MiB、单文件 2 MiB。只保存普通文件内容和目录结构，拒绝链接、设备和特殊文件。大仓库可在 /tmp 临时处理。单次命令输出超过 1 MiB 会中止，返回给模型的每路输出最多 8192 字符加截断提示。
 - 取消任务会尝试停止当前命令，保留会话绑定。失败命令的 /work 修改不提交。后台进程、临时目录和外部操作无法通过检查点回滚。系统不自动重放命令，云服务异常不回退到本地执行。
 - 默认禁止公网入站并使用 [出网规则](https://help.aliyun.com/zh/agent-sandbox/network-access-control) 禁止 IPv4 出站。开启 SANDBOX_ALLOW_INTERNET 后允许公网出站，仍拒绝常见内网和链路本地网段。开放网络会使工作文件和附件存在外发风险。首版未提供逐命令审批和公共端口代理。
 

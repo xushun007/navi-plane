@@ -1,6 +1,47 @@
-# SDK 工作目录与会话快照
+# 云端工作区、SDK 工作目录与会话快照
 
 [文档导航](README.md) · [多实例续接](scheduling.md) · [资源回收](idle.md) · [备份](development.md#数据与备份)
+
+## 云端 Workspace
+
+已启用 Bash 的云端会话自动拥有一个工作区。在文件面板的「工作区管理」中查看容量、归档、恢复或绑定 Git。面板始终只读。管理独立工作区可直接使用 API，所有访问均按当前租户和用户隔离。
+
+| 请求 | 行为 |
+| --- | --- |
+| POST /v1/workspaces | 提供已注册云端目标的 ref 和可选 git，创建 active 工作区。需有可发现的目标，不启动沙箱 |
+| GET /v1/workspaces 或 GET /v1/workspaces/:id | 查询列表或元数据，计算节点和文件服务均可离线 |
+| POST /v1/workspaces/:id/sessions | 提交空对象绑定会话，重复提交返回同一会话 |
+| POST /v1/workspaces/:id/archive 或 /resume | 提交空对象归档或恢复，不删除数据，不自动启停沙箱 |
+| POST /v1/workspaces/:id/git | 绑定下方对象，首次确认后不可更换 |
+| GET /v1/sessions/:id/workspace | 按会话读取文件列表和版本，云端额外返回 workspace |
+
+运行中、终端占用或写入结果待确认时，变更返回 409。归档后可以查看和下载文件，发起新 Run 返回 WORKSPACE_ARCHIVED。归档不终止已启动的后台服务。需要立即停止计算时请另行使用沙箱管理。默认空闲 30 分钟休眠，连续未使用 2 小时释放。工作区恢复不会重放命令。
+
+### 云端 Git
+
+仅对配置 AgenticFS 且允许访问 github.com 的云端 Bash 目标开放。模板需要 Git、/bin/sh 和 mktemp。绑定时填写公开 GitHub 仓库的 HTTPS 地址、新建的本地分支名和真实的 40 位小写提交 SHA。示例中的 SHA 仅用于说明格式。
+
+```json
+{
+  "repo": "https://github.com/example/project",
+  "branch": "feature/review",
+  "baseCommit": "0123456789abcdef0123456789abcdef01234567"
+}
+```
+
+绑定只记录配置。下次云端 Bash 首次连接时按固定提交浅取，在 /mnt/data/.navi-git 保存元数据，创建 /mnt/data/repo 工作树。每次仓库命令需切换到该目录。重新连接时校验仓库、分支和基线，保留后续提交与未提交修改。现有目录不匹配或部分初始化时会阻止命令，请先检查挂载和目录，避免删除未保存内容。私有凭据、自动推送和自动构建不在此流程内。
+
+文件面板、容量计数和历史恢复仅覆盖 /work。Git 目录需要单独备份并通过原 AgenticFS 挂载访问。不要把工作区归档或 /work 恢复视为 Git 备份。
+
+### 独立文件服务
+
+默认通过可用 Agent Server 访问共享卷。需要计算节点下线后仍能浏览文件时，设置至少 24 个字符的独立随机密钥 NAVI_WORKSPACE_TOKEN，在同一 Compose 项目中运行以下命令。
+
+```sh
+docker compose -f compose.yaml -f compose.workspace.yaml up -d --build
+```
+
+该服务仅在内部网络开放，使用与 Agent Server 相同的文件所有者和 sdkdata 卷。自行部署时使用 node --import tsx apps/agent-server/src/workspace/main.ts，指定 NAVI_DATA_DIR 为实际共享的 sessions 目录，默认端口 4316。在控制面设置 NAVI_WORKSPACE_URL 指向服务根地址，双方配置相同的 NAVI_WORKSPACE_TOKEN。服务故障时文件请求返回 503，不回退到其他节点。升级时先排空旧进程并备份数据库与卷，再同步升级控制面、执行节点和 Web。迁移 007 保留现有目录。旧执行协议无法读取扩容后的检查点。
 
 ## 会话工作区
 
@@ -8,7 +49,7 @@
 
 - 文件和源码始终只读。打开文件可查看语法高亮或下载原始字节。要修改文件，在对话中说明 /work 下的相对路径和修改要求。Agent 生成新检查点后，工作区会更新。云沙箱可另行打开[终端](sandbox.md#直接查看云端文件)执行命令并保存 /work。二进制文件仅支持下载。
 - 预览使用当前快照。Markdown 直接渲染，HTML 先展示静态内容，运行脚本或 React 组件需要确认。HTML 可引用同目录 CSS 和 JS，TSX、JSX 可静态导入同目录模块、样式以及内置 React 依赖。跨目录、动态导入和外部依赖暂不支持。预览不会把项目提交到在线编译服务。
-- 目录和文件共用沙箱现有的 256 项、2 MiB 内容容量。工作区不展示 SDK 主目录、凭据、执行记录或宿主机目录。
+- 目录和文件合计最多 2048 项、总量 16 MiB、单文件 2 MiB。工作区不展示 SDK 主目录、凭据、执行记录或宿主机目录。
 
 ### 接口与版本
 
