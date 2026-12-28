@@ -71,11 +71,10 @@ export function registerWorkspace(app: FastifyInstance) {
           ...result,
           running: state.running,
           workspace: state.workspace,
-          volumeState: "live",
         };
       if (result === "overflow") return reply.code(413).send();
       const saved =
-        result === "offline" && state.ref.workCheckpoint
+        (result === "offline" || result === "unavailable") && state.ref.workCheckpoint
           ? await access({ ...state.ref, action: "list" })
           : undefined;
       if (saved !== undefined && (typeof saved === "number" || saved.action !== "list"))

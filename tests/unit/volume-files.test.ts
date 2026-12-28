@@ -61,3 +61,35 @@ it("publishes imports without following links, leaking temp files or overwriting
     await rm(root, { recursive: true, force: true });
   }
 });
+
+it("roots detached reads at the selected session and rejects writable mounts and linked roots", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "volume-read-"));
+  const folder = "1".repeat(32);
+  const { mountedReader } = await import("../../apps/agent-server/src/workspace/mounted.ts");
+  const source = mountedReader("file.txt");
+  // Stand in for a read-only filesystem only in this local Python fixture.
+  function read(session: string, readonly: boolean) {
+    const script = readonly
+      ? source.replace("os.fstatvfs(base).f_flag & os.ST_RDONLY", "True")
+      : source;
+    return volumeReply.parse(
+      JSON.parse(
+        execFileSync("python3", ["-I", "-S", "-", parent, session], {
+          input: script,
+          encoding: "utf8",
+          stdio: ["pipe", "pipe", "pipe"],
+        }),
+      ),
+    );
+  }
+  try {
+    await mkdir(join(parent, folder));
+    await writeFile(join(parent, folder, "file.txt"), "ok");
+    await symlink(folder, join(parent, "2".repeat(32)));
+    expect(() => read(folder, false)).toThrow();
+    expect(read(folder, true)).toMatchObject({ state: "file", content: "b2s=" });
+    expect(() => read("2".repeat(32), true)).toThrow();
+  } finally {
+    await rm(parent, { recursive: true, force: true });
+  }
+});

@@ -3,7 +3,7 @@ import { volumeImportResult, volumeReply } from "@navi/protocol/internal";
 import { type Artifact, workRead } from "@navi/protocol/public";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { candidatesFor, headers } from "../modules/scheduling/registry.ts";
+import { addresses, candidatesFor, headers } from "../modules/scheduling/registry.ts";
 import {
   abandonSandbox,
   deferInspection,
@@ -12,6 +12,21 @@ import {
   updateTerminal,
 } from "../storage.ts";
 import { sendDownload } from "./download.ts";
+
+// A dedicated reader may be in the storage VPC, separate from checkpoint storage.
+function volumeEndpoint() {
+  const url = process.env.NAVI_VOLUME_URL;
+  if (!url) return;
+  const endpoints = addresses(url);
+  const token = process.env.NAVI_WORKSPACE_TOKEN;
+  if (endpoints.length !== 1 || !token || token.trim().length < 24)
+    throw Error("Invalid volume reader configuration");
+  return {
+    endpoint: endpoints[0],
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+  };
+}
+const reader = volumeEndpoint();
 
 export function registerVolume(app: FastifyInstance) {
   app.get("/v1/sessions/:id/workspace/volume", async (req, reply) => {
@@ -44,13 +59,19 @@ export async function readVolume(
 ) {
   const row = await readSandbox(principal, sessionId);
   if (row?.target.cloud?.storage !== "agenticfs") return "missing" as const;
-  if (row.saved?.state !== "running" || !row.saved.sandboxScope) return "offline" as const;
+  if (!row.saved?.sandboxScope) return "offline" as const;
   const { id, sandboxScope } = row.saved;
-  const nodes = await candidatesFor(row.target, sandboxScope);
+  const running = row.saved.state === "running";
+  if (!running && !reader) return "offline" as const;
+  // Never probe or reconnect compute for a paused or released binding.
+  const live = running ? await candidatesFor(row.target, sandboxScope) : [];
+  const nodes = live.map(({ endpoint }) => ({ endpoint, headers, mounted: false }));
+  if (reader) nodes.push({ ...reader, mounted: true });
   for (const node of nodes) {
+    const { mounted } = node;
     const result = await fetch(`${node.endpoint}/volume`, {
       method: "POST",
-      headers,
+      headers: node.headers,
       redirect: "error",
       signal: AbortSignal.timeout(29000),
       body: JSON.stringify({ sessionId, id, sandboxScope, target: row.target, path: file?.path }),
@@ -67,9 +88,16 @@ export async function readVolume(
     if (result.state === "overflow") return "overflow" as const;
     if (result.state === "missing") return "missing" as const;
     if (!("revision" in result)) continue;
-    const version = createHash("sha256").update(`${id}:${result.revision}`).digest("hex");
+    const key = mounted ? `mount:${sessionId}:${row.target.ref}` : id;
+    const version = createHash("sha256").update(`${key}:${result.revision}`).digest("hex");
     if (result.state === "list" && !file)
-      return { version, entries: result.entries, running: row.busy, skipped: result.skipped };
+      return {
+        version,
+        entries: result.entries,
+        running: row.busy,
+        skipped: result.skipped,
+        volumeState: mounted ? ("mounted" as const) : ("live" as const),
+      };
     if (result.state === "file" && file) {
       if (file.version !== version) return "stale" as const;
       return Buffer.from(result.content, "base64");

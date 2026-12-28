@@ -41,13 +41,33 @@
 | 存储方式 | 写入与恢复 | 沙箱不可用时 |
 | --- | --- | --- |
 | 快照 | 成功的 Bash 命令生成检查点，可按轮次恢复 | 可浏览已保存的快照 |
-| 持久卷（`workRoot=volume`） | 挂载到 `/work`，写入立即生效，重建后重新挂载 | 显示手动保存的离线副本，若没有副本则提示唤醒或启动实例 |
+| 持久卷（`workRoot=volume`） | 挂载到 `/work`，写入立即生效，重建后重新挂载 | 优先使用独立只读挂载，再尝试手动保存的副本。两者均不可用时单独展示最近一次交付 |
 
 持久卷模式中，失败或取消不会撤销已写入的文件。不要自动重放命令。终端「保存离线副本」只采集普通文件，忽略 Git 元数据和依赖缓存。副本受检查点大小限制，不用于恢复挂载目录。关闭终端不会自动复制文件。需要回退项目时先检查 Git 状态和未提交修改。平台拒绝对持久卷执行整轮快照恢复。
 
-文件面板只读，浏览不会启动或唤醒实例。`volumeState` 可为 `live`、`snapshot`、`offline` 或 `unavailable`。实时读取需要保有沙箱连接的执行节点。实例释放或节点重启后先通过云端 Bash 重新连接。目录版本绑定实例和目录元数据。每次读取扫描目录，跳过 Git 元数据、缓存、链接、特殊文件及超过 2 MiB 的单个文件。列表上限 100000 项。存储配额另由卷管理。
+文件面板只读，浏览不会启动或唤醒实例。`volumeState` 可为 `live`、`mounted`、`snapshot`、`offline` 或 `unavailable`。运行中的实例优先走已连接的执行节点。实例休眠或释放时，控制面只访问已配置的独立读卷服务和已有离线副本。目录版本绑定读取来源和目录元数据，切换来源时需刷新。每次读取扫描目录，跳过 Git 元数据、缓存、链接、特殊文件及超过 2 MiB 的单个文件。列表上限 100000 项。存储配额另由卷管理。
 
 旧会话沿用原指纹和原挂载点，不迁移数据。只有旧双目录会话保留「工作文件」和「持久卷」两个入口及 `/workspace/volume` 读取路径。旧 Git worktree 继续使用 `/mnt/data/repo`，以保留绝对路径引用。
+
+### 独立浏览 AgenticFS
+
+[阿里云 AgenticFS 使用限制](https://help.aliyun.com/zh/nas/product-overview/limits/)说明 Linux 计算节点可通过 NFS v3 挂载 AgenticSpace 接入点。可复用能访问该接入点的 ECS。macOS 无法直接挂载。沙箱 API Key 或 Volume 名称本身不提供操作系统文件访问。
+
+1. 在存储网络可达的 Linux 节点上，将与沙箱相同的 AgenticSpace 接入点及相同的目录前缀只读挂载到专用目录。使用存储侧只读授权，确保服务进程可读取会话目录。该目录下应直接包含去掉连字符的会话 UUID 子目录。使用 `findmnt -T /mnt/navi-reader` 核对实际来源及 ro 标志。不要将其他租户的任意目录绑定为会话根。
+2. 运行项目现有 Workspace 服务，需要 Node、项目依赖和 `/usr/bin/python3`。在服务环境配置以下变量。独立读卷时不设 `NAVI_DATA_DIR`。使用内部端口，不公开给浏览器。
+
+```dotenv
+NAVI_AGENTICFS_ROOT=/mnt/navi-reader
+NAVI_AGENTICFS_SCOPE=<受信任执行节点的 sandboxScope>
+NAVI_AGENTICFS_TARGETS=<指向此卷的目标 ref，多个用逗号分隔>
+NAVI_WORKSPACE_TOKEN=<独立随机服务凭证，至少 24 个字符>
+HOST=127.0.0.1
+NAVI_WORKSPACE_PORT=4316
+```
+
+3. 从受保护的 Agent Server `/capabilities` 获取 sandboxScope，核对会话目标 ref 与该节点的卷配置。作用域或目标不符时服务拒绝读取。启动 `node --import tsx apps/agent-server/src/workspace/main.ts`。上例绑定回环地址，适合同机控制面或受保护的转发。跨主机部署请通过私网和受保护的 HTTPS 反向代理访问。
+4. 在控制面设置 `NAVI_VOLUME_URL` 为上述服务的根地址，并设置相同的 `NAVI_WORKSPACE_TOKEN`。保留检查点服务原有的 `NAVI_WORKSPACE_URL`。重启配置变更的服务。节点不需要沙箱或模型密钥。
+5. 验收时选择已休眠或已释放的会话。检查工作区响应为 `volumeState=mounted`，核对目录、源码、下载及沙箱状态。服务拒绝可写挂载，浏览时不会发起实例创建或唤醒请求。无法读取时，最近一次交付仅展示已发布产物，不能据此判断卷中是否存在其他文件。
 
 ### 云端 Git
 

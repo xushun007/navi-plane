@@ -211,3 +211,23 @@
   gap: 8px;
   color: #52627c;
 }
+
+.work-published {
+  width: min(100%, 540px);
+  max-height: 100%;
+  overflow: auto;
+  text-align: left;
+  padding: 8px;
+}
+.work-published p {
+  margin: 4px 0 16px;
+  font-size: 13px;
+}
+.work-empty:has(.work-published) {
+  flex-direction: column;
+  justify-content: flex-start;
+  overflow: auto;
+}
+.work-empty:has(.work-published) > svg {
+  display: none;
+}

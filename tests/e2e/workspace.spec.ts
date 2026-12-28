@@ -366,3 +366,64 @@ test("shows one /work root for mounted targets and identifies offline copies", a
   await expect(page.getByText(/手动保存的只读副本/)).toBeVisible();
   await expect(page.locator(".work-editor .cm-content")).toHaveCount(0);
 });
+
+test("browses a mounted volume without compute and distinguishes published files after disconnect", async ({
+  page,
+}) => {
+  const info = {
+    id: crypto.randomUUID(),
+    status: "active" as const,
+    storage: "agenticfs" as const,
+    workRoot: "volume" as const,
+    gitEligible: false,
+  };
+  await workspace(page, false, info);
+  let online = true;
+  await page.route("**/workspace", (route) =>
+    route.fulfill({
+      json: {
+        workspace: info,
+        volumeState: online ? "mounted" : "offline",
+        version: (online ? "c" : "e").repeat(64),
+        running: false,
+        entries: online ? [{ path: "saved.md", kind: "file", bytes: 5, text: true }] : [],
+      },
+    }),
+  );
+  await page.route("**/workspace/file?*", (route) => route.fulfill({ body: "hello" }));
+  await page.route("**/v1/sessions/*/runs", (route) =>
+    route.fulfill({
+      json: [
+        {
+          id: crypto.randomUUID(),
+          sessionId: new URL(route.request().url()).pathname.split("/")[3],
+          started: 1,
+          finished: 2,
+          status: "SUCCEEDED",
+          text: "task",
+          answer: "ok",
+          sequence: 1,
+          files: [
+            {
+              id: crypto.randomUUID(),
+              name: "output.md",
+              kind: "output",
+              bytes: 4,
+              sha256: "c".repeat(64),
+            },
+          ],
+        },
+      ],
+    }),
+  );
+  const refresh = page.getByRole("button", { name: "刷新工作区" });
+  await refresh.click();
+  await page.getByText("saved.md", { exact: true }).click();
+  await expect(page.locator(".work-editor .cm-content")).toHaveText("hello");
+  await expect(page.getByText(/只读浏览 AgenticFS/)).toBeVisible();
+  await expect(page.getByText("从本会话导入产物")).toHaveCount(0);
+  online = false;
+  await refresh.click();
+  await expect(page.getByRole("region", { name: "最近一次交付" })).toContainText("output.md");
+  await expect(page.locator(".work-editor .cm-content")).toHaveCount(0);
+});

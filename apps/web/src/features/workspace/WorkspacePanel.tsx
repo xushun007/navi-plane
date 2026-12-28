@@ -5,6 +5,7 @@ import { ArtifactPanel, type PanelProps } from "../artifacts/ArtifactPanel";
 import { FileTree } from "./FileTree";
 import { explain, workspaceFiles } from "./files";
 import { ImportArtifact } from "./ImportArtifact";
+import { PublishedFiles } from "./PublishedFiles";
 import { WorkspaceCode } from "./WorkspaceCode";
 import { WorkspaceDetails } from "./WorkspaceDetails";
 import { canPreview, WorkspacePreview } from "./WorkspacePreview";
@@ -38,6 +39,7 @@ export default function WorkspacePanel({ id, revision, ...panel }: Props) {
   const layout = useRef<HTMLDivElement>(null);
   const generation = useRef(0);
   const direct = list?.workspace?.workRoot === "volume";
+  const mounted = list?.volumeState === "mounted";
   const version = list?.version;
   const entry = list?.entries.find((e) => e.path === path);
   const file = loaded && loaded.path === path && loaded.version === version ? loaded : undefined;
@@ -52,6 +54,15 @@ export default function WorkspacePanel({ id, revision, ...panel }: Props) {
     fail("");
     try {
       const next = await api.list();
+      if (
+        key === generation.current &&
+        (next.volumeState === "offline" || next.volumeState === "unavailable")
+      ) {
+        setLoaded(undefined);
+        select("");
+        view("source");
+        showTree(true);
+      }
       if (key === generation.current)
         setList((prev) =>
           prev?.version === next.version && prev.volumeState === next.volumeState
@@ -155,13 +166,18 @@ export default function WorkspacePanel({ id, revision, ...panel }: Props) {
           <small>{volume ? "/mnt/data · 实时读取" : "/work · 已保存的检查点"}</small>
         </div>
       )}
-      {direct && list?.volumeState !== "live" && (
+      {mounted && (
+        <div className="artifact-hint" role="status">
+          正在通过独立挂载只读浏览 AgenticFS。
+        </div>
+      )}
+      {direct && !mounted && list?.volumeState !== "live" && (
         <div className="artifact-hint" role="status">
           {list?.volumeState === "snapshot"
             ? "沙箱已离线。当前显示手动保存的只读副本，可能不是最新内容。"
             : list?.volumeState === "unavailable"
-              ? "工作区连接不可用。请检查挂载或通过云端 Bash 重新连接，再刷新。"
-              : "沙箱未运行。请唤醒沙箱或执行云端 Bash，再刷新查看工作文件。"}
+              ? "无法连接持久卷，请检查只读挂载后刷新。"
+              : "沙箱已离线，当前没有独立的只读挂载或离线副本。"}
         </div>
       )}
       {!!list?.skipped && (
@@ -276,31 +292,40 @@ export default function WorkspacePanel({ id, revision, ...panel }: Props) {
           ) : (
             <div className="work-empty">
               <FolderOpen size={26} />
-              {!list
-                ? error
-                  ? "目录不可用"
-                  : "正在读取目录…"
-                : !path
-                  ? direct && list.volumeState !== "live" && list.volumeState !== "snapshot"
-                    ? "暂时无法浏览 /work"
-                    : list.entries.length
-                      ? "选择文件查看内容"
-                      : volume
-                        ? "持久卷没有可显示的文件。"
-                        : direct
-                          ? "工作区为空。保存到 /work 的文件会直接保留。"
-                          : list.workspace?.storage === "agenticfs"
-                            ? "尚无工作文件。切换到「持久卷」查看 Git 项目。"
-                            : list.workspace
-                              ? "工作区为空。此会话未配置持久卷，请将工作文件保存到 /work。"
-                              : "工作区为空。可导入历史产物，或让 Agent 将源码写入 /work。"
-                  : !entry
-                    ? "文件已移除"
-                    : !entry.text
-                      ? "二进制文件，请下载后查看。"
-                      : error
-                        ? "读取失败"
-                        : "正在读取文件…"}
+              {!list ? (
+                error ? (
+                  "目录不可用"
+                ) : (
+                  "正在读取目录…"
+                )
+              ) : !path ? (
+                direct &&
+                !mounted &&
+                list.volumeState !== "live" &&
+                list.volumeState !== "snapshot" ? (
+                  <PublishedFiles id={id} key={revision} />
+                ) : list.entries.length ? (
+                  "选择文件查看内容"
+                ) : volume ? (
+                  "持久卷没有可显示的文件。"
+                ) : direct ? (
+                  "工作区为空。保存到 /work 的文件会直接保留。"
+                ) : list.workspace?.storage === "agenticfs" ? (
+                  "尚无工作文件。切换到「持久卷」查看 Git 项目。"
+                ) : list.workspace ? (
+                  "工作区为空。此会话未配置持久卷，请将工作文件保存到 /work。"
+                ) : (
+                  "工作区为空。可导入历史产物，或让 Agent 将源码写入 /work。"
+                )
+              ) : !entry ? (
+                "文件已移除"
+              ) : !entry.text ? (
+                "二进制文件，请下载后查看。"
+              ) : error ? (
+                "读取失败"
+              ) : (
+                "正在读取文件…"
+              )}
             </div>
           )}
         </div>

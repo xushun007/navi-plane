@@ -60,9 +60,13 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
     let noNode = false;
     let disconnect = false;
     let wrongState = false;
+    const readerToken = randomUUID();
+    const reads: string[] = [];
     const server = createServer(async (req, res) => {
-      if (req.headers.authorization !== `Bearer ${token}`) return res.writeHead(403).end();
-      if (noNode) return res.writeHead(503).end();
+      const reader = req.headers.authorization === `Bearer ${readerToken}` && req.url === "/volume";
+      if (!reader && req.headers.authorization !== `Bearer ${token}`)
+        return res.writeHead(403).end();
+      if (noNode && !reader) return res.writeHead(503).end();
       if (req.url === "/capabilities")
         return res.end(
           JSON.stringify({
@@ -83,6 +87,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       }
       if (req.url === "/volume") {
         const lookup = volumeLookup.parse(body);
+        if (reader) reads.push(lookup.sessionId);
         if (lookup.id !== info.id || lookup.sandboxScope !== sandboxScope)
           return res.writeHead(403).end();
         const revision = "b".repeat(64);
@@ -172,6 +177,8 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
     await once(server, "listening");
     const address = server.address();
     if (!address || typeof address === "string") throw Error("No test server");
+    vi.stubEnv("NAVI_VOLUME_URL", `http://127.0.0.1:${address.port}`);
+    vi.stubEnv("NAVI_WORKSPACE_TOKEN", readerToken);
     vi.stubEnv("DATABASE_URL", database);
     vi.stubEnv("NAVI_USERS", JSON.stringify(users));
     vi.stubEnv("AGENT_TOKEN", token);
@@ -488,6 +495,22 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         "hi",
       );
       expect((await volume(0, `?path=notes.txt&version=${"a".repeat(64)}`)).statusCode).toBe(409);
+      const beforeReads = actions.length;
+      noNode = true;
+      for (const status of ["paused", "released"]) {
+        await sql`UPDATE sessions SET sandbox=jsonb_set(sandbox,'{state}',to_jsonb(${status}::text)) WHERE id=${live.id}`;
+        for (const i of [1, 2]) expect((await volume(i)).statusCode).toBe(404);
+        const offline = (await volume(0)).json();
+        expect(offline.volumeState).toBe("mounted");
+        expect(offline.version).not.toBe(listing.json().version);
+        expect(
+          (await volume(0, `?path=notes.txt&version=${listing.json().version}`)).statusCode,
+        ).toBe(409);
+        expect((await volume(0, `?path=notes.txt&version=${offline.version}`)).body).toBe("hi");
+        expect((await readSandbox(users[0], live.id))?.saved?.state).toBe(status);
+      }
+      expect(reads).toEqual(Array(6).fill(live.id));
+      expect(actions).toHaveLength(beforeReads);
     } finally {
       unblock();
       other.close();

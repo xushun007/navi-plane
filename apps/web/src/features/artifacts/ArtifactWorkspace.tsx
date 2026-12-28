@@ -87,38 +87,36 @@ export function ArtifactWorkspace({ children }: { children: ReactNode }) {
   }
 
   return (
-    <>
-      <Panel.Provider
-        value={{
-          changes: (url, path) => {
-            close();
-            compare({ url, path });
-          },
-          visible: !!(comparison || document || workspace || live) && !minimized,
-          live,
-          requestedPort,
-          preview: (id, port) => {
-            if (live === id) minimize(false);
-            else if (close()) preview(id);
-            if (port) requestPort({ port });
-          },
-          collapse: () => minimize(true),
-          lastBash,
-          syncBash,
-          workspace,
-          sync,
-          browse: (id) => {
-            if (workspace === id) minimize(false);
-            else if (close()) browse(id);
-          },
-          minimized: minimized ? (comparison ? "工作区变更" : document?.file.name) : undefined,
-          open,
-          close,
-          restore: () => minimize(false),
-        }}
-      >
-        <Selection.Provider value={selection}>{children}</Selection.Provider>
-      </Panel.Provider>
+    <Panel.Provider
+      value={{
+        changes: (url, path) => {
+          close();
+          compare({ url, path });
+        },
+        visible: !!(comparison || document || workspace || live) && !minimized,
+        live,
+        requestedPort,
+        preview: (id, port) => {
+          if (live === id) minimize(false);
+          else if (close()) preview(id);
+          if (port) requestPort({ port });
+        },
+        collapse: () => minimize(true),
+        lastBash,
+        syncBash,
+        workspace,
+        sync,
+        browse: (id) => {
+          if (workspace === id) minimize(false);
+          else if (close()) browse(id);
+        },
+        minimized: minimized ? (comparison ? "工作区变更" : document?.file.name) : undefined,
+        open,
+        close,
+        restore: () => minimize(false),
+      }}
+    >
+      <Selection.Provider value={selection}>{children}</Selection.Provider>
       {comparison ? (
         <Suspense fallback={<div role="status">正在加载变更…</div>}>
           <ChangesPanel
@@ -173,6 +171,6 @@ export function ArtifactWorkspace({ children }: { children: ReactNode }) {
           />
         )
       )}
-    </>
+    </Panel.Provider>
   );
 }
