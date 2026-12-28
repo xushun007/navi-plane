@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="284" viewBox="0 0 1200 284" role="img" aria-labelledby="title desc">
+  <title id="title">Navi Plane</title>
+  <desc id="desc">A folded paper plane follows a route through three checkpoints on a midnight blue navigation chart.</desc>
+  <defs>
+    <linearGradient id="sky" x2="1" y2=".35">
+      <stop stop-color="#0b142b"/>
+      <stop offset=".55" stop-color="#132c54"/>
+      <stop offset="1" stop-color="#105365"/>
+    </linearGradient>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M40 0H0V40" stroke="#97e7ff" stroke-opacity=".13" fill="none"/>
+      <circle r="1.5" fill="#b9faff" opacity=".45"/>
+    </pattern>
+    <linearGradient id="trail">
+      <stop stop-color="#73adff" stop-opacity="0"/>
+      <stop offset=".45" stop-color="#73adff"/>
+      <stop offset="1" stop-color="#6cffe0"/>
+    </linearGradient>
+    <g id="point">
+      <circle r="15" fill="#63ecda" fill-opacity=".12" stroke="#7ffde1" stroke-opacity=".4"/>
+      <circle r="6" fill="#102f4b" stroke="#8affe0" stroke-width="3"/>
+    </g>
+    <clipPath id="frame"><rect width="1200" height="284" rx="22"/></clipPath>
+  </defs>
+  <g clip-path="url(#frame)">
+    <rect width="1200" height="284" fill="url(#sky)"/>
+    <rect width="1200" height="284" fill="url(#grid)"/>
+    <g fill="none" stroke="#88e7ff" stroke-opacity=".2">
+      <circle cx="991" cy="136" r="114"/>
+      <circle cx="991" cy="136" r="160" stroke-dasharray="2 10" stroke-width="5"/>
+      <circle cx="991" cy="136" r="203"/>
+      <circle cx="991" cy="136" r="285"/>
+      <path d="M991 0V284M727 136H1200M830 297L1137-10"/>
+    </g>
+    <path d="M345 282C452 282 477 152 564 152S652 215 731 215S812 111 899 111Q932 111 967 144" stroke="url(#trail)" stroke-width="3" fill="none" stroke-dasharray="7 8" stroke-linecap="round"/>
+    <use href="#point" x="564" y="152"/>
+    <use href="#point" x="731" y="215"/>
+    <use href="#point" x="899" y="111"/>
+    <g transform="translate(930 53)">
+      <path fill="#f0fffe" d="M0 71L164 0 57 88Z"/>
+      <path fill="#4e9adf" d="M57 88L164 0 75 100 62 151Z"/>
+      <path fill="#246797" d="M62 151L75 100 98 113Z"/>
+      <path fill="#7ffbe0" d="M75 100L164 0 134 139Z"/>
+    </g>
+    <g font-family="Arial, Helvetica, sans-serif">
+      <text x="68" y="151" fill="#f5faff" font-weight="700" font-size="89" letter-spacing="-4">Navi Plane</text>
+      <text x="74" y="200" fill="#8ef4e2" font-weight="600" font-size="20" letter-spacing="4">AI AGENT PLATFORM</text>
+    </g>
+  </g>
+</svg>
