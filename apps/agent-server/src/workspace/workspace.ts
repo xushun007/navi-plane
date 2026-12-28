@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import type { Execution, WorkspaceRequest } from "@navi/protocol/internal";
 import { session } from "@navi/protocol/public";
 import type { z } from "zod";
-import { maxSnapshotBytes, shellState } from "./work-file.ts";
+import { decodeState, encodeState, maxSnapshotBytes, type shellState } from "./work-file.ts";
 
 export class WorkspaceError extends Error {
   constructor() {
@@ -102,17 +102,20 @@ async function readState(path: string, device: number, signal?: AbortSignal) {
     if (actual.ino !== entry.ino || actual.dev !== device || actual.nlink !== 1)
       throw new WorkspaceError();
     const bytes = await handle.readFile({ signal });
-    const state = shellState.parse(
-      JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)),
-    );
+    const state = decodeState(bytes);
     return { bytes, state };
   } finally {
     await handle.close();
   }
 }
 
-async function saveCheckpoint(drafts: string, device: number, bytes: Buffer, signal?: AbortSignal) {
-  if (bytes.length > maxSnapshotBytes) throw new WorkspaceError();
+async function saveCheckpoint(
+  drafts: string,
+  device: number,
+  bytes: ReturnType<typeof encodeState>,
+  signal?: AbortSignal,
+) {
+  if (Buffer.isBuffer(bytes) && bytes.length > maxSnapshotBytes) throw new WorkspaceError();
   await directory(drafts, device);
   const version = randomUUID();
   await writeFile(join(drafts, version), bytes, { flag: "wx", mode: 0o600, signal });
@@ -136,7 +139,7 @@ export async function openWorkState(input: WorkspaceRequest, { allowEmpty = fals
   function writable(state: z.infer<typeof shellState>) {
     return {
       state,
-      save: () => saveCheckpoint(drafts, device, Buffer.from(JSON.stringify(state))),
+      save: () => saveCheckpoint(drafts, device, encodeState(state)),
     };
   }
   // The first Bash call may have created a guest before any successful snapshot.

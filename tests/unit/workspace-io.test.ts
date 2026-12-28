@@ -131,7 +131,7 @@ it("refuses linked or ambiguous state without exposing host paths", async () => 
   await run.discard();
 });
 
-it("checkpoints, restores and browses a full workspace across a Bash process restart", async () => {
+it("checkpoints, restores and browses a local workspace across a Bash process restart", async () => {
   const ref = { sessionId: randomUUID(), workspaceVersion: null };
   const run = await prepareWorkspace(ref);
   const data = Buffer.alloc(2 * 1024 * 1024, 97).toString("base64");
@@ -160,3 +160,30 @@ it("checkpoints, restores and browses a full workspace across a Bash process res
   expect(await next.checkpoint()).toBeTruthy();
   await next.discard();
 }, 15000);
+
+it.runIf(process.env.NAVI_LARGE_WORKSPACE_TEST === "1")(
+  "publishes and restores 500 MiB without building a single JSON string",
+  async () => {
+    const { encodeState } = await import("../../apps/agent-server/src/workspace/work-file.ts");
+    const ref = { sessionId: randomUUID(), workspaceVersion: null };
+    const run = await prepareWorkspace(ref);
+    const data = Buffer.alloc(2 * 1024 * 1024, 97).toString("base64");
+    const files: Array<[string, string]> = Array.from({ length: 250 }, (_, i) => [
+      `/work/file${i}`,
+      data,
+    ]);
+    await writeFile(join(run.cwd, ".navi-shell.json"), encodeState({ files, directories: [] }), {
+      mode: 0o600,
+    });
+    const workCheckpoint = await run.checkpoint();
+    await run.discard();
+    const restored = await post({ ...ref, workCheckpoint, action: "restore" });
+    expect(restored.status).toBe(200);
+    const saved = { ...ref, workCheckpoint: (await restored.json()).checkpoint };
+    const list = await post({ ...saved, action: "list" });
+    expect((await list.json()).entries).toHaveLength(250);
+    const last = await post({ ...saved, action: "read", path: "file249" });
+    expect((await last.json()).data === data).toBe(true);
+  },
+  120000,
+);

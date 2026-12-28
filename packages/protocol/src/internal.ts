@@ -162,7 +162,7 @@ export const agentEvent = z.discriminatedUnion("type", [
 ]);
 export type AgentEvent = z.infer<typeof agentEvent>;
 
-export const executionProtocol = "workspace-v2-cloud";
+export const executionProtocol = "workspace-v3-cloud";
 export const runtimeHealth = capabilities.extend({
   skillPackages: z.literal(true).optional(),
   sandboxScope,

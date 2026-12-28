@@ -251,3 +251,34 @@ it("blocks publication and retries after losing the first shared mount response"
     await session.close();
   }
 });
+
+it("uses staged cloud transfers and removes staging files even on a failed download", async () => {
+  const { guest, controller } = fixture();
+  const large = { files: [], directories: Array.from({ length: 2050 }, (_, i) => `/work/dir${i}`) };
+  const uploadRecords = vi.fn().mockResolvedValue(undefined);
+  const downloadRecords = vi
+    .fn()
+    .mockResolvedValueOnce(large)
+    .mockRejectedValueOnce(Error("connection closed"));
+  const session = cloudSession(config, controller.signal, async () => ({
+    ...guest,
+    uploadRecords,
+    downloadRecords,
+  }));
+  try {
+    expect((await session.run("read", large, [])).state).toEqual(large);
+    expect(uploadRecords).toHaveBeenCalledTimes(1);
+    expect(guest.upload).not.toHaveBeenCalled();
+    await expect(session.run("second", large, [])).rejects.toMatchObject({ reason: "capture" });
+    expect(downloadRecords).toHaveBeenCalledTimes(2);
+    for (const [path] of downloadRecords.mock.calls) {
+      expect(path).toMatch(/^\/tmp\/navi-[a-f0-9-]+\.snapshot$/);
+      expect(guest.run).toHaveBeenCalledWith(
+        `/bin/rm -f -- ${path}`,
+        expect.objectContaining({ user: "user" }),
+      );
+    }
+  } finally {
+    await session.close();
+  }
+});

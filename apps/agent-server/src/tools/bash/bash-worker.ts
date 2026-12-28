@@ -7,7 +7,7 @@ process.stdin.setEncoding("utf8");
 for await (const chunk of process.stdin) input += chunk;
 const { command, files, directories, attachments, workspaceLimits } = JSON.parse(input) as {
   command: string;
-  workspaceLimits: typeof import("@navi/protocol/public").workspaceLimits;
+  workspaceLimits: typeof import("@navi/protocol/public").localWorkspaceLimits;
   files: [string, string][];
   directories: string[];
   attachments: [string, string][];

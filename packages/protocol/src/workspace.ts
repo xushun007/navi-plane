@@ -2,6 +2,12 @@ import { z } from "zod";
 import { workspaceInfo } from "./workspace-model.ts";
 // Raw bytes in a checkpoint, before JSON and base64 encoding.
 export const workspaceLimits = {
+  maxEntries: 100000,
+  maxBytes: 500 * 1024 * 1024,
+  maxFileBytes: 2 * 1024 * 1024,
+} as const;
+// The local interpreter runs inside a small, isolated Node worker.
+export const localWorkspaceLimits = {
   maxEntries: 2048,
   maxBytes: 16 * 1024 * 1024,
   maxFileBytes: 2 * 1024 * 1024,

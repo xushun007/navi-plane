@@ -1,11 +1,11 @@
 import type { TerminalOpen } from "@navi/protocol/internal";
 import { loadRegistry } from "../bootstrap/config.ts";
-import { maxSnapshotBytes } from "../workspace/work-file.ts";
 import { openWorkState } from "../workspace/workspace.ts";
+import { captureWork } from "./checkpoint.ts";
 import { packageEnvironment } from "./config.ts";
 import { adapter, connectTerminal } from "./e2b.ts";
 import type { TerminalProvider } from "./terminal.ts";
-import { captureCommand, decodeSnapshot } from "./transfer.ts";
+import type { decodeSnapshot } from "./transfer.ts";
 
 export class WorkConflict extends Error {}
 export class UnconfirmedPty extends Error {}
@@ -65,17 +65,7 @@ export const openTerminal: TerminalProvider = async (request: TerminalOpen, outp
   if (!work) throw new WorkConflict();
   const sandbox = await connectTerminal(config, request.sessionId, request.id);
   const guest = adapter(sandbox, undefined, true, config);
-  const capture = async () => {
-    const result = await guest.run(captureCommand(), {
-      user: "user",
-      cwd: "/",
-      signal,
-      timeoutMs: 30000,
-      limit: maxSnapshotBytes,
-    });
-    if (result.exitCode !== 0) throw new Error("Capture failed");
-    return decodeSnapshot(result.stdout);
-  };
+  const capture = () => captureWork(guest, signal);
   verifyWork(work.state, await capture());
   signal.throwIfAborted();
   const handle = await sandbox.pty

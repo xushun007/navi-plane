@@ -2,13 +2,14 @@ import { randomUUID } from "node:crypto";
 import type { SandboxInfo } from "@navi/protocol/internal";
 import { previewPort, type WorkspaceGit } from "@navi/protocol/public";
 import type { z } from "zod";
-import { maxSnapshotBytes, type shellState } from "../workspace/work-file.ts";
+import { segmented, type shellState } from "../workspace/work-file.ts";
+import { captureWork } from "./checkpoint.ts";
 import type { E2BConfig } from "./config.ts";
 import { type Binding, createE2B } from "./e2b.ts";
 import { SandboxFailure } from "./failure.ts";
 import { prepareGit, supportsGit } from "./git.ts";
 import { systemdCommand } from "./systemd.ts";
-import { captureCommand, decodeSnapshot, reconcileCommand, restoreCommand } from "./transfer.ts";
+import { reconcileCommand, restoreCommand } from "./transfer.ts";
 
 type State = z.infer<typeof shellState>;
 type Output = { stdout: string; stderr: string; exitCode: number };
@@ -24,6 +25,13 @@ export interface Guest {
   info?: SandboxInfo;
   reused?: boolean;
   renew(seconds: number, signal: AbortSignal): Promise<void>;
+  uploadRecords?(
+    state: State,
+    attachments: [string, string][],
+    signal: AbortSignal,
+    path?: string,
+  ): Promise<void>;
+  downloadRecords?(path: string, signal: AbortSignal, progress?: () => void): Promise<State>;
   upload(data: string, signal: AbortSignal, path?: string): Promise<void>;
   run(command: string, options: Options): Promise<Output>;
   close(): Promise<void>;
@@ -118,11 +126,16 @@ export function cloudSession(
         phase = "restore";
         await keepAlive(guest, expiry, signal);
         const staging = guest.reused ? `/tmp/navi-${randomUUID()}.json` : undefined;
-        await guest.upload(JSON.stringify({ ...state, attachments }), signal, staging);
+        const large = segmented(state);
+        if (large) {
+          if (!guest.uploadRecords) throw new SandboxFailure(phase);
+          await guest.uploadRecords(state, attachments, signal, staging);
+        } else await guest.upload(JSON.stringify({ ...state, attachments }), signal, staging);
         unconfirmed = !!binding;
         const init = await guest.run(staging ? reconcileCommand(staging) : restoreCommand(), {
           ...common,
           user: "root",
+          timeoutMs: large ? 0 : common.timeoutMs,
         });
         if (init.exitCode !== 0) throw new SandboxFailure(phase);
         signal.throwIfAborted();
@@ -188,10 +201,8 @@ export function cloudSession(
         return { ...result, state };
       }
       phase = "capture";
-      const captured = await guest.run(captureCommand(), { ...common, limit: maxSnapshotBytes });
+      const next = await captureWork(guest, signal, progress);
       signal.throwIfAborted();
-      if (captured.exitCode !== 0) throw new SandboxFailure(phase);
-      const next = decodeSnapshot(captured.stdout);
       if (binding && guest.info) {
         await guest.renew(config.idleSeconds, signal);
         expiresAt = Date.now() + config.idleSeconds * 1000;
