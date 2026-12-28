@@ -36,7 +36,9 @@ export function registerTasks(app: FastifyInstance) {
     const key = z.uuid().parse(req.headers["idempotency-key"]);
     const input = taskAction.parse(req.body);
     const target =
-      input.action === "run" && input.ref ? (await agentCapabilities(input.ref))?.target : null;
+      (input.action === "run" || input.action === "advise") && input.ref
+        ? (await agentCapabilities(input.ref))?.target
+        : null;
     return respond(reply, await changeTask(req.principal, id, key, input, target));
   });
 }

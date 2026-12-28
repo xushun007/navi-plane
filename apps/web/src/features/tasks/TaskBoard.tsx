@@ -15,7 +15,10 @@ import { api } from "../../shared/api/api";
 import { Button } from "../../shared/ui/Button";
 import { RunVerification } from "../verification/RunVerification";
 
+import { AdviceRecord, AdviceRequest, EditSuggestion } from "./TaskAdvice";
+
 const labels = {
+  ADVISING: "顾问处理中",
   WAITING: "等待前置任务",
   SCHEDULED: "等待调度",
   CHECKING: "核验交付物中",
@@ -55,15 +58,17 @@ function useMutation() {
       if (response.status === 409) {
         const code = (await response.json()).code;
         fail(
-          code === "STALE_CONTINUATION"
-            ? "会话已有更新，请先核对最新记录。"
-            : code === "SESSION_BUSY"
-              ? "会话正在执行，请稍后再试。"
-              : code === "WORKSPACE_ARCHIVED"
-                ? "工作区已归档，请先恢复。"
-                : code === "TARGET_UNAVAILABLE"
-                  ? "执行目标不可用。"
-                  : "任务状态已变化，请刷新后核对。",
+          code === "BRIEF_TOO_LARGE"
+            ? "评审材料超过附件上限，请人工核对。"
+            : code === "STALE_CONTINUATION"
+              ? "会话已有更新，请先核对最新记录。"
+              : code === "SESSION_BUSY"
+                ? "会话正在执行，请稍后再试。"
+                : code === "WORKSPACE_ARCHIVED"
+                  ? "工作区已归档，请先恢复。"
+                  : code === "TARGET_UNAVAILABLE"
+                    ? "执行目标不可用。"
+                    : "任务状态已变化，请刷新后核对。",
         );
         return;
       }
@@ -201,7 +206,7 @@ function Create({ sessions, created }: { sessions: Session[]; created: (id: stri
             最多执行次数
             <input type="number" min={1} step={1} name="maxRuns" disabled={busy} />
           </label>
-          <small>次数不能少于阶段数。失败、停止和重试都占用次数。</small>
+          <small>次数不能少于阶段数。规划、评审、失败、停止和重试都占用次数。</small>
           <label>
             累计 Token 阈值
             <input name="maxTokens" type="number" step="1" min="1" disabled={busy} />
@@ -317,7 +322,8 @@ function Actions({
   const review = status === "REVIEW";
   const current = attempts[0];
   const nextStage = item.stage < (item.spec.stages?.length ?? 1);
-  const exhausted = item.spec.maxRuns !== undefined && item.count >= item.spec.maxRuns;
+  const exhausted =
+    item.spec.maxRuns !== undefined && item.count + item.advice.length >= item.spec.maxRuns;
   const planned = item.spec.stages?.[item.stage - 1];
   const canRun =
     status !== "SCHEDULED" &&
@@ -326,7 +332,7 @@ function Actions({
     item.prerequisites.every((p) => p.state === "delivered");
   if (status === "CHECKING") return null;
   if (status === "DELIVERED" || status === "CANCELLED") return null;
-  if (status === "RUNNING")
+  if (status === "RUNNING" || status === "ADVISING")
     return (
       <div>
         <Button
@@ -335,7 +341,10 @@ function Actions({
           onClick={async () => {
             stop(true);
             try {
-              await api.cancel(current.id, AbortSignal.timeout(10000));
+              await api.cancel(
+                status === "ADVISING" ? item.advice[0].id : current.id,
+                AbortSignal.timeout(10000),
+              );
             } catch {
               warn(true);
             } finally {
@@ -344,7 +353,7 @@ function Actions({
             }
           }}
         >
-          停止本轮执行
+          {status === "ADVISING" ? "停止顾问请求" : "停止本轮执行"}
         </Button>
         {unknown && <span role="alert">取消结果未知，请刷新后核对。</span>}
       </div>
@@ -354,6 +363,10 @@ function Actions({
   }
   return (
     <div className="business-form">
+      {canRun && (review || !item.spec.stageChecks?.some((c) => c.stage >= item.stage)) && (
+        <AdviceRequest item={item} busy={busy} act={act} />
+      )}
+      <EditSuggestion item={item} busy={busy} act={act} />
       {!sessionId && (
         <small>
           首次执行将创建新会话 · {target?.model ?? "本地模拟执行"}
@@ -483,14 +496,14 @@ export function TaskBoard({ sessions, target, select }: Props) {
           const next = taskDetail.parse(data);
           if (next.id !== id) throw Error();
           set(next);
-          if (["WAITING", "SCHEDULED", "CHECKING", "RUNNING"].includes(next.status))
+          if (["ADVISING", "WAITING", "SCHEDULED", "CHECKING", "RUNNING"].includes(next.status))
             timer = window.setTimeout(read, 4000);
         } else {
           const next = taskPage.parse(data);
           show(next);
           if (
             next.items.some((task) =>
-              ["WAITING", "SCHEDULED", "CHECKING", "RUNNING"].includes(task.status),
+              ["ADVISING", "WAITING", "SCHEDULED", "CHECKING", "RUNNING"].includes(task.status),
             )
           )
             timer = window.setTimeout(read, 5000);
@@ -598,7 +611,9 @@ export function TaskBoard({ sessions, target, select }: Props) {
                   </div>
                 )}
                 {item.dueAt && <div>计划执行 · {new Date(item.dueAt).toLocaleString()}</div>}
-                {item.spec.maxRuns && <div>剩余执行次数 · {item.spec.maxRuns - item.count}</div>}
+                {item.spec.maxRuns && (
+                  <div>剩余执行次数 · {item.spec.maxRuns - item.count - item.advice.length}</div>
+                )}
                 {item.spec.autoAccept && (
                   <div>
                     最终自动验收 · {item.spec.autoAccept.name} · SHA-256{" "}
@@ -621,6 +636,9 @@ export function TaskBoard({ sessions, target, select }: Props) {
                 )}
                 {item.cancellation && <p>取消原因 · {item.cancellation}</p>}
               </article>
+              {item.advice.map((row) => (
+                <AdviceRecord key={row.id} row={row} select={select} />
+              ))}
               {item.attempts.map((attempt, index) => (
                 <article key={attempt.id}>
                   <strong>

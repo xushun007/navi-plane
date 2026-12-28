@@ -12,6 +12,7 @@
 
 | 任务状态 | 可以进行的操作 |
 | --- | --- |
+| 顾问处理中 ADVISING | 查看顾问会话或停止本次请求 |
 | 等待前置任务 WAITING | 查看前置任务或取消，全部交付后才能执行 |
 | 待执行 DRAFT | 首次执行、取消任务 |
 | 等待调度 SCHEDULED | 可取消任务，不能手动抢跑 |
@@ -24,7 +25,7 @@
 
 ## 分阶段执行与调度
 
-新建时展开「阶段、调度与验收」。这些设置在保存后固定，默认全部留空。既有任务沿用原设置。点击「按准备、执行、验收拆分」可生成三行可编辑的模板，不发起模型请求。
+新建时展开「阶段、调度与验收」。除用户明确采用的新计划外，这些设置在保存后固定，默认全部留空。既有任务沿用原设置。点击「按准备、执行、验收拆分」可生成三行可编辑的模板，不发起模型请求。
 
 - `stages` 为指令数组，每行一个阶段，每项最多 160 字。手动启动时可用本轮指令覆盖阶段默认值。验收中间阶段即授权自动执行下一阶段，可能产生费用。退回、运行失败和中断都停留在本阶段。执行历史保留实际指令、阶段编号和调度来源。
 - `dependsOn` 为本人已有任务 ID 的数组。可在任务详情复制 ID。只有全部前置任务最终交付，手动和定时启动才放行。定时已到但前置任务未完成时保持等待。未设定时仍需手动启动。任一直接前置任务取消会阻塞本任务，可取消后重建。依赖只控制执行顺序，不会跨会话传递文件、指令或权限。
@@ -38,9 +39,25 @@
 
 在待处理任务中核对最后一轮和实际工作区，再点击「起草恢复指令」。可编辑草稿，确认后生成新一轮并计入预算。若上一轮中断，网页会在 run 动作中附带 `continueFrom`。控制面在任务锁和会话锁下检查这仍是该任务和该会话最后一轮中断的执行。期间若有其他对话，返回 STALE_CONTINUATION，请先核对最新上下文。恢复不自动重放命令，也不保证在原进程的中断位置续跑。
 
+## 模型规划与独立评审
+
+管理员在 [Agent 注册配置](agents.md) 的 NAVI_AGENTS 数组中加入如下定义。将 model 改为已配置的模型名。只允许已注册、不使用沙箱、工具列表为空且未配置技能及 MCP 的 Claude Agent。网页明确选择配置后才会请求顾问。
+
+```json
+{"id":"advisor","name":"任务顾问","model":"default-model","instructions":"根据本轮要求输出严格 JSON。只分析给定证据，不执行任何操作。","tools":[]}
+```
+
+1. 在待执行、退回或待处理的任务详情展开「模型规划」。顾问收到任务说明、当前计划、阶段序号、剩余次数，以及最近一轮指令、答复、验收意见、工具状态、退出码和输出文件元数据。附件不含会话历史、思考记录或交付文件正文。答复本身可能包含敏感信息，请先确认所选模型有权处理这些数据。
+2. 检查并编辑建议，每行一个阶段，点击「确认采用计划」。从当前阶段起替换剩余指令，已验收的阶段、预算、依赖和最终文件检查不变。存在未完成的中间阶段文件检查时禁止重排，避免检查绑定到错误阶段。采用后手动启动。退回后可再次规划，原始建议与实际采用的计划分别保留。
+3. 在待验收任务展开「独立评审」。评审意见绑定具体执行，包含建议、模型评分、依据和证据缺口。独立性来自新会话，可选择同一模型。评审不运行测试、不读取交付文件正文，不会自动通过、退回或派发下一轮。验收人仍需核对原始证据。
+
+每次顾问请求独立创建会话，消耗一次 maxRuns 并计入 Token 和费用阈值。任务执行次数 count 仅统计交付执行，剩余次数还要扣除 advice 的条数。仅剩一次时不能再请求规划。顾问处理中可停止请求。响应必须是严格 JSON，格式错误时可打开顾问会话查阅，平台不会自动重发或应用。打开顾问会话后另发普通消息不会修改原建议。
+
+动作接口沿用 revision 和 Idempotency-Key。advise 提交 purpose（plan 或 assess）及已注册顾问的 ref。规划回复为含 stages 数组的对象。adopt 提交最新规划 runId 和编辑后的 stages。评审回复字段为 verdict（pass、revise 或 insufficient）、score（0 到 100 的整数）、evidence 和 gaps。详情的 advice 按版本倒序返回。spec.stages 展示当前有效计划，创建幂等仍比较原始请求。
+
 ## API 和升级
 
-控制面启动按顺序执行到 [011.sql](../apps/control-plane/src/infrastructure/postgres/migrations/011.sql)。新策略沿用 spec JSON，不增加迁移。先统一升级所有控制面实例和网页并使用相同账号配置，再启用新策略。旧控制面无法解析新增字段。旧版跨会话列表迁至 `GET /v1/executions?scope=all`，请同步升级 Web 和 API 客户端。列表支持 active、history 和 all 三种范围，下一页传入末条的 started 和 id，参数名为 before 和 id。
+控制面启动按顺序执行到 [012.sql](../apps/control-plane/src/infrastructure/postgres/migrations/012.sql)。迁移新增顾问执行关联和有效计划，旧任务默认无顾问记录。先统一升级所有控制面实例和网页并使用相同账号配置，再启用新策略。旧控制面无法解析新增字段。旧版跨会话列表迁至 `GET /v1/executions?scope=all`，请同步升级 Web 和 API 客户端。列表支持 active、history 和 all 三种范围，下一页传入末条的 started 和 id，参数名为 before 和 id。
 
 - `POST /v1/tasks` 提交 goal、inputVersion、deliverable、criteria 和可选 sessionId，返回 id。
 - `GET /v1/tasks` 按创建顺序倒序显示本人任务，每页 30 条。more 为真时传入 before 为末条任务 UUID。
@@ -51,3 +68,5 @@
 ## 本地回归
 
 用隔离 PostgreSQL 执行 `tests/integration/tasks.test.ts`。如要验证浏览器到数据库的完整路径，请先启动使用独立测试库、无真实模型的本地 Fake Harness 环境，设置 NAVI_E2E_URL 和 NAVI_TASK_DEMO=1 后运行 `pnpm exec playwright test tests/e2e/tasks.spec.ts`。该用例会创建任务并执行两轮，默认跳过。
+
+验证顾问时在独立环境运行 `node --import tsx tests/fixtures/task-advice.ts`，使用临时数据库和独立数据目录。Agent Server 仅配置本地 MODEL_BASE_URL=http://127.0.0.1:4499、测试密钥、MODEL_NAME=deepseek-flash，按上例注册 id 为 advisor-test、模型名为 deepseek-flash 的唯一顾问。启动控制面和网页后，指定 NAVI_E2E_URL 并设置 NAVI_ADVICE_DEMO=1，运行 `pnpm exec playwright test tests/e2e/tasks.spec.ts -g "isolated SDK"`。该测试使用真实 Claude Agent SDK 和本地模拟 Messages 服务，不验证生产模型的判断质量。

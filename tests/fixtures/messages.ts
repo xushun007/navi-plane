@@ -3,6 +3,7 @@ export function messagesFixture(
   beforeReply?: (index: number) => Promise<void>,
   cache?: { cache_read_input_tokens: number; cache_creation_input_tokens: number },
   saveTool = "mcp__navi__save_file",
+  reply?: (raw: string) => string[],
 ) {
   const requests: string[] = [];
   const server = createServer(async (req, res) => {
@@ -166,7 +167,7 @@ export function messagesFixture(
     });
     event("content_block_stop", { index: 0 });
     event("content_block_start", { index: 1, content_block: { type: "text", text: "" } });
-    for (const text of ["hello", " world"])
+    for (const text of reply?.(raw) ?? ["hello", " world"])
       event("content_block_delta", { index: 1, delta: { type: "text_delta", text } });
     event("content_block_stop", { index: 1 });
     event("message_delta", {

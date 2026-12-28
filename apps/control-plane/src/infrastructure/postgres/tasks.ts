@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import {
+  canAdvise,
   type Identity,
   prompt,
+  readAdvice,
   type Target,
   type TaskAction,
   type TaskSpec,
@@ -12,6 +14,7 @@ import { sql } from "drizzle-orm";
 import { db, type Transaction } from "./database.ts";
 import { visible } from "./guards.ts";
 import { admit } from "./submission.ts";
+import { requestAdvice } from "./task-advice.ts";
 
 const owned = (actor: Identity) =>
   sql`t.tenant_id=${actor.tenantId} AND t.owner_id=${actor.ownerId}`;
@@ -40,11 +43,12 @@ const budget = sql`(SELECT jsonb_build_object('tokens',tokens,'amount',amount,'r
  coalesce(sum((usage#>>'{cost,amount}')::numeric) FILTER(WHERE usage#>>'{cost,currency}'=t.spec#>>'{maxCost,currency}'),0) amount,
  bool_or(usage->>'input' IS NULL) missing,
  bool_or(usage#>>'{cost,amount}' IS NULL OR usage#>>'{cost,currency}' IS DISTINCT FROM t.spec#>>'{maxCost,currency}') unpriced
- FROM task_runs a JOIN runs x ON x.id=a.run_id WHERE a.task_id=t.id AND x.status<>'RUNNING'
+ FROM (SELECT run_id FROM task_runs WHERE task_id=t.id UNION ALL SELECT run_id FROM task_advice WHERE task_id=t.id) a JOIN runs x ON x.id=a.run_id WHERE x.status<>'RUNNING'
  AND (x.dispatched OR x.status='SUCCEEDED' OR x.usage IS NOT NULL)) totals) AS budget`;
-const projection = sql`t.id,t.spec,t.session_id AS "sessionId",w.id AS "workspaceId",t.revision,t.cancellation,t.stage,t.due_at::text AS "dueAt",deps.items AS prerequisites,CASE WHEN deps.cancelled THEN 'DEPENDENCY_CANCELLED' ELSE t.dispatch_error END AS "dispatchError",
+const projection = sql`t.id,CASE WHEN t.active_plan IS NULL THEN t.spec ELSE jsonb_set(t.spec,'{stages}',t.active_plan) END AS spec,t.session_id AS "sessionId",w.id AS "workspaceId",t.revision,t.cancellation,t.stage,t.due_at::text AS "dueAt",deps.items AS prerequisites,CASE WHEN deps.cancelled THEN 'DEPENDENCY_CANCELLED' ELSE t.dispatch_error END AS "dispatchError",
  t.updated_at::text AS updated,coalesce(last_run.ordinal,0) AS count,
  CASE WHEN t.cancellation IS NOT NULL THEN 'CANCELLED'
+ WHEN EXISTS(SELECT FROM task_advice adv JOIN runs ar ON ar.id=adv.run_id WHERE adv.task_id=t.id AND ar.status='RUNNING') THEN 'ADVISING'
  WHEN deps.cancelled THEN 'BLOCKED'
  WHEN deps.waiting THEN 'WAITING'
  WHEN t.dispatch_error IS NOT NULL THEN 'BLOCKED'
@@ -70,6 +74,11 @@ export async function tasks(actor: Identity, before?: string) {
 
 async function detail(actor: Identity, id: string, tx: Transaction | typeof db) {
   const [row] = await tx.execute(sql`SELECT ${projection},${budget},
+ (SELECT coalesce(jsonb_agg(jsonb_build_object('id',x.id,'sessionId',s.id,'status',x.status,'revision',a.revision,
+ 'answer',CASE WHEN x.status='SUCCEEDED' THEN x.answer ELSE '' END,'purpose',a.purpose,'subject',a.subject,
+ 'advisor',s.target#>>'{agent,name}','applied',a.applied_plan) ORDER BY a.revision DESC),'[]'::jsonb)
+ FROM task_advice a JOIN runs x ON x.id=a.run_id JOIN sessions s ON s.id=x."sessionId"
+ WHERE a.task_id=t.id AND s.tenant_id=t.tenant_id AND s.owner_id=t.owner_id) AS advice,
  (SELECT coalesce(jsonb_agg(jsonb_build_object('id',x.id,'started',x.started,'status',x.status,
  'stage',a.stage,'scheduled',a.scheduled,'verification',a.verification,'instruction',a.instruction,'decision',a.decision,'note',a.note,'reviewedAt',a.reviewed_at)
  ORDER BY a.ordinal DESC),'[]'::jsonb)
@@ -137,17 +146,64 @@ async function applyTask(
   const task = await detail(actor, id, tx);
   if (!task) return;
   if (task.revision !== input.revision) return "STALE_VERSION";
-  if (["CHECKING", "DELIVERED", "CANCELLED", "RUNNING"].includes(task.status)) return "TASK_LOCKED";
+  if (["ADVISING", "CHECKING", "DELIVERED", "CANCELLED", "RUNNING"].includes(task.status))
+    return "TASK_LOCKED";
   let sessionId = task.sessionId;
   let stage = task.stage;
   let checkRun: string | null = null;
   let advance = false;
   const final = stage === (task.spec.stages?.length ?? 1);
+  const remaining =
+    task.spec.maxRuns === undefined
+      ? Infinity
+      : task.spec.maxRuns - task.count - task.advice.length;
+  if (input.action === "advise" || input.action === "adopt") {
+    if (
+      ["SCHEDULED", "WAITING"].includes(task.status) ||
+      task.dispatchError === "DEPENDENCY_CANCELLED"
+    )
+      return "TASK_LOCKED";
+    if (input.action === "advise") {
+      if ((input.purpose === "assess") !== (task.status === "REVIEW")) return "INVALID_PURPOSE";
+      if (input.purpose === "plan" && task.spec.stageChecks?.some((c) => c.stage >= stage))
+        return "FIXED_CHECKS";
+      if (task.budget.reason) return task.budget.reason;
+      if (remaining <= (input.purpose === "plan" ? 1 : 0)) return "BUDGET_EXHAUSTED";
+      if (!target || target.ref !== input.ref || !canAdvise(target)) return "TARGET_UNAVAILABLE";
+      const problem = await requestAdvice(tx, actor, task, input.purpose, target);
+      if (problem) return problem;
+    } else {
+      const latest = task.advice[0];
+      if (
+        !latest ||
+        latest.id !== input.runId ||
+        latest.revision !== task.revision ||
+        latest.purpose !== "plan" ||
+        latest.status !== "SUCCEEDED" ||
+        !readAdvice("plan", latest.answer)
+      )
+        return "STALE_PLAN";
+      if (task.spec.stageChecks?.some((c) => c.stage >= stage)) return "FIXED_CHECKS";
+      if (input.stages.length > remaining) return "BUDGET_EXHAUSTED";
+      const updated = [...(task.spec.stages ?? []).slice(0, stage - 1), ...input.stages];
+      await tx.execute(
+        sql`UPDATE task_advice SET applied_plan=${JSON.stringify(updated)}::jsonb WHERE task_id=${id} AND run_id=${latest.id}`,
+      );
+      await tx.execute(
+        sql`UPDATE tasks SET active_plan=${JSON.stringify(updated)}::jsonb WHERE id=${id}`,
+      );
+    }
+    await tx.execute(sql`UPDATE tasks SET revision=revision+1,updated_at=now() WHERE id=${id}`);
+    await tx.execute(
+      sql`INSERT INTO task_receipts(task_id,request_key,request) VALUES (${id},${key},${body}::jsonb)`,
+    );
+    return { id };
+  }
   if (input.action === "run") {
     if (task.prerequisites.some((d) => d.state !== "delivered")) return "DEPENDENCY_PENDING";
     if (task.budget.reason) return task.budget.reason;
     if (task.status === "SCHEDULED" && !scheduled) return "TASK_SCHEDULED";
-    if (task.spec.maxRuns && task.count >= task.spec.maxRuns) return "BUDGET_EXHAUSTED";
+    if (remaining <= 0) return "BUDGET_EXHAUSTED";
     if (task.status === "REVIEW") return "REVIEW_REQUIRED";
     if (sessionId && input.ref) return "SESSION_BOUND";
     if (!sessionId && (target === undefined || (target?.ref ?? null) !== (input.ref ?? null)))

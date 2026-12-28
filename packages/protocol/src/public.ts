@@ -567,7 +567,42 @@ export const taskSpec = z
   .refine((s) => !s.maxRuns || s.maxRuns >= (s.stages?.length ?? 1));
 export type TaskSpec = z.infer<typeof taskSpec>;
 const revision = z.number().int().nonnegative();
+export function canAdvise(t: Target) {
+  return (
+    !!t?.agent &&
+    !t.agent.tools.length &&
+    !t.agent.skills &&
+    !t.agent.mcp &&
+    !t.extensions &&
+    !t.cloud &&
+    !t.sandbox &&
+    (!t.harness || t.harness === defaultHarness)
+  );
+}
+const proposedStages = z.array(taskText(160).refine((x) => !/[\r\n]/.test(x))).nonempty();
+const suggestion = z.strictObject({ stages: proposedStages });
+const assessment = z.strictObject({
+  verdict: z.enum(["pass", "revise", "insufficient"]),
+  score: z.int().min(0).max(100),
+  evidence: taskText(800),
+  gaps: taskText(800),
+});
+export function readAdvice(purpose: "plan" | "assess", answer: string) {
+  try {
+    const value: unknown = JSON.parse(answer);
+    return purpose === "plan" ? suggestion.parse(value) : assessment.parse(value);
+  } catch {
+    return undefined;
+  }
+}
 export const taskAction = z.discriminatedUnion("action", [
+  z.strictObject({
+    action: z.literal("advise"),
+    revision,
+    purpose: z.enum(["plan", "assess"]),
+    ref: z.string().length(64),
+  }),
+  z.strictObject({ action: z.literal("adopt"), revision, runId: z.uuid(), stages: proposedStages }),
   z.strictObject({
     action: z.literal("run"),
     revision,
@@ -601,6 +636,7 @@ export const taskSummary = z.object({
     }),
   ),
   status: z.enum([
+    "ADVISING",
     "WAITING",
     "SCHEDULED",
     "CHECKING",
@@ -618,6 +654,15 @@ export const taskSummary = z.object({
 });
 export const taskPage = z.object({ items: taskSummary.array(), more: z.boolean() });
 export const taskDetail = taskSummary.extend({
+  advice: z.array(
+    run.pick({ id: true, status: true, answer: true, sessionId: true }).extend({
+      revision: z.int(),
+      purpose: z.enum(["plan", "assess"]),
+      subject: z.uuid().nullable(),
+      advisor: z.string(),
+      applied: z.array(z.string()).nullable(),
+    }),
+  ),
   budget: z.object({
     tokens: z.number(),
     amount: z.number(),

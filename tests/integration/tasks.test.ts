@@ -282,6 +282,149 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         budget: { tokens: 20, amount: 0.3, reason: "COST_LIMIT" },
         status: "REVIEW",
       });
+      // Model advice has separate sessions and never changes delivery decisions.
+      const advised = await create({ maxRuns: 5 });
+      const view = async () => taskDetail.parse((await call(`/${advised}`)).json());
+      const advisor = {
+        ref: "d".repeat(64),
+        model: "review",
+        agent: { id: "review", name: "Reviewer", description: "", tools: [] },
+      };
+      const plan = { action: "advise", purpose: "plan", revision: 0, ref: advisor.ref } as const;
+      const planKey = randomUUID();
+      expect(
+        await store.changeTask(actor, advised, planKey, plan, {
+          ...advisor,
+          agent: { ...advisor.agent, tools: ["bash"] },
+        }),
+      ).toBe("TARGET_UNAVAILABLE");
+      const propose = () => store.changeTask(actor, advised, planKey, plan, advisor);
+      expect(await Promise.all([propose(), propose()])).toEqual([{ id: advised }, { id: advised }]);
+      const advisePath = `/${advised}/actions`;
+      expect(await view()).toMatchObject({
+        status: "ADVISING",
+        revision: 1,
+        count: 0,
+        sessionId: null,
+        advice: [{ advisor: "Reviewer" }],
+      });
+      expect((await call(advisePath, { ...run, revision: 1 })).statusCode).toBe(409);
+      async function respondToAdvice(answer: string, taskId = advised) {
+        const current = (await store.getTask(actor, taskId))?.advice[0];
+        if (!current) throw Error();
+        const row = await store.getRun(actor, current.id);
+        if (!row) throw Error();
+        const brief = await store.download(actor, row.sessionId, row.files[0].id);
+        if (!brief) throw Error();
+        expect(await store.download(accounts[1], row.sessionId, row.files[0].id)).toBeNull();
+        const lease = await store.claim(current.id);
+        if (!lease) throw Error();
+        await store.append(lease, answer, "delta");
+        expect(await store.succeed(lease, null, measured)).toBe(true);
+        return JSON.parse(brief.data.toString());
+      }
+      expect(await respondToAdvice('{"stages":["初稿","检查"]}')).toMatchObject({
+        goal: spec.goal,
+        remainingRuns: 4,
+      });
+      const proposal = (await view()).advice[0];
+      expect(await view()).toMatchObject({ status: "DRAFT", budget: { tokens: 10 } });
+      const adopt = {
+        action: "adopt",
+        revision: 1,
+        runId: proposal.id,
+        stages: ["编写初稿", "验收"],
+      };
+      expect((await call(advisePath, adopt)).statusCode).toBe(200);
+      expect(await view()).toMatchObject({
+        revision: 2,
+        spec: { stages: adopt.stages },
+        attempts: [],
+      });
+      expect((await call(advisePath, { ...adopt, revision: 2 })).json().code).toBe("STALE_PLAN");
+      expect(
+        (await call(advisePath, { ...run, revision: 2, instruction: "编写初稿" })).statusCode,
+      ).toBe(200);
+      const subject = await finishStage(advised, "contents", measured);
+      const assess = { ...plan, purpose: "assess", revision: 3 } as const;
+      expect(await store.changeTask(actor, advised, randomUUID(), assess, advisor)).toEqual({
+        id: advised,
+      });
+      const report = { verdict: "revise", score: 42, evidence: "仅有摘要", gaps: "缺少内容" };
+      const evidence = await respondToAdvice(JSON.stringify(report));
+      expect(evidence.latest.id).toBe(subject);
+      expect(evidence.result.outputs[0].name).toBe(name);
+      expect(JSON.stringify(evidence)).not.toContain("contents");
+      const reviewed = await view();
+      expect(reviewed.status).toBe("REVIEW");
+      expect(reviewed.advice[0].subject).toBe(subject);
+      expect(reviewed.advice[0].sessionId).not.toBe(reviewed.sessionId);
+      expect(reviewed.advice[0].sessionId).not.toBe(proposal.sessionId);
+      expect((await call(advisePath, { ...reject, runId: subject, revision: 4 })).statusCode).toBe(
+        200,
+      );
+      expect(
+        await store.changeTask(actor, advised, randomUUID(), { ...plan, revision: 5 }, advisor),
+      ).toEqual({ id: advised });
+      expect((await respondToAdvice('{"stages":["x"],"execute":true}')).latest.note).toBe(
+        reject.note,
+      );
+      expect(
+        (
+          await call(advisePath, { ...adopt, revision: 6, runId: (await view()).advice[0].id })
+        ).json().code,
+      ).toBe("STALE_PLAN");
+      expect((await view()).spec.stages).toEqual(adopt.stages);
+      expect((await call(advisePath, { ...run, revision: 6 })).statusCode).toBe(200);
+      await finishStage(advised, "contents");
+      expect(
+        await store.changeTask(actor, advised, randomUUID(), { ...assess, revision: 7 }, advisor),
+      ).toBe("BUDGET_EXHAUSTED");
+      const fixed = await create({
+        stages: ["A", "B"],
+        stageChecks: [{ stage: 1, ...autoAccept }],
+      });
+      expect(await store.changeTask(actor, fixed, randomUUID(), plan, advisor)).toBe(
+        "FIXED_CHECKS",
+      );
+      const lastSlot = await create({ maxRuns: 1 });
+      expect(await store.changeTask(actor, lastSlot, randomUUID(), plan, advisor)).toBe(
+        "BUDGET_EXHAUSTED",
+      );
+      const dynamic = await create({ stages: ["准备", "撰写"], sessionId: session });
+      const dynamicPath = `/${dynamic}/actions`;
+      expect((await call(dynamicPath, run)).statusCode).toBe(200);
+      const prep = await finishStage(dynamic, "prepared");
+      expect((await call(dynamicPath, { ...accept, revision: 1, runId: prep })).statusCode).toBe(
+        200,
+      );
+      await tick();
+      const draft = await finishStage(dynamic, "draft");
+      expect((await call(dynamicPath, { ...reject, revision: 3, runId: draft })).statusCode).toBe(
+        200,
+      );
+      expect(
+        await store.changeTask(actor, dynamic, randomUUID(), { ...plan, revision: 4 }, advisor),
+      ).toEqual({ id: dynamic });
+      const changes = await respondToAdvice('{"stages":["补证据","提交"]}', dynamic);
+      expect(changes).toMatchObject({ stage: 2, latest: { note: reject.note } });
+      const next = (await store.getTask(actor, dynamic))?.advice[0];
+      expect(
+        (
+          await call(dynamicPath, {
+            ...adopt,
+            revision: 5,
+            runId: next?.id,
+            stages: ["找依据", "提交"],
+          })
+        ).statusCode,
+      ).toBe(200);
+      expect(await store.getTask(actor, dynamic)).toMatchObject({
+        spec: { stages: ["准备", "找依据", "提交"] },
+        count: 2,
+        stage: 2,
+        status: "CHANGES",
+      });
       const interrupted = await create({ sessionId: session });
       const route = `/${interrupted}/actions`;
       expect((await call(route, run)).statusCode).toBe(200);

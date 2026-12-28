@@ -196,3 +196,44 @@ test("builds a staged plan and gates admission on another business task", async 
   await button("前置 · 前置审批 · 等待交付").click();
   await expect(dialog.getByText(`任务 ID · ${id}`)).toBeVisible();
 });
+
+test("plans, edits and assesses in isolated SDK sessions without automatic acceptance", async ({
+  page,
+  request,
+}) => {
+  test.skip(process.env.NAVI_ADVICE_DEMO !== "1", "Requires isolated task-advice Messages fixture");
+  test.setTimeout(90000);
+  const caps = await (await request.get("/v1/capabilities")).json();
+  expect(caps.agents[0].agent.id).toBe("advisor-test");
+  expect(caps.target.model).toBe("deepseek-flash");
+  await page.goto("/");
+  await page.getByRole("button", { name: "任务中心" }).click();
+  const dialog = page.getByRole("dialog", { name: "任务中心" });
+  const button = (name: string) => dialog.getByRole("button", { name, exact: true });
+  await button("新建任务").click();
+  for (const [label, value] of [
+    ["任务目标", "advice-regression"],
+    ["输入版本", "v1"],
+    ["预期交付物", "报告"],
+    ["验收标准", "核对数据"],
+  ])
+    await dialog.getByLabel(label, { exact: true }).fill(value);
+  await button("保存任务").click();
+  const consult = async (title: string, action: string) => {
+    await dialog.getByText(title, { exact: true }).click();
+    await dialog.getByLabel("选择顾问").selectOption(caps.agents[0].ref);
+    await button(action).click();
+  };
+  await consult("模型规划", "生成剩余计划");
+  const proposal = dialog.getByLabel(/调整剩余步骤/);
+  await expect(proposal).toHaveValue("核对数据并交付", { timeout: 25000 });
+  await proposal.fill("核对数据并给出依据");
+  await button("确认采用计划").click();
+  await expect(dialog.getByText("核对数据并给出依据", { exact: true })).toBeVisible();
+  await button("开始执行").click();
+  await expect(dialog.getByText("待验收 · 1 次执行")).toBeVisible({ timeout: 25000 });
+  await consult("独立评审", "评审本轮交付");
+  await expect(dialog.getByText(/模型评分 25\/100/)).toBeVisible({ timeout: 25000 });
+  await expect(dialog.getByText("待验收 · 1 次执行")).toBeVisible();
+  await expect(dialog.getByText(/缺口与建议 · 缺少数据/)).toBeVisible();
+});
