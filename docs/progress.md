@@ -1,6 +1,6 @@
 # Navi Plane 里程碑进度
 
-2026-12-26 更新。按[需求与验收标准](../enterprise-agent-infra-requirements.md)和[逐项验收记录](m3-acceptance.md)跟踪。
+2026-12-28 更新。按[需求与验收标准](../enterprise-agent-infra-requirements.md)和[逐项验收记录](m3-acceptance.md)跟踪。
 
 | 阶段 | 已验证 | 仍需验证或实现 |
 | --- | --- | --- |
@@ -10,6 +10,19 @@
 | M5 | [Agent 注册](agents.md)、[交互式 HTML、版本管理与多文件项目预览](artifacts.md) | 真实场景 PoC 与部署验收 |
 | M08 | [技能包、MCP 服务发现和逐次授权发布验收](m08-acceptance.md) | 跨主机回归及企业凭据接入 |
 | M09 | [候选网关源码初筛和真实模型直连基线](model-gateway.md) | 透传、取消、故障与预算隔离实测 |
+
+## 2026-12-28 M5 本机恢复演练
+
+基线 `679ea89`，对应 [ADR-019](../loop/ADR.md#adr-019)。使用隔离 PostgreSQL、两个先后启动的 Agent Server 进程、真实 Claude Agent SDK 与[本地 Messages 测试服务](../tests/fixtures/messages.ts)。以下联合备份步骤为本机专项演练，未接入常规自动化套件。
+
+1. 从空库启动控制面与节点 A，使用独立的 `NAVI_DATA_DIR` 和 `NAVI_ARTIFACT_DIR`。向本地测试服务发送包含 `file-request` 和随机标记的首轮输入。确认成功后下载 report.md，比对文件内容与数据库记录的 SHA-256。
+2. 停止应用写入，使用 `pg_dump -Fc` 备份数据库，复制同批 SDK 工作目录与产物目录。移开原目录，使用 `pg_restore --exit-on-error` 恢复到另一个空库。
+3. 用恢复后的库和目录启动新控制面和节点 B，保持模型端点和目标版本不变。确认重新下载的文件内容和摘要一致，启动和下载都未增加模型请求数。
+4. 用户发送新一轮后确认 Runtime ID 已改变，恢复来源为 `sdk`，本地测试服务收到包含首轮随机标记的历史。两轮合计三次模型请求，首轮包含文件工具调用。
+
+[租约回归](../apps/control-plane/src/infrastructure/postgres/leases.test.ts)覆盖排队截止与执行槽隔离。[上下文回归](../tests/integration/context.test.ts)覆盖实例强杀、原生记录缺失、工作区缺失或不安全、恢复后继续。全部 242 项单测、56 项集成测试与 93 项浏览器测试通过，Lint、类型检查与构建通过。
+
+本机无 Docker，尚未完成 Compose 冷启动与卷恢复。跨主机存储、真实模型故障切换、真实云端双账号归属与连接恢复仍待验收。不得用本次结果代替真实业务交付验收。
 
 ## 2026-12-26 事件触发
 
