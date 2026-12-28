@@ -11,6 +11,7 @@ import { systemdCommand } from "../apps/agent-server/src/sandbox/systemd.ts";
 import { bashSession } from "../apps/agent-server/src/tools/bash/bash.ts";
 import { readWorkFile } from "../apps/agent-server/src/workspace/work-file.ts";
 import { serviceReply } from "../packages/protocol/src/public.ts";
+import { verifyVolume } from "./volume-check.ts";
 
 async function verifyStorage(config: E2BConfig) {
   const sessionId = randomUUID();
@@ -153,7 +154,8 @@ async function main() {
   console.log("沙箱列表读取成功，认证通过。");
   if (process.argv.includes("--services")) return verifyServices(config);
   if (process.argv.includes("--live")) {
-    if (config.agenticFS) await verifyStorage(config);
+    if (config.agenticFS && "volume" in config.agenticFS) await verifyVolume(config);
+    else if (config.agenticFS) await verifyStorage(config);
     else await verify(config);
   }
 }
