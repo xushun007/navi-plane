@@ -6,6 +6,7 @@
   "scripts": {
     "mcp:example": "tsx apps/agent-server/src/examples/mcp.ts",
     "workspace:check": "tsx scripts/workspace-live.ts",
+    "git:delivery": "tsx scripts/git-delivery.ts",
     "workspace:maintain": "tsx scripts/workspace-cli.ts",
     "artifacts:migrate": "tsx scripts/migrate-artifacts.ts",
     "dev": "pnpm -r --parallel run dev",
