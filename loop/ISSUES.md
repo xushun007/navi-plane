@@ -67,6 +67,22 @@
 
 ## P1 — 性能 / 正确性 / 演进基础
 
+<a id="lp-023"></a>
+### LP-023 Queue expiry depends on a free control-plane execution slot
+- 状态: OPEN
+- 位置: [Worker](../apps/control-plane/src/modules/scheduling/worker.ts), [dispatch and reconciliation](../apps/control-plane/src/infrastructure/postgres/leases.ts)
+- 问题: The worker cannot claim another Run while its four local slots are busy. Only dispatch checks the 180-second deadline. Reconciliation skips undispatched Runs. A queued Run can block its Session long past the deadline even when the Agent has capacity. LP-016 covers dispatch once called.
+- 验收: Expire overdue undispatched Runs during reconciliation even when all workers are occupied. Preserve the final dispatch check. Test concurrent dispatch, cancellation, duplicate sweepers, one terminal event and Session reuse. Never interrupt dispatched Runs based on queue age.
+- 验证: Reproduced on 5ee4e57 with one worker, isolated PostgreSQL and a local HTTP Agent advertising eight slots. Hold four response streams open. Submit a fifth Session and subtract 181000 ms from its Run start in the test database. After 2.6 s it was still RUNNING, undispatched and unclaimed. Closing one stream led to FAILED / unavailable. The Agent received only four execution requests.
+
+<a id="lp-024"></a>
+### LP-024 Missing workspace snapshot is reported as a model failure
+- 状态: OPEN
+- 位置: [Workspace](../apps/agent-server/src/workspace/workspace.ts), [Agent event stream](../apps/agent-server/src/index.ts), [Web failure messages](../apps/web/src/features/runs/Execution.tsx)
+- 问题: A missing referenced snapshot fails workspace preparation before inference. The fallback error handler sends model, directing users to check credentials or attachments instead of restoring the workspace.
+- 验收: Distinguish workspace preparation failures across the Agent protocol, persistent Run, SSE and UI. Give safe recovery guidance without exposing paths. Preserve the existing version, reject unsafe or missing snapshots, and do not call the model. With an intact snapshot and only the native transcript missing, keep the bounded history fallback.
+- 验证: Reproduced on 5ee4e57 using a fresh data directory, the real Agent Server and a local counting endpoint. Send /execute with the registered target, current runtime ID and a nonexistent workspace version. The stream returned reason=model with zero upstream requests. A separate preparation probe returned ENOENT. With an intact workspace and missing transcript, resolveContext selected postgres and recovered one supplied turn.
+
 ### LP-004 逐 delta 重写累计内容导致数据库写放大
 - 状态: FIXED
 - 位置: `apps/control-plane/src/execute.ts`（事件循环）、`store.ts`（append）、`008.sql`
