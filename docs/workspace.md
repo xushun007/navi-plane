@@ -33,6 +33,18 @@
 
 文件面板、容量计数和历史恢复仅覆盖 /work。Git 目录需要单独备份并通过原 AgenticFS 挂载访问。不要把工作区归档或 /work 恢复视为 Git 备份。
 
+### 跨实例验收
+
+在专用空测试库上设置 NAVI_TEST_DATABASE_URL，将完整沙箱配置放入当前进程环境。使用本机配置文件时可运行以下命令。脚本直接使用控制面存储与执行适配器，不调用模型。每次验收最多创建两个计费实例，仅销毁本次创建且归属匹配的沙箱。未确认原实例释放时停止。测试库会保留测试记录，本地临时工作卷会清理，完整模式的远端测试目录保留在输出的 Session UUID 所对应的子目录中。
+
+```sh
+node --env-file=.local/cloud.env --env-file=.local/packages.env --import tsx scripts/workspace-live.ts
+```
+
+- 默认完整模式需要 [AgenticFS 配置](sandbox.md#agenticfs-持久目录)和可达的 github.com。固定检出 octocat/Hello-World，修改 README、写入未跟踪文件，并发布独立的 /work 检查点。确认新旧实例 ID 不同后核对原分支、提交、远端、Git 状态及文件内容。重新克隆无法通过随机标记校验。
+- 无挂载时可追加 `--checkpoint-only` 单独验证 /work。再追加 `--probe-git` 可在首个实例的临时目录测试 GitHub 检出与修改。探测失败会返回非零退出码。两个选项均不验证 Git 跨实例持久化。
+- 已设置全部环境变量时也可用 `pnpm workspace:check`。完整模式缺少挂载配置时直接退出，不自动降级。
+
 ### 独立文件服务
 
 默认通过可用 Agent Server 访问共享卷。需要计算节点下线后仍能浏览文件时，设置至少 24 个字符的独立随机密钥 NAVI_WORKSPACE_TOKEN，在同一 Compose 项目中运行以下命令。
