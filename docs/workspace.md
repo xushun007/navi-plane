@@ -58,14 +58,14 @@
 
 ```dotenv
 NAVI_AGENTICFS_ROOT=/mnt/navi-reader
-NAVI_AGENTICFS_SCOPE=<受信任执行节点的 sandboxScope>
+NAVI_AGENTICFS_SCOPE=<受信任执行节点的 storageScope>
 NAVI_AGENTICFS_TARGETS=<指向此卷的目标 ref，多个用逗号分隔>
 NAVI_WORKSPACE_TOKEN=<独立随机服务凭证，至少 24 个字符>
 HOST=127.0.0.1
 NAVI_WORKSPACE_PORT=4316
 ```
 
-3. 从受保护的 Agent Server `/capabilities` 获取 sandboxScope，核对会话目标 ref 与该节点的卷配置。作用域或目标不符时服务拒绝读取。启动 `node --import tsx apps/agent-server/src/workspace/main.ts`。上例绑定回环地址，适合同机控制面或受保护的转发。跨主机部署请通过私网和受保护的 HTTPS 反向代理访问。
+3. 从受保护的 Agent Server `/capabilities` 获取 storageScope（[密钥轮换与旧工作区](scheduling.md#持久卷存储归属)），核对会话目标 ref 与该节点的卷配置。作用域或目标不符时服务拒绝读取。启动 `node --import tsx apps/agent-server/src/workspace/main.ts`。上例绑定回环地址，适合同机控制面或受保护的转发。跨主机部署请通过私网和受保护的 HTTPS 反向代理访问。
 4. 在控制面设置 `NAVI_VOLUME_URL` 为上述服务的根地址，并设置相同的 `NAVI_WORKSPACE_TOKEN`。保留检查点服务原有的 `NAVI_WORKSPACE_URL`。重启配置变更的服务。节点不需要沙箱或模型密钥。
 5. 验收时选择已休眠或已释放的会话。检查工作区响应为 `volumeState=mounted`，核对目录、源码、下载及沙箱状态。服务拒绝可写挂载，浏览时不会发起实例创建或唤醒请求。无法读取时，最近一次交付仅展示已发布产物，不能据此判断卷中是否存在其他文件。
 

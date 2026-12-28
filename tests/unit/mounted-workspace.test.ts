@@ -26,6 +26,12 @@ it("rejects unknown credentials, foreign scopes, unrelated targets and user path
         headers: { authorization: `Bearer ${auth}` },
         payload,
       });
+    expect((await request({ ...valid, storageScope: "c".repeat(64) })).statusCode).toBe(403);
+    expect(
+      (
+        await request({ ...valid, sandboxScope: "c".repeat(64), storageScope: valid.sandboxScope })
+      ).json(),
+    ).toEqual({ state: "unavailable" });
     expect((await request(valid, "wrong")).statusCode).toBe(403);
     expect((await request({ ...valid, sandboxScope: "c".repeat(64) })).statusCode).toBe(403);
     expect(

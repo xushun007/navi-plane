@@ -3,6 +3,7 @@ import type { FastifyBaseLogger } from "fastify";
 import {
   append,
   attachTrace,
+  authorizeMount,
   dispatch,
   finish,
   type Lease,
@@ -18,7 +19,7 @@ import {
   updateSteps,
 } from "../../storage.ts";
 import { candidatesFor } from "../scheduling/registry.ts";
-import { OversizedEvent, startExecution } from "./agent-client.ts";
+import { OversizedEvent, sendPermit, startExecution } from "./agent-client.ts";
 import { relayApproval } from "./approvals.ts";
 import { deltaBatch } from "./delta-batch.ts";
 import { RunTimeout, watchExecution } from "./run-timeouts.ts";
@@ -87,6 +88,7 @@ export async function execute(lease: Lease, logger: FastifyBaseLogger) {
     const steps = new Map<string, Step>();
     let currentItem: string | undefined;
     let hasAnswer = false;
+    let mountedAllowed = false;
     let context: ContextReport | undefined;
     let firstOutputMs: number | undefined;
     async function recordContext(report: ContextReport) {
@@ -107,7 +109,16 @@ export async function execute(lease: Lease, logger: FastifyBaseLogger) {
       }
       await deltas.boundary();
       controller.signal.throwIfAborted();
+      if (event.type === "mount.request") {
+        if (mountedAllowed || !node.sandboxScope || !(await authorizeMount(lease, node.runtimeId)))
+          throw Error("Mount denied");
+        await sendPermit(node, id, event.id, controller.signal);
+        mountedAllowed = true;
+        continue;
+      }
       if (event.type === "sandbox") {
+        if (input.target?.cloud?.storage === "agenticfs" && !mountedAllowed)
+          throw Error("Unauthorized mount");
         if (
           !input.target?.cloud ||
           !node.sandboxScope ||

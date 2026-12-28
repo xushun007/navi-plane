@@ -48,7 +48,7 @@ export function cloudSession(
   config: E2BConfig,
   parent: AbortSignal,
   create = createE2B,
-  binding?: Binding & { workspaceGit?: WorkspaceGit },
+  binding?: Binding & { workspaceGit?: WorkspaceGit; authorizeMount?: () => Promise<void> },
 ) {
   const direct = volumeBacked(config);
   let gitFailed = false;
@@ -119,6 +119,13 @@ export function cloudSession(
       } else {
         if (active >= config.maxConcurrent) throw new SandboxFailure("capacity");
         active++;
+        try {
+          await binding?.authorizeMount?.();
+          signal.throwIfAborted();
+        } catch (error) {
+          active--;
+          throw error;
+        }
         // Let creation settle even on cancellation so any allocated guest can be released.
         // Until a first mount is bound, even a lost create response can leave
         // an instance with access to the session's persistent directory.

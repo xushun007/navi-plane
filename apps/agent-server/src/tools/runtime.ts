@@ -5,6 +5,7 @@ import type { Provider } from "../bootstrap/config.ts";
 import { skillInstructions } from "../capabilities/instructions.ts";
 import { openMcp } from "../capabilities/mcp.ts";
 import { waitForDecision } from "../execution/approvals.ts";
+import { requestMount } from "../execution/mount.ts";
 import { cloudSession } from "../sandbox/session.ts";
 import type { prepareWorkspace } from "../workspace/workspace.ts";
 import { fileTool, saveName } from "./artifacts.ts";
@@ -35,6 +36,7 @@ export async function openRuntime(
     ? cloudSession(provider.cloud, signal, undefined, {
         sessionId: input.sessionId,
         workspaceGit: input.workspaceGit,
+        authorizeMount: provider.cloud.agenticFS ? () => requestMount(input.runId) : undefined,
         id: input.sandboxId,
         report(sandbox) {
           updates.push({ type: "sandbox", sandbox });

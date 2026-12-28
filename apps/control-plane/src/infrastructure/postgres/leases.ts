@@ -20,10 +20,12 @@ export async function claim(id?: string): Promise<Lease | undefined> {
 // Serialize only the database reservation. Never hold a lock across network I/O.
 export async function dispatch(lease: Lease, nodes: NodeInfo[]) {
   return db.transaction(async (tx) => {
-    // Reserve before exposing a reusable guest or a persistent mount to the agent.
-    // Acquire Session before Run and before the global capacity lock.
+    // Workspace lifecycle operations also lock Workspace before Session.
+    const [workspace] = await tx.execute(sql`SELECT w.id,w.storage_scope FROM workspaces w
+      JOIN runs r ON r."sessionId"=w.session_id WHERE r.id=${lease.id}
+      AND w.target->'cloud'->>'storage'='agenticfs' AND w.status='active' FOR UPDATE OF w`);
     const [guest] =
-      await tx.execute(sql`SELECT s.id,s.sandbox->>'state' AS state,s.sandbox->>'sandboxScope' AS scope FROM sessions s
+      await tx.execute(sql`SELECT s.id,s.target->'cloud'->>'storage' AS storage,s.sandbox->>'state' AS state,s.sandbox->>'sandboxScope' AS scope FROM sessions s
       JOIN runs r ON r."sessionId"=s.id WHERE r.id=${lease.id}
       AND (s.sandbox->>'state' IN ('running','paused') OR s.target->'cloud'->>'storage'='agenticfs')
       FOR UPDATE OF s`);
@@ -34,10 +36,21 @@ export async function dispatch(lease: Lease, nodes: NodeInfo[]) {
     }>(sql`SELECT "runtimeId", count(*)::int AS active
       FROM runs WHERE status='RUNNING' AND dispatched GROUP BY "runtimeId"`);
     // Check the authoritative binding under the Session lock before granting a writer.
-    const eligible =
-      guest?.state === "running" || guest?.state === "paused"
-        ? nodes.filter((node) => !!node.sandboxScope && node.sandboxScope === guest.scope)
-        : nodes;
+    const eligible = nodes.filter((node) => {
+      if (
+        (guest?.state === "running" || guest?.state === "paused") &&
+        (!node.sandboxScope || node.sandboxScope !== guest.scope)
+      )
+        return false;
+      if (guest?.storage !== "agenticfs") return true;
+      if (!workspace || !node.sandboxScope || !node.storageScope) return false;
+      // No historical authority for an existing instance: require reconciliation.
+      const pinned = workspace.storage_scope ?? guest.scope;
+      if (!pinned) return !guest.state;
+      // A legacy credential-scoped workspace can adopt an explicit ID only
+      // while the original credential is still present.
+      return pinned === node.storageScope || pinned === node.sandboxScope;
+    });
     const selected = selectRuntime(
       eligible,
       new Map(load.map((row) => [row.runtimeId, row.active])),
@@ -58,12 +71,32 @@ export async function dispatch(lease: Lease, nodes: NodeInfo[]) {
       sql`UPDATE runs SET dispatched=true,"runtimeId"=${selected.runtimeId},sequence=sequence+1 WHERE ${writable(lease)} AND NOT dispatched RETURNING id`,
     );
     if (!rows.length) return;
-    if (guest) {
+    if (guest?.storage === "agenticfs" && workspace.storage_scope !== selected.storageScope) {
+      await tx.execute(
+        sql`UPDATE workspaces SET storage_scope=${selected.storageScope},updated_at=now() WHERE id=${workspace.id}`,
+      );
+    }
+    if (guest && guest.storage !== "agenticfs") {
       const [reserved] = await tx.execute(sql`UPDATE sessions SET sandbox_writer=${lease.id}
         WHERE id=${guest.id} AND sandbox_writer IS NULL RETURNING id`);
       if (!reserved) throw Error("Sandbox writer not released");
     }
     return selected;
+  });
+}
+// Lock Session before Run. Cancellation and expiry before this grant leave
+// no writer. After commit, even a lost permit response must preserve it.
+export async function authorizeMount(lease: Lease, runtimeId: string) {
+  return db.transaction(async (tx) => {
+    const [session] =
+      await tx.execute(sql`SELECT s.id FROM sessions s JOIN runs r ON r."sessionId"=s.id
+ WHERE r.id=${lease.id} AND s.target->'cloud'->>'storage'='agenticfs'
+ AND s.sandbox_writer IS NULL AND s.sandbox->'pending' IS NULL
+ AND (s.sandbox_until IS NULL OR s.sandbox_until<=clock_timestamp()) FOR UPDATE OF s`);
+    if (!session) return false;
+    const [row] = await tx.execute(sql`UPDATE sessions SET sandbox_writer=${lease.id}
+ WHERE id=${session.id} AND EXISTS(SELECT FROM runs WHERE ${writable(lease)} AND dispatched AND "runtimeId"=${runtimeId}) RETURNING id`);
+    return !!row;
   });
 }
 // Only a matching pre-execution receipt can end a dispatched Run without

@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { loadRegistry } from "../../apps/agent-server/src/bootstrap/config.ts";
+import { grantMount, guardedEvents } from "../../apps/agent-server/src/execution/mount.ts";
 import { codexTools } from "../../apps/agent-server/src/harness/codex/tools.ts";
 import * as e2b from "../../apps/agent-server/src/sandbox/e2b.ts";
 import { prepareGit } from "../../apps/agent-server/src/sandbox/git.ts";
@@ -310,22 +311,18 @@ it("binds Codex Bash to persistent /work without uploading a stale snapshot or c
   const create = vi.spyOn(e2b, "createE2B").mockResolvedValue({ ...guest, info, reused: true });
   const checkpoint = vi.fn(async () => crypto.randomUUID());
   try {
-    const runtime = await openRuntime(
-      {
-        target,
-        workspaceGit,
-        sessionId,
-        sandboxId: info.id,
-        sandboxScope: registry.sandboxScope,
-        workspaceVersion: null,
-        harnessState: null,
-        text: "/review-guide inspect",
-      },
-      provider,
-      { cwd, checkpoint },
-      [],
-      controller.signal,
-    );
+    const input = {
+      runId: crypto.randomUUID(),
+      target,
+      workspaceGit,
+      sessionId,
+      sandboxId: info.id,
+      sandboxScope: registry.sandboxScope,
+      workspaceVersion: null,
+      harnessState: null,
+      text: "/review-guide inspect",
+    };
+    const runtime = await openRuntime(input, provider, { cwd, checkpoint }, [], controller.signal);
     try {
       expect(runtime.guidance).toContain("/work/repo");
       expect(runtime.guidance).not.toMatch(/mnt\/data|Only successful commands checkpoint/);
@@ -335,11 +332,18 @@ it("binds Codex Bash to persistent /work without uploading a stale snapshot or c
       expect(tools.specs.map((t) => t.name)).toEqual(["bash", "Skill"]);
       expect(create).not.toHaveBeenCalled();
       const events = [];
-      for await (const event of tools.invoke(
+      const stream = tools.invoke(
         { tool: "bash", callId: "one", arguments: { command: "pwd" } },
         () => {},
-      ))
+      );
+      for await (const event of guardedEvents(input, stream, controller.signal)) {
+        if (event.type === "mount.request") {
+          expect(create).not.toHaveBeenCalled();
+          expect(grantMount(input.runId, event.id)).toBe(true);
+        }
         events.push(event);
+      }
+      expect(events.filter((event) => event.type === "mount.request")).toHaveLength(1);
       expect(create).toHaveBeenCalledWith(
         provider.cloud,
         expect.objectContaining({ sessionId, id: info.id }),

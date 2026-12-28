@@ -110,6 +110,7 @@ export const execution = prompt
     runId: z.uuid().optional(),
     runtimeId: z.uuid().optional(),
     sandboxScope,
+    storageScope: sandboxScope,
     sandboxId: sandboxAction.shape.id.optional(),
     sessionId: z.uuid(),
     target,
@@ -126,7 +127,9 @@ export const execution = prompt
     "Missing workspace version",
   );
 export type Execution = z.infer<typeof execution>;
+export const mountPermit = z.strictObject({ runId: z.uuid(), runtimeId: z.uuid(), id: z.uuid() });
 export const agentEvent = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.literal("mount.request"), id: z.uuid() }),
   z.object({ type: z.literal("sandbox"), sandbox: sandboxInfo }),
   z.object({ type: z.literal("steering"), id: z.uuid(), status: z.enum(["accepted", "applied"]) }),
   z.object({ type: z.literal("plan"), plan }),
@@ -162,8 +165,9 @@ export const agentEvent = z.discriminatedUnion("type", [
 ]);
 export type AgentEvent = z.infer<typeof agentEvent>;
 
-export const executionProtocol = "workspace-v3-cloud";
+export const executionProtocol = "workspace-v4-mount";
 export const runtimeHealth = capabilities.extend({
+  storageScope: sandboxScope,
   skillPackages: z.literal(true).optional(),
   sandboxScope,
   skillImport: z.literal(true).optional(),
@@ -242,6 +246,7 @@ export const volumeLookup = sandboxRequest
   .omit({ action: true })
   .extend({
     sandboxScope: sandboxScope.unwrap(),
+    storageScope: sandboxScope,
     path: workPath.optional(),
   })
   .strict();

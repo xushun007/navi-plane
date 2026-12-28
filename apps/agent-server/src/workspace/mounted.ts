@@ -41,7 +41,7 @@ export function registerMountedVolume(app: FastifyInstance) {
     if (
       target.cloud?.storage !== "agenticfs" ||
       !mount.targets.includes(target.ref) ||
-      sandboxScope !== mount.scope
+      (input.data.storageScope ?? sandboxScope) !== mount.scope
     )
       return reply.code(403).send();
     if (active >= 4) return reply.code(503).send();

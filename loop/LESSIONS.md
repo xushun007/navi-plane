@@ -202,6 +202,12 @@
 - 代码复核发现，AgenticFS 实例已释放时，同一 Run 可在旧绑定仍可见时创建替代实例。新实例 ID 回传前失联，旧实例的释放回执不足以证明新挂载已停止。风险路径已确认，未在云端复现。
 - 已绑定共享存储时遇到旧实例消失，停止本次创建，先由控制面刷新并确认释放。首次挂载响应丢失时禁止继续命令或发布成功。通过 e2b-sdk.test.ts 的本地 SDK 请求记录验证仅查询旧实例，cloud-session.test.ts 验证不重试首次挂载。
 
+### ADR-008 补充，挂载前失败阻塞续聊
+
+- 2026-12-28 在隔离 PostgreSQL 复现。AgenticFS Run 派发后以 parse 失败，实例为空但 sandbox_writer 非空，下一轮返回 SANDBOX_UNCONFIRMED。已确认派发时过早占用，且没有实例可供核实。
+- 首次访问实例前申请写入权，先提交占用再通知执行节点。未授权时任何节点均不得挂载。已授权后即使实例 ID 缺失也不能推断挂载未发生，旧占用禁止批量清除。
+- 回归覆盖 tests/unit/mount-permit.test.ts 的错误令牌、取消、重复授权，以及 tests/integration/sandbox.test.ts 的解析失败、模型失败、失租、取消与授权后未知结果。
+
 ## LP-019 终端停止未确认仍放行写入
 
 - 现象和影响。注入停止失败后仍能收到 checkpoint 和 closed，后续 Run 可能与未退出的终端同时写入。Web 服务变更同样可能在 HTTP 失败后继续执行。控制流已确认，真实云端是否发生过重叠待核实。
@@ -233,6 +239,11 @@
 - **原因与置信度**　已复现错误派发，置信度高。旧执行输入仅带实例 ID，按目标匹配无法区分云凭据。终端、预览、服务也缺少归属约束。
 - **修复与防复发**　复用时从 Session 读取标识，派发授权在行锁内复核，节点访问前验证本地配置。连接缓存按配置隔离，写回校验实例 ID、归属及写入权。清理仍可由同配置的其他版本执行。旧绑定只能通过正向检查补录，查无实例不能证明已释放。
 - **回归**　[sandbox](../tests/integration/sandbox.test.ts) 验证 B 未收到派发、A 恢复后沿用原 ID、错误回执被拒及旧记录处理。[terminal](../tests/integration/terminal.test.ts) 覆盖终端、预览、服务拒绝跨配置访问。[sandbox-config](../tests/unit/sandbox-config.test.ts) 覆盖密钥轮换。真实双账号验收待完成。
+
+### LP-022 补充，释放计算后仍需核对持久卷
+
+- 2026-12-28 隔离 PostgreSQL 复现。原实例暂停时不同 Scope 的节点被拒绝，释放后同一节点却可被派发。旧派发只核对存活实例，存储归属没有独立保存。未观察到真实云端数据串读。
+- 在 Workspace 中保留存储归属，派发时锁定记录并校验。执行节点复核存储标识，独立读取服务按同一标识校验。回归覆盖 sandbox.test.ts、schema-migrations.test.ts、sandbox-config.test.ts 和 mounted-workspace.test.ts。
 
 ## LP-021 实时预览必须保留同应用跳转
 

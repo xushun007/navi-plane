@@ -1,4 +1,4 @@
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { defaultSandboxRetentionSeconds } from "@navi/protocol/internal";
 import { z } from "zod";
 import { type AgenticFS, parseStorage } from "./agenticfs.ts";
@@ -49,6 +49,19 @@ export function volumePath(config: E2BConfig) {
 export function sandboxScope(config: E2BConfig) {
   return createHmac("sha256", config.apiKey)
     .update(JSON.stringify(["e2b-v1", config.apiUrl, config.domain]))
+    .digest("hex");
+}
+
+// A deployment may attest the same physical volume across key rotations.
+// Without that declaration only the original credential can remount.
+export function storageScope(config: E2BConfig, identity?: string) {
+  const storage = config.agenticFS;
+  if (!storage) return;
+  if (identity === undefined) return sandboxScope(config);
+  if (!/^[a-zA-Z0-9_.-]{1,128}$/.test(identity)) throw Error("Invalid SANDBOX_STORAGE_ID");
+  const resource = "volume" in storage ? storage.volume : storage.accessPoint;
+  return createHash("sha256")
+    .update(JSON.stringify(["agenticfs-v1", config.apiUrl, config.domain, identity, resource]))
     .digest("hex");
 }
 

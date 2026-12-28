@@ -20,6 +20,7 @@ import {
   parseSandbox,
   sandboxEnvironment,
   sandboxScope,
+  storageScope,
   volumeBacked,
 } from "../sandbox/config.ts";
 
@@ -327,6 +328,7 @@ function buildRegistry(env: NodeJS.ProcessEnv, cloud: E2BConfig | undefined) {
     capabilities: { target, agents, ...(legacy && { continuations: [legacy] }) },
     resolve,
     sandboxScope: scope,
+    storageScope: cloud && storageScope(cloud, env.SANDBOX_STORAGE_ID),
     resolveBound(request: Pick<SandboxRequest, "target" | "sandboxScope">) {
       if (!request.sandboxScope || request.sandboxScope !== scope) return;
       return resolve(request.target)?.cloud;

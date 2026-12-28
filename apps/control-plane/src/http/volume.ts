@@ -74,7 +74,14 @@ export async function readVolume(
       headers: node.headers,
       redirect: "error",
       signal: AbortSignal.timeout(29000),
-      body: JSON.stringify({ sessionId, id, sandboxScope, target: row.target, path: file?.path }),
+      body: JSON.stringify({
+        sessionId,
+        id,
+        sandboxScope,
+        storageScope: mounted ? row.storageScope : undefined,
+        target: row.target,
+        path: file?.path,
+      }),
     })
       .then(async (res) => {
         if (!res.ok) {
