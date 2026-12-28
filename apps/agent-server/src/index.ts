@@ -11,6 +11,7 @@ import {
   rejectionStatus,
   sandboxRequest,
   serviceRequest,
+  volumeLookup,
 } from "@navi/protocol/internal";
 import { serviceLogger } from "@navi/protocol/logging";
 import { approvalDecision, bodyLimit, mcpCheck, steerInput, traceRef } from "@navi/protocol/public";
@@ -29,6 +30,7 @@ import { manageE2B } from "./sandbox/e2b.ts";
 import { lookupPreview, previewSocket } from "./sandbox/preview.ts";
 import { manageService } from "./sandbox/services.ts";
 import { terminalSession } from "./sandbox/terminal.ts";
+import { browseVolume } from "./sandbox/volume-files.ts";
 import { workspaceHandler } from "./workspace/api.ts";
 
 // Validate the experimental isolation contract before advertising the adapter.
@@ -87,6 +89,14 @@ app.post("/preview", async (req, reply) => {
   const config = loadRegistry().resolveBound(parsed.data);
   if (!config) return reply.code(404).send();
   return lookupPreview(config, parsed.data);
+});
+app.post("/volume", async (req, reply) => {
+  reply.header("Cache-Control", "no-store");
+  const parsed = volumeLookup.safeParse(req.body);
+  if (!parsed.success) return reply.code(400).send();
+  const config = loadRegistry().resolveBound(parsed.data);
+  if (!config?.agenticFS) return reply.code(404).send();
+  return browseVolume(config, parsed.data).catch(() => ({ state: "unavailable" }));
 });
 app.post("/services", async (req, reply) => {
   reply.header("Cache-Control", "no-store");

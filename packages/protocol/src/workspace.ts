@@ -34,6 +34,7 @@ export const workEntries = z.array(workEntry).max(workspaceLimits.maxEntries);
 export type WorkEntry = z.infer<typeof workEntry>;
 export const workList = z.strictObject({
   workspace: workspaceInfo.optional(),
+  skipped: z.int().nonnegative().optional(),
   version: workVersion,
   running: z.boolean(),
   entries: workEntries,

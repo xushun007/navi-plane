@@ -103,3 +103,9 @@ test -d "$dir"
 mount --bind "$dir" /mnt/data
 mountpoint -q /mnt/data`;
 }
+
+// Check from the unprivileged process namespace. A writable local directory
+// left by a previous command is never proof of a mounted volume.
+export function mountCheck(storage: AgenticFS) {
+  return `test ! -L /mnt/data && ${"volume" in storage ? "test ! -x /mnt/navi && " : ""}grep -q ' /mnt/data ' /proc/self/mountinfo && test -r /mnt/data && test -w /mnt/data && test -x /mnt/data`;
+}

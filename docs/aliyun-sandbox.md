@@ -43,4 +43,6 @@ pnpm sandbox:check --live
 
 已有模型和数据库配置时，运行 `pnpm dev:pool:cloud`，新建会话并选择「云端 Linux」。默认空闲 30 分钟休眠，连续未使用 2 小时释放。释放沙箱后卷内数据仍保留。
 
+修改环境文件后重启对应云端 Agent Server，在新会话中确认目标标有 AgenticFS。旧会话沿用创建时的配置。用 Bash 执行 `mountpoint -q /mnt/data && ls -la /mnt/data`，在「工作区 → 持久卷」查看文件。挂载缺失时停止操作，不要用 mkdir 补建挂载点。
+
 **常见问题**　遇到 `403 mount_denied`，检查卷绑定的角色、FC 信任关系和接入点授权。实例创建成功但目录访问超时，检查 VPC、安全组和存储端点出站规则。详见[挂载说明](sandbox.md#已创建存储卷)和[完整 GitHub 验收](workspace.md#跨实例验收)。

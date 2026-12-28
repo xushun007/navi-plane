@@ -3,7 +3,11 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import postgres from "postgres";
 import { expect, it, vi } from "vitest";
-import { executionProtocol, sandboxRequest } from "../../packages/protocol/src/internal.ts";
+import {
+  executionProtocol,
+  sandboxRequest,
+  volumeLookup,
+} from "../../packages/protocol/src/internal.ts";
 
 it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
   "binds sandbox events to the lease and owner and serializes lifecycle transitions with run admission",
@@ -38,6 +42,11 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       ref: "a".repeat(64),
       cloud: { allowInternet: false },
     };
+    const volumeTarget = {
+      ...target,
+      cloud: { allowInternet: false, storage: "agenticfs" as const },
+    };
+    let volumeOnline = false;
     const runtimeId = randomUUID();
     const actions: string[] = [];
     const ids: (string | undefined)[] = [];
@@ -56,7 +65,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       if (req.url === "/capabilities")
         return res.end(
           JSON.stringify({
-            target: retired ? null : target,
+            target: retired ? null : volumeOnline ? volumeTarget : target,
             sandboxScope: advertisedScope,
             executionProtocol,
             runtimeId,
@@ -67,6 +76,24 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       let raw = "";
       for await (const chunk of req) raw += chunk;
       const body = JSON.parse(raw);
+      if (req.url === "/volume") {
+        const lookup = volumeLookup.parse(body);
+        if (lookup.id !== info.id || lookup.sandboxScope !== sandboxScope)
+          return res.writeHead(403).end();
+        const revision = "b".repeat(64);
+        return res.end(
+          JSON.stringify(
+            lookup.path
+              ? { state: "file", revision, content: "aGk=" }
+              : {
+                  state: "list",
+                  revision,
+                  entries: [{ path: "notes.txt", bytes: 2, text: true, kind: "file" }],
+                  skipped: 0,
+                },
+          ),
+        );
+      }
       if (req.url === "/execute") {
         if (body.sandboxId && body.sandboxScope !== sandboxScope) return res.writeHead(403).end();
         ids.push(body.sandboxId);
@@ -425,6 +452,31 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       expect(await store.submit(users[0], mounted.id, "next", randomUUID())).toBe(
         "SANDBOX_UNCONFIRMED",
       );
+
+      volumeOnline = true;
+      state = "running";
+      const live = await store.createSession(users[0], volumeTarget);
+      const submitted = await store.submit(users[0], live.id, "test", randomUUID());
+      if (!submitted || typeof submitted === "string") throw Error("missing session");
+      const run = await store.claim(submitted.data.id);
+      if (!run) throw Error("missing claim");
+      await execute(run, app.log);
+      const volume = (i: number, query = "") =>
+        app.inject({
+          method: "GET",
+          url: `/v1/sessions/${live.id}/workspace/volume${query}`,
+          headers: {
+            authorization: `Basic ${Buffer.from(`${users[i].username}:${users[i].password}`).toString("base64")}`,
+          },
+        });
+      for (const i of [1, 2]) expect((await volume(i)).statusCode).toBe(404);
+      const listing = await volume(0);
+      expect(listing.statusCode).toBe(200);
+      expect(listing.json().entries[0].path).toBe("notes.txt");
+      expect((await volume(0, `?path=notes.txt&version=${listing.json().version}`)).body).toBe(
+        "hi",
+      );
+      expect((await volume(0, `?path=notes.txt&version=${"a".repeat(64)}`)).statusCode).toBe(409);
     } finally {
       unblock();
       other.close();

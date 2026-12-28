@@ -6,7 +6,7 @@ import {
 } from "@navi/protocol/internal";
 import type { Sandbox } from "e2b";
 import { RecordReader } from "../workspace/work-file.ts";
-import { bindVolume, storageMetadata, volumeRoot } from "./agenticfs.ts";
+import { bindVolume, mountCheck, storageMetadata, volumeRoot } from "./agenticfs.ts";
 import { restoreStream } from "./checkpoint.ts";
 import { type E2BConfig, packageEnvironment, sandboxScope } from "./config.ts";
 import { SandboxFailure } from "./failure.ts";
@@ -99,6 +99,20 @@ export async function manageE2B(config: E2BConfig, { sessionId, id, action }: Sa
   return updated;
 }
 
+export async function verifyMount(config: E2BConfig, guest: Pick<Guest, "run">) {
+  if (!config.agenticFS) return;
+  const result = await guest
+    .run(mountCheck(config.agenticFS), {
+      user: "user",
+      cwd: "/",
+      signal: AbortSignal.timeout(15000),
+      timeoutMs: 12000,
+      limit: 4096,
+    })
+    .catch(() => undefined);
+  if (result?.exitCode !== 0) throw new SandboxFailure("mount_isolation");
+}
+
 export type Binding = { sessionId: string; id?: string; report: (info: SandboxInfo) => void };
 export async function createE2B(config: E2BConfig, binding?: Binding): Promise<Guest> {
   const { E2B, AuthenticationError, RateLimitError, ServiceBusyError } = await import("e2b");
@@ -107,8 +121,10 @@ export async function createE2B(config: E2BConfig, binding?: Binding): Promise<G
     const current = await inspect(config, binding.sessionId, binding.id);
     if (current.state !== "released") {
       const sandbox = await Sandbox.connect(current.id, { timeoutMs: config.idleSeconds * 1000 });
+      const guest = adapter(sandbox, { ...current, state: "running" }, true, config);
+      await verifyMount(config, guest);
       remember(config, binding.sessionId, sandbox);
-      return adapter(sandbox, { ...current, state: "running" }, true, config);
+      return guest;
     }
     // A late release observation for this ID must never unlock a replacement
     // that already mounts the same files but has not reported its ID yet.
@@ -167,19 +183,7 @@ export async function createE2B(config: E2BConfig, binding?: Binding): Promise<G
       });
       if (result.exitCode !== 0) throw new SandboxFailure("mount_isolation");
     }
-    if (config.agenticFS) {
-      const check = await guest.run(
-        `${named ? "test ! -x /mnt/navi && " : ""}grep -q ' /mnt/data ' /proc/self/mountinfo && test -r /mnt/data && test -w /mnt/data && test -x /mnt/data`,
-        {
-          user: "user",
-          cwd: "/",
-          signal: AbortSignal.timeout(15000),
-          timeoutMs: 12000,
-          limit: 4096,
-        },
-      );
-      if (check.exitCode !== 0) throw new SandboxFailure("restore");
-    }
+    await verifyMount(config, guest);
     if (binding) remember(config, binding.sessionId, sandbox);
     return guest;
   } catch (error) {
@@ -308,11 +312,11 @@ export async function connectTerminal(
   const info = await inspect(config, sessionId, id);
   if (info.state !== "running") throw new Error("Sandbox unavailable");
   const { E2B } = await import("e2b");
-  return remember(
-    config,
-    sessionId,
-    await new E2B(options(config)).Sandbox.connect(id, { timeoutMs: config.idleSeconds * 1000 }),
-  );
+  const sandbox = await new E2B(options(config)).Sandbox.connect(id, {
+    timeoutMs: config.idleSeconds * 1000,
+  });
+  await verifyMount(config, adapter(sandbox, info, true, config));
+  return remember(config, sessionId, sandbox);
 }
 
 export async function previewGuest(config: E2BConfig, sessionId: string, id: string) {

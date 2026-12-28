@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { type E2BConfig, sandboxScope } from "../apps/agent-server/src/sandbox/config.ts";
 import { createE2B, manageE2B } from "../apps/agent-server/src/sandbox/e2b.ts";
+import { browseVolume } from "../apps/agent-server/src/sandbox/volume-files.ts";
 
 export function volumeCommands(marker: string) {
   if (!/^[a-f0-9-]{36}$/.test(marker)) throw Error("Invalid test marker");
@@ -45,7 +46,8 @@ export async function verifyVolume(config: E2BConfig) {
   const sessionId = randomUUID();
   console.log("本次验收 Session", sessionId);
   let previous: string | undefined;
-  for (const command of volumeCommands(randomUUID())) {
+  const marker = randomUUID();
+  for (const command of volumeCommands(marker)) {
     const guest = await createE2B(
       { ...config, idleSeconds: 300, allowInternet: false, allowedDomains: undefined },
       { sessionId, report: () => {} },
@@ -53,6 +55,20 @@ export async function verifyVolume(config: E2BConfig) {
     const id = guest.info?.id;
     try {
       if (!id || id === previous) throw Error("Missing fresh sandbox identity");
+      if (previous) {
+        const path = `navi-check-${marker}/repo/untracked`;
+        const list = await browseVolume(config, { sessionId, id });
+        const file = await browseVolume(config, { sessionId, id, path });
+        if (
+          list.state !== "list" ||
+          !list.entries.some((entry) => entry.path === path) ||
+          file.state !== "file" ||
+          file.revision !== list.revision ||
+          Buffer.from(file.content, "base64").toString() !== marker
+        )
+          throw Error("Volume browser failed");
+        console.log("工作区持久卷目录和未跟踪文件读取通过。");
+      }
       const result = await guest.run(command, {
         user: "user",
         cwd: "/",

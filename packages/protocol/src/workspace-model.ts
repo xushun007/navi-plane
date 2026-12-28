@@ -25,6 +25,7 @@ export const workspaceInfo = z.strictObject({
   id: z.uuid(),
   status: z.enum(["active", "archived"]),
   git: workspaceGit.optional(),
+  storage: z.literal("agenticfs").optional(),
   gitEligible: z.boolean(),
   sessionId: z.uuid().optional(),
   ref: z.string().length(64).optional(),

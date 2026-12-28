@@ -26,7 +26,8 @@ function download(path: string, blob: Blob) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 export default function WorkspacePanel({ id, revision, ...panel }: Props) {
-  const api = useMemo(() => workspaceFiles(id), [id]);
+  const [volume, setVolume] = useState(false);
+  const api = useMemo(() => workspaceFiles(id, volume), [id, volume]);
   const [list, setList] = useState<WorkList>();
   const [error, fail] = useState("");
   const [refreshing, busy] = useState(false);
@@ -55,11 +56,17 @@ export default function WorkspacePanel({ id, revision, ...panel }: Props) {
           prev?.version === next.version ? { ...next, entries: prev.entries } : next,
         );
     } catch (e) {
-      if (key === generation.current) fail(explain(e));
+      if (key === generation.current) {
+        if (volume) {
+          setList(undefined);
+          setLoaded(undefined);
+        }
+        fail(explain(e));
+      }
     } finally {
       if (key === generation.current) busy(false);
     }
-  }, [api]);
+  }, [api, volume]);
   useEffect(() => {
     if (!revision || panel.minimized) return;
     void refresh();
@@ -86,6 +93,17 @@ export default function WorkspacePanel({ id, revision, ...panel }: Props) {
     };
   }, [api, path, entry?.text, version, file, error]);
 
+  function switchRoot(next: boolean) {
+    if (volume === next) return;
+    generation.current++;
+    setVolume(next);
+    setList(undefined);
+    setLoaded(undefined);
+    showTree(true);
+    select("");
+    view("source");
+    fail("");
+  }
   function open(next: string) {
     if (next !== path) {
       select(next);
@@ -102,7 +120,13 @@ export default function WorkspacePanel({ id, revision, ...panel }: Props) {
       controls={
         <>
           <span className="work-state" role="status">
-            {list?.running ? "运行中 · 只读" : refreshing ? "同步中…" : "/work · 只读"}
+            {list?.running
+              ? "运行中 · 只读"
+              : refreshing
+                ? "同步中…"
+                : volume
+                  ? "/mnt/data · 只读"
+                  : "/work · 只读"}
           </span>
           <button
             type="button"
@@ -117,6 +141,24 @@ export default function WorkspacePanel({ id, revision, ...panel }: Props) {
         </>
       }
     >
+      {(volume || list?.workspace?.storage === "agenticfs") && (
+        <div className="artifact-tools work-roots">
+          <div className="artifact-switch">
+            <button type="button" aria-pressed={!volume} onClick={() => switchRoot(false)}>
+              工作文件
+            </button>
+            <button type="button" aria-pressed={volume} onClick={() => switchRoot(true)}>
+              持久卷
+            </button>
+          </div>
+          <small>{volume ? "/mnt/data · 实时读取" : "/work · 已保存的检查点"}</small>
+        </div>
+      )}
+      {!!list?.skipped && (
+        <div className="artifact-hint">
+          已略过 {list.skipped} 项链接、特殊文件或超过 2 MiB 的文件。
+        </div>
+      )}
       {error && (
         <div className="artifact-hint" role="alert">
           {error}{" "}
@@ -130,7 +172,7 @@ export default function WorkspacePanel({ id, revision, ...panel }: Props) {
           </button>
         </div>
       )}
-      {list && (
+      {!volume && list && (
         <ImportArtifact
           sessionId={id}
           list={list}
@@ -140,7 +182,7 @@ export default function WorkspacePanel({ id, revision, ...panel }: Props) {
           }}
         />
       )}
-      {list && (
+      {!volume && list && (
         <WorkspaceDetails
           key={list.workspace?.id}
           list={list}
@@ -155,7 +197,7 @@ export default function WorkspacePanel({ id, revision, ...panel }: Props) {
       <div ref={layout} className="work-layout" data-open={tree} data-selected={!!path}>
         {list && list.entries.length > 0 && (
           <div className="work-sidebar">
-            <div className="work-label">/work</div>
+            <div className="work-label">{volume ? "/mnt/data" : "/work"}</div>
             <FileTree key={list.version} entries={list.entries} selected={path} onSelect={open} />
           </div>
         )}
@@ -231,7 +273,13 @@ export default function WorkspacePanel({ id, revision, ...panel }: Props) {
                 : !path
                   ? list.entries.length
                     ? "选择文件查看内容"
-                    : "工作区为空。可导入历史产物，或让 Agent 将源码写入 /work。"
+                    : volume
+                      ? "持久卷没有可显示的文件。"
+                      : list.workspace?.storage === "agenticfs"
+                        ? "尚无工作文件。切换到「持久卷」查看 Git 项目。"
+                        : list.workspace
+                          ? "工作区为空。此会话未配置持久卷，请将工作文件保存到 /work。"
+                          : "工作区为空。可导入历史产物，或让 Agent 将源码写入 /work。"
                   : !entry
                     ? "文件已移除"
                     : !entry.text

@@ -205,3 +205,9 @@
 .work-settings [role="alert"] {
   color: #a82a2a;
 }
+
+.work-roots {
+  flex-wrap: wrap;
+  gap: 8px;
+  color: #52627c;
+}

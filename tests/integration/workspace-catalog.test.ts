@@ -69,6 +69,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         ref,
         status: "active",
         gitEligible: true,
+        storage: "agenticfs",
       });
       expect(
         await store.changeWorkspace({ ...actor, ownerId: "other" }, id, "archive"),
@@ -99,6 +100,8 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         workspace: { id, git, sessionId: sid },
         entries: [],
       });
+      expect((await app.inject(`${files}/volume`)).json()).toEqual({ code: "VOLUME_OFFLINE" });
+      expect((await app.inject(`${files}/volume?path=../x&version=${ref}`)).statusCode).toBe(400);
       const checkpoint = randomUUID();
       const dir = join(root, sid, "work-checkpoints");
       await mkdir(dir, { recursive: true, mode: 0o700 });

@@ -136,6 +136,7 @@ it("prepares Git lazily as user before the first command on each cloud connectio
     prepareGit(source),
     "first",
     captureCommand(),
+    expect.stringContaining("/proc/self/mountinfo"),
     "next",
     captureCommand(),
     restoreCommand(),

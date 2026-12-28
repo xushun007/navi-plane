@@ -300,3 +300,40 @@ test("imports a published file by reference and keeps existing files intact", as
   await button.click();
   await expect(page.getByText(/已有同名文件/)).toBeVisible();
 });
+
+test("switches read-only roots without leaking previous content on volume failure", async ({
+  page,
+}) => {
+  await workspace(page, false, {
+    id: crypto.randomUUID(),
+    status: "active",
+    gitEligible: false,
+    storage: "agenticfs",
+  });
+  let offline = false;
+  await page.route("**/workspace/volume*", (route) => {
+    if (offline) return route.fulfill({ status: 409, json: { code: "VOLUME_OFFLINE" } });
+    const path = new URL(route.request().url()).searchParams.get("path");
+    if (path === "notes.txt") return route.fulfill({ body: "unique volume marker" });
+    return route.fulfill({
+      json: {
+        version: "a".repeat(64),
+        running: false,
+        skipped: 1,
+        entries: [{ path: "notes.txt", kind: "file", text: true, bytes: 20 }],
+      },
+    });
+  });
+  await page.getByRole("button", { name: "持久卷", exact: true }).click();
+  await page.getByText("notes.txt", { exact: true }).click();
+  const editor = page.locator(".work-editor .cm-content");
+  await expect(editor).toHaveText("unique volume marker");
+  await expect(editor).toHaveAttribute("contenteditable", "false");
+  await expect(page.getByText(/已略过 1 项/)).toBeVisible();
+  offline = true;
+  await page.getByRole("button", { name: "刷新工作区" }).click();
+  await expect(page.getByText(/持久卷当前离线/)).toBeVisible();
+  await expect(editor).toHaveCount(0);
+  await page.getByRole("button", { name: "工作文件", exact: true }).click();
+  await expect(page.getByText("说明.md", { exact: true })).toBeVisible();
+});

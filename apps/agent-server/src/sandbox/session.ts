@@ -5,7 +5,7 @@ import type { z } from "zod";
 import { segmented, type shellState } from "../workspace/work-file.ts";
 import { captureWork } from "./checkpoint.ts";
 import type { E2BConfig } from "./config.ts";
-import { type Binding, createE2B } from "./e2b.ts";
+import { type Binding, createE2B, verifyMount } from "./e2b.ts";
 import { SandboxFailure } from "./failure.ts";
 import { prepareGit, supportsGit } from "./git.ts";
 import { systemdCommand } from "./systemd.ts";
@@ -95,6 +95,10 @@ export function cloudSession(
     progress?: () => void,
   ) {
     assertSettled();
+    // Catch an explicit request for the reserved path even on legacy targets.
+    // This is a diagnostic guard, not a shell security boundary.
+    if (!config.agenticFS && /\/mnt\/data(?![\w.-])/.test(command))
+      throw new SandboxFailure("mount_missing");
     if (binding?.workspaceGit && (!supportsGit(config) || gitFailed))
       throw new SandboxFailure("restore");
     const expiry = new AbortController();
@@ -108,6 +112,7 @@ export function cloudSession(
       if (guest) {
         phase = "execute";
         await keepAlive(guest, expiry, signal);
+        await verifyMount(config, guest);
       } else {
         if (active >= config.maxConcurrent) throw new SandboxFailure("capacity");
         active++;

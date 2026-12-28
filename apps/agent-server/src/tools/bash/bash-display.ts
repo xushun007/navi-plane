@@ -45,6 +45,10 @@ function resultText(content: unknown) {
 // Do not persist SDK diagnostics. They may echo source code or credentials.
 const failures = new Map([
   [
+    "Cloud sandbox failure: mount_missing.",
+    "此会话未配置持久卷，命令未执行。请使用 /work，或新建启用 AgenticFS 的会话。",
+  ],
+  [
     "Cloud sandbox failure: mount_denied.",
     "云端拒绝挂载存储，请核对存储卷、RAM 角色和接入点权限。",
   ],

@@ -393,3 +393,37 @@ it("uses staged cloud transfers and removes staging files even on a failed downl
     await session.close();
   }
 });
+
+it("rejects explicit use of an unconfigured persistence path before provisioning", async () => {
+  const { session, create } = fixture();
+  try {
+    await expect(session.run("sudo mkdir -p /mnt/data/project", state, [])).rejects.toMatchObject({
+      reason: "mount_missing",
+    });
+    expect(create).not.toHaveBeenCalled();
+    await session.run("echo /mnt/database", state, []);
+    expect(create).toHaveBeenCalledOnce();
+  } finally {
+    await session.close();
+  }
+});
+
+it("does not dispatch the next command after losing the session mount", async () => {
+  const { guest, create, controller } = fixture();
+  const session = cloudSession(
+    { ...config, agenticFS: { volume: "named" } },
+    controller.signal,
+    create,
+  );
+  try {
+    await session.run("first", state, []);
+    guest.run.mockResolvedValueOnce({ ...ok, exitCode: 1 });
+    await expect(session.run("second", state, [])).rejects.toMatchObject({
+      reason: "mount_isolation",
+    });
+    expect(guest.run.mock.calls.at(-1)?.[0]).toContain("/proc/self/mountinfo");
+    expect(guest.run.mock.calls.some(([command]) => command === "second")).toBe(false);
+  } finally {
+    await session.close();
+  }
+});

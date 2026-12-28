@@ -11,6 +11,7 @@ import {
   workspaceVersion,
 } from "../storage.ts";
 import { sendDownload } from "./download.ts";
+import { registerVolume } from "./volume.ts";
 import { registerWorkspaceCatalog } from "./workspace-catalog.ts";
 
 const base = "/v1/sessions/:id/workspace";
@@ -58,6 +59,7 @@ async function access(request: Exclude<WorkspaceRequest, { action: "edit" }>) {
 
 export function registerWorkspace(app: FastifyInstance) {
   registerWorkspaceCatalog(app);
+  registerVolume(app);
   app.get(base, async (req, reply) => {
     const state = await getWorkspace(req.principal, params.parse(req.params).id);
     if (!state) return reply.code(404).send();

@@ -237,3 +237,28 @@ export const serviceRequest = terminalOpen
   .strict()
   .refine((value) => value.command.id === value.id);
 export type ServiceRequest = z.infer<typeof serviceRequest>;
+
+export const volumeLookup = sandboxRequest
+  .omit({ action: true })
+  .extend({
+    sandboxScope: sandboxScope.unwrap(),
+    path: workPath.optional(),
+  })
+  .strict();
+export const volumeReply = z.discriminatedUnion("state", [
+  z.strictObject({
+    state: z.literal("list"),
+    entries: workEntries,
+    revision: z.hash("sha256"),
+    skipped: z.int().nonnegative(),
+  }),
+  z.strictObject({
+    state: z.literal("file"),
+    content: z
+      .string()
+      .max(4 * Math.ceil(workspaceLimits.maxFileBytes / 3))
+      .base64(),
+    revision: z.hash("sha256"),
+  }),
+  z.strictObject({ state: z.enum(["missing", "unavailable", "overflow"]) }),
+]);

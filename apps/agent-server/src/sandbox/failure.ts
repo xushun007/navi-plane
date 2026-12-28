@@ -1,4 +1,5 @@
 type Reason =
+  | "mount_missing"
   | "mount_denied"
   | "mount_isolation"
   | "auth"

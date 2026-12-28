@@ -1,15 +1,19 @@
 import { workList } from "@navi/protocol/public";
 
-export function workspaceFiles(id: string) {
-  const root = `/v1/sessions/${id}/workspace`;
+export function workspaceFiles(id: string, volume = false) {
+  const root = `/v1/sessions/${id}/workspace${volume ? "/volume" : ""}`;
   const url = (path: string, version: string) =>
-    `${root}/file?${new URLSearchParams({ path, version })}`;
+    `${root}${volume ? "" : "/file"}?${new URLSearchParams({ path, version })}`;
   async function request(path: string) {
     const response = await fetch(path, {
       cache: "no-store",
       signal: AbortSignal.timeout(30000),
     });
     if (response.ok) return response;
+    if (volume && response.status === 409 && path === root)
+      throw new Error("持久卷当前离线。请先唤醒云沙箱，或通过云端 Bash 初始化实例，再刷新。");
+    if (volume && response.status === 503)
+      throw new Error("无法读取持久卷。请检查 AgenticFS 挂载和沙箱连接，再刷新。");
     if (response.status === 409) throw new Error("工作区已更新，请刷新。");
     if (response.status === 413) throw new Error("内容超出沙箱容量限制。");
     if (response.status === 404) throw new Error("工作区或文件已不可用。");
