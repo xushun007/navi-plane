@@ -6,6 +6,7 @@ import { FileTree } from "./FileTree";
 import { explain, workspaceFiles } from "./files";
 import { ImportArtifact } from "./ImportArtifact";
 import { PublishedFiles } from "./PublishedFiles";
+import { UploadFile } from "./UploadFile";
 import { WorkspaceCode } from "./WorkspaceCode";
 import { WorkspaceDetails } from "./WorkspaceDetails";
 import { canPreview, WorkspacePreview } from "./WorkspacePreview";
@@ -116,6 +117,10 @@ export default function WorkspacePanel({ id, revision, ...panel }: Props) {
     view("source");
     fail("");
   }
+  async function imported(name: string) {
+    await refresh();
+    open(name);
+  }
   function open(next: string) {
     if (next !== path) {
       select(next);
@@ -199,14 +204,10 @@ export default function WorkspacePanel({ id, revision, ...panel }: Props) {
         </div>
       )}
       {!volume && list && (!direct || list.volumeState === "live") && (
-        <ImportArtifact
-          sessionId={id}
-          list={list}
-          imported={async (name) => {
-            await refresh();
-            open(name);
-          }}
-        />
+        <>
+          <UploadFile sessionId={id} list={list} imported={imported} />
+          <ImportArtifact sessionId={id} list={list} imported={imported} />
+        </>
       )}
       {!volume && list && (
         <WorkspaceDetails

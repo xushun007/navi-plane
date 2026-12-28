@@ -427,3 +427,35 @@ test("browses a mounted volume without compute and distinguishes published files
   await expect(page.getByRole("region", { name: "最近一次交付" })).toContainText("output.md");
   await expect(page.locator(".work-editor .cm-content")).toHaveCount(0);
 });
+
+test("uploads a local text file explicitly and never retries an uncertain write", async ({
+  page,
+}) => {
+  const { files, conflict } = await workspace(page);
+  let count = 0;
+  await page.route("**/workspace/upload", (route) => {
+    const data = route.request().postDataJSON();
+    if (count++) return route.abort();
+    expect(data).toEqual({ version: "a".repeat(64), name: "local.txt", content: "本地内容" });
+    files.set(data.name, data.content);
+    conflict();
+    return route.fulfill({ json: { version: "c".repeat(64) } });
+  });
+  await page.getByText("上传本地文件").click();
+  const pick = page.getByLabel("选择本地文件");
+  const send = page.getByRole("button", { name: "上传到工作区" });
+  await pick.setInputFiles({ name: "bad.txt", mimeType: "text/plain", buffer: Buffer.from([255]) });
+  await send.click();
+  await expect(page.getByText(/无法读取文件，请选择/)).toBeVisible();
+  const file = { name: "local.txt", mimeType: "text/plain", buffer: Buffer.from("本地内容") };
+  await pick.setInputFiles(file);
+  expect(count).toBe(0);
+  await send.click();
+  await expect(page.locator(".work-editor .cm-content")).toContainText("本地内容");
+  await expect(page.getByText("已上传到 /work/local.txt")).toBeVisible();
+  await pick.setInputFiles(file);
+  await send.click();
+  await expect(page.getByText(/上传结果未知/)).toBeVisible();
+  await expect(send).toBeDisabled();
+  expect(count).toBe(2);
+});

@@ -1,6 +1,14 @@
 import { type WorkspaceRequest, workspaceReply } from "@navi/protocol/internal";
-import { artifact, workImport, workPath, workRead, workRestore } from "@navi/protocol/public";
-import type { FastifyInstance } from "fastify";
+import {
+  artifact,
+  workImport,
+  workPath,
+  workRead,
+  workRestore,
+  workUpload,
+  workUploadLimit,
+} from "@navi/protocol/public";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { addresses, headers, probe } from "../modules/scheduling/registry.ts";
 import {
@@ -140,10 +148,19 @@ export function registerWorkspace(app: FastifyInstance) {
     return { version: workspaceVersion({ ...state.ref, workCheckpoint: result.checkpoint }) };
   });
 
-  // Only accept a reference. Never allow public workspace writes with caller-supplied bytes or paths.
-  app.post(`${base}/import`, async (req, reply) => {
+  app.post(`${base}/import`, (req, reply) => addFile(req, reply, workImport.parse(req.body)));
+  // JSON may expand a byte to a six-character escape. Leave room for the name and version.
+  app.post(`${base}/upload`, { bodyLimit: 6 * workUploadLimit + 2048 }, (req, reply) =>
+    addFile(req, reply, workUpload.parse(req.body)),
+  );
+
+  async function addFile(
+    req: FastifyRequest,
+    reply: FastifyReply,
+    input: z.infer<typeof workImport> | z.infer<typeof workUpload>,
+  ) {
     const { id } = params.parse(req.params);
-    const { version, fileId } = workImport.parse(req.body);
+    const { version } = input;
     const state = await getWorkspace(req.principal, id);
     if (!state) return reply.code(404).send();
     const direct = state.workspace?.workRoot === "volume";
@@ -152,13 +169,22 @@ export function registerWorkspace(app: FastifyInstance) {
     if (state.running) return reply.code(409).send({ code: "SESSION_BUSY" });
     if (!direct && workspaceVersion(state.ref) !== version)
       return reply.code(409).send({ code: "STALE_VERSION" });
-    const source = await download(req.principal, id, fileId, true);
-    if (!source) return reply.code(404).send();
-    const file = artifact.safeParse({ name: source.name, content: source.data.toString("utf8") });
-    if (!file.success || !Buffer.from(file.data.content).equals(source.data))
-      return reply.code(400).send();
+    let file: z.infer<typeof artifact>;
+    if ("fileId" in input) {
+      const source = await download(req.principal, id, input.fileId, true);
+      if (!source) return reply.code(404).send();
+      const parsed = artifact.safeParse({
+        name: source.name,
+        content: source.data.toString("utf8"),
+      });
+      if (!parsed.success || !Buffer.from(parsed.data.content).equals(source.data))
+        return reply.code(400).send();
+      file = parsed.data;
+    } else {
+      file = { name: input.name, content: input.content };
+    }
     if (direct) {
-      const status = await importVolume(req.principal, id, version, file.data);
+      const status = await importVolume(req.principal, id, version, file);
       if (status === "imported") return { imported: true };
       if (status === "conflict" || status === "stale")
         return reply
@@ -169,7 +195,7 @@ export function registerWorkspace(app: FastifyInstance) {
     const result = await access({
       ...state.ref,
       action: "import",
-      file: file.data,
+      file,
       cloud: !!state.workspace,
     });
     if (result === 409) return reply.code(409).send({ code: "PATH_EXISTS" });
@@ -178,7 +204,7 @@ export function registerWorkspace(app: FastifyInstance) {
     const conflict = await commitWorkspace(req.principal, state.ref, result.checkpoint);
     if (conflict) return reply.code(409).send({ code: conflict });
     return { version: workspaceVersion({ ...state.ref, workCheckpoint: result.checkpoint }) };
-  });
+  }
 
   app.put(`${base}/file`, (_req, reply) => reply.code(403).send({ code: "READ_ONLY" }));
   app.get(`${base}/file`, async (req, reply) => {

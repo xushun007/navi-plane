@@ -148,6 +148,15 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       expect(await store.submit(actor, sid, "new", randomUUID())).toBe("WORKSPACE_ARCHIVED");
       expect((await app.inject(files)).json().workspace.status).toBe("archived");
       expect(
+        (
+          await post(`${files}/upload`, {
+            version: snapshot.version,
+            name: "test.txt",
+            content: "data",
+          })
+        ).json(),
+      ).toEqual({ code: "WORKSPACE_ARCHIVED" });
+      expect(
         await store.commitWorkspace(
           actor,
           { sessionId: sid, workspaceVersion: null, workCheckpoint: checkpoint },

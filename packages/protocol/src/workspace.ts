@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { artifact } from "./files.ts";
 import { workspaceInfo } from "./workspace-model.ts";
 // Raw bytes in a checkpoint, before JSON and base64 encoding.
 export const workspaceLimits = {
@@ -42,6 +43,16 @@ export const workList = z.strictObject({
 });
 export type WorkList = z.infer<typeof workList>;
 export const workImport = z.strictObject({ version: workVersion, fileId: z.uuid() });
+export const workUploadLimit = 128000;
+export const workUpload = z.strictObject({
+  version: workVersion,
+  name: artifact.shape.name.refine(
+    (name) => /\.(txt|csv|tsv|json)$/i.test(name) && workPath.safeParse(name).success,
+  ),
+  content: artifact.shape.content.refine(
+    (text) => new TextEncoder().encode(text).length <= workUploadLimit,
+  ),
+});
 export const workRead = z.strictObject({ version: workVersion, path: workPath });
 export const workEdit = workRead.extend({
   content: z

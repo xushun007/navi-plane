@@ -115,7 +115,44 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       expect((await copy(outputs[0].id, imported.json().version)).json()).toEqual({
         code: "PATH_EXISTS",
       });
+      const upload = (
+        name: string,
+        version = imported.json().version,
+        content = "标题,值\r\na,1",
+      ) =>
+        app.inject({ method: "POST", url: `${base}/upload`, payload: { name, version, content } });
+      for (const name of ["../bad.txt", ".hidden.txt", "script.sh", "a/b.json", "bad\\a.csv"]) {
+        expect((await upload(name)).statusCode).toBe(400);
+      }
+      expect((await upload("data.csv", undefined, "中".repeat(43000))).statusCode).toBe(400);
+      expect((await upload("data.csv", undefined, "a\0b")).statusCode).toBe(400);
+      expect((await upload("data.csv", start.version)).statusCode).toBe(409);
+      const other = await store.createSession(
+        { ...actor, ownerId: "other" },
+        { model: "fixture", ref: "b".repeat(64), sandbox: true },
+      );
+      const noBash = await store.createSession(actor, null);
+      for (const session of [other, noBash]) {
+        expect(
+          (
+            await app.inject({
+              method: "POST",
+              url: `/v1/sessions/${session.id}/workspace/upload`,
+              payload: { version: start.version, name: "data.csv", content: "blocked" },
+            })
+          ).statusCode,
+        ).toBe(404);
+      }
+      const added = await upload("data.csv");
+      expect(added.statusCode).toBe(200);
+      expect((await upload("DATA.csv", added.json().version, "other")).json()).toEqual({
+        code: "PATH_EXISTS",
+      });
       const second = await begin();
+      expect((await upload("extra.txt", added.json().version)).json()).toEqual({
+        code: "SESSION_BUSY",
+      });
+      expect((await second.bash("cat data.csv")).stdout).toBe("标题,值\r\na,1");
       expect((await copy(outputs[0].id, imported.json().version)).json()).toEqual({
         code: "SESSION_BUSY",
       });
