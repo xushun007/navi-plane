@@ -87,3 +87,17 @@ uv run --no-project --python .local/lite/bin/python --env-file .local/litellm.en
 > 使用 save_file 创建 code.txt，文件内容只有 NAVI42。完成后仅回复 OK。
 
 检查工具成功、下载内容、最终文本及 Token 用量。第二轮可让它复述上一轮的标记，核对上下文来源。
+
+### 为何已生成文件，工作区仍为空
+
+`save_file(name, content)` 直接暂存交付文件，成功结束后在回复里预览与下载。它不会将内容写入 `/work`，也不会启动云实例。会话存在快照并不代表快照里有文件。需要后续通过 Bash 继续开发时，可以明确要求两步操作。
+
+> 请用 Bash 在 /work/index.html 中创建页面，检查文件后用 save_file 的 sourcePath 发布同一份文件。保留工作区源码供下一轮修改。
+
+### 真实云沙箱验收
+
+配置上述智能工作台、Codex 云端节点和本地 Web 服务后，运行以下显式付费测试。默认跳过，禁止自动重试。测试创建独立会话，写入随机标记，核对工作区文件，刷新页面并在第二轮验证实例 ID 和 Bash 标准输出。结束后销毁测试实例，保留会话记录。若进程被中断，请按测试输出的会话 ID 检查资源状态。
+
+```sh
+NAVI_LIVE_CLOUD_WORKSPACE=1 pnpm exec playwright test tests/live/cloud-workspace.spec.ts
+```
