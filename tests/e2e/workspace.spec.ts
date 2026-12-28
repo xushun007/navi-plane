@@ -3,7 +3,7 @@ import type { WorkspaceInfo } from "../../packages/protocol/src/public.ts";
 
 test.use({ channel: "chrome", baseURL: process.env.NAVI_E2E_URL ?? "http://127.0.0.1:4173" });
 
-async function workspace(page: Page, running = false, info?: WorkspaceInfo) {
+async function workspace(page: Page, running = false, info?: WorkspaceInfo, extra = 0) {
   const sessionId = crypto.randomUUID();
   const id = crypto.randomUUID();
   const target = { model: "workspace-test", ref: "a".repeat(64), sandbox: true };
@@ -25,6 +25,7 @@ async function workspace(page: Page, running = false, info?: WorkspaceInfo) {
     ],
     ["data.bin", "\0abc"],
   ]);
+  for (let i = 0; i < extra; i++) files.set(`src/sample${i}.txt`, `content ${i}`);
   let version = "a".repeat(64);
   let release = () => {};
   const gate = new Promise<void>((resolve) => {
@@ -165,7 +166,7 @@ test("archive keeps files readable, refuses new runs and allows explicit resume"
     await route.fulfill({ json: info });
   });
   const summary = page.locator(".work-details > summary");
-  await expect(summary).toContainText("16 MiB · 4 / 2048 项");
+  await expect(summary).toContainText("500 MiB · 4 / 100000 项");
   await summary.click();
   await expect(page.getByText(/单文件最多 2 MiB/)).toBeVisible();
   await expect(page.getByText("绑定 Git 仓库")).toHaveCount(0);
@@ -235,4 +236,22 @@ test("Git binding validates locally and reconciles after conflict or lost respon
   await expect(page.getByText(binding.baseCommit)).toBeVisible();
   await expect(submit).toHaveCount(0);
   expect(calls).toBe(2);
+});
+
+test("large cloud directories page and search across all paths", async ({ page }) => {
+  await workspace(
+    page,
+    false,
+    { id: crypto.randomUUID(), status: "active", gitEligible: false },
+    99996,
+  );
+  await expect(page.locator(".work-tree button")).toHaveCount(100);
+  await page.locator(".work-pages").getByRole("button", { name: "下一页" }).click();
+  await expect(page.locator(".work-pages")).toContainText("2 / 1000");
+  const search = page.getByRole("searchbox", { name: "搜索工作区路径" });
+  await search.fill("missing");
+  await expect(page.getByText("没有匹配的路径")).toBeVisible();
+  await search.fill("sample99995.txt");
+  await page.locator(".work-tree button").click();
+  await expect(page.locator(".work-editor .cm-content")).toContainText("content 99995");
 });

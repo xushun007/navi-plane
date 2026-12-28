@@ -1,9 +1,10 @@
 import {
+  workspaceLimits as cloudLimits,
+  localWorkspaceLimits,
   type WorkList,
   type WorkspaceInfo,
   workspaceGit,
   workspaceInfo,
-  workspaceLimits,
 } from "@navi/protocol/public";
 import { type FormEvent, useState } from "react";
 import { Button } from "../../shared/ui/Button";
@@ -30,6 +31,7 @@ export function WorkspaceDetails({
   const [pending, setPending] = useState<Action>();
   const [error, setError] = useState("");
   const archived = workspace?.status === "archived";
+  const workspaceLimits = workspace ? cloudLimits : localWorkspaceLimits;
   const git = workspace?.git;
   const disabled = running || !!pending;
   const bytes = entries.reduce((sum, entry) => sum + entry.bytes, 0);

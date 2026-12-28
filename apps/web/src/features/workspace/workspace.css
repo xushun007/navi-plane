@@ -33,6 +33,26 @@
   overflow: auto;
   padding: 6px;
 }
+.work-pages {
+  padding: 8px;
+  font-size: 13px;
+}
+.work-pages input {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px;
+}
+.work-pages div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.work-pages button {
+  padding: 2px 10px;
+  font-size: 20px;
+}
 .work-tree button {
   display: flex;
   align-items: center;
@@ -43,6 +63,9 @@
   color: #43516a;
   padding: 8px;
   border-radius: 7px;
+}
+.work-pages button:disabled {
+  opacity: 0.4;
 }
 .work-tree svg {
   flex: none;
