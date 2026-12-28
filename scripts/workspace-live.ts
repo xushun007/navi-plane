@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
@@ -15,8 +15,18 @@ import { cloudSession, type Guest } from "../apps/agent-server/src/sandbox/sessi
 import { bashSession } from "../apps/agent-server/src/tools/bash/bash.ts";
 import { readWorkFile } from "../apps/agent-server/src/workspace/work-file.ts";
 import { prepareWorkspace } from "../apps/agent-server/src/workspace/workspace.ts";
+import {
+  claimHandoff,
+  fingerprint,
+  handoffRef,
+  publishHandoff,
+  verifyGit,
+} from "./workspace-handoff.ts";
 
-const marker = randomUUID();
+const args = process.argv.slice(2);
+const handoff = args[0] === "--handoff";
+const resume = args[0] === "--resume";
+const marker = resume ? args[1] : randomUUID();
 const git = {
   repo: "https://github.com/octocat/Hello-World.git",
   branch: `verify/${marker}`,
@@ -29,24 +39,6 @@ class CheckFailure extends Error {}
 function check(value: unknown, message: string): asserts value {
   if (!value) throw new CheckFailure(message);
 }
-function verifyGit(root: string, write: boolean) {
-  const modify = write
-    ? `printf '%s' '${marker}' >>README
-printf '%s' '${marker}' >navi-untracked`
-    : "";
-  return `set -eu
-cd '${root}/repo'
-${modify}
-test "$(git symbolic-ref --short HEAD)" = '${git.branch}'
-test "$(git rev-parse HEAD)" = '${git.baseCommit}'
-test "$(git remote get-url origin)" = '${git.repo}'
-test "$(git status --porcelain)" = " M README
-?? navi-untracked"
-printf '%s' '${marker}' | cmp navi-untracked -
-(git show HEAD:README; printf '%s' '${marker}') | cmp README -
-`;
-}
-
 // A temporary checkout isolates GitHub connectivity from persistent storage.
 async function probeCheckout(guest: Guest, signal: AbortSignal) {
   const root = `/tmp/navi-git-${marker}`;
@@ -54,7 +46,7 @@ async function probeCheckout(guest: Guest, signal: AbortSignal) {
     `set -eu
 mkdir -m 700 '${root}'
 ${prepareGit(git).replaceAll("/work", root)}
-${verifyGit(root, true)}`,
+${verifyGit(root, true, marker, git)}`,
     { signal, user: "user", cwd: "/", timeoutMs: 0, limit: 65536 },
   );
   console.log("临时工作树 Git 检出及修改校验退出码", result.exitCode);
@@ -67,7 +59,10 @@ async function verify(
 ) {
   const target = {
     model: "workspace-check",
-    ref: createHash("sha256").update(marker).digest("hex"),
+    ref:
+      handoff || resume
+        ? handoffRef(config, marker, process.env.SANDBOX_STORAGE_ID)
+        : fingerprint(marker),
     sandbox: true,
     cloud: {
       allowInternet: config.allowInternet,
@@ -76,19 +71,46 @@ async function verify(
       storage: config.agenticFS ? ("agenticfs" as const) : undefined,
     },
   };
-  const workspace = await store.createWorkspace(actor, target, partial ? undefined : git);
-  check(workspace, "Workspace 创建失败");
-  const session = await store.changeWorkspace(actor, workspace.id, "sessions");
-  check(session && typeof session !== "string" && "title" in session, "Session 绑定失败");
-  const sessionId = session.id;
-  console.log("已创建独立 Workspace 并绑定 Session", workspace.id);
-  console.log("本次测试 Session", sessionId);
+  const { client } = await import("../apps/control-plane/src/infrastructure/postgres/database.ts");
   let previous: string | undefined;
+
+  const workspace = resume
+    ? (await store.listWorkspaces(actor))[0]
+    : await store.createWorkspace(actor, target, partial ? undefined : git);
+  check(
+    workspace && workspace.ref === target.ref && workspace.status === "active",
+    "Workspace 创建或核验失败",
+  );
+  let sessionId = workspace.sessionId;
+  if (!resume) {
+    const session = await store.changeWorkspace(actor, workspace.id, "sessions");
+    check(session && typeof session !== "string" && "title" in session, "Session 绑定失败");
+    sessionId = session.id;
+  }
+  check(sessionId, "找不到已有会话");
+  if (resume) {
+    previous = await claimHandoff(client, marker, target.ref, hostname(), sessionId);
+    check(previous, "交接记录缺失、已领取、主机相同或存储与环境不匹配");
+  }
+  console.log("验收 Workspace", workspace.id);
+  console.log("本次测试 Session", sessionId);
   let probeOk = false;
-  for (const first of [true, false]) {
+  let lastGuest: string | undefined;
+  for (const first of resume ? [false] : handoff ? [true] : [true, false]) {
     const saved = await store.getWorkspace(actor, sessionId);
-    check(saved?.workspace?.id === workspace.id, "Workspace 身份发生变化");
-    check(partial || saved.workspace.git?.branch === git.branch, "Git 绑定丢失");
+    check(
+      saved?.workspace?.id === workspace.id &&
+        !saved.running &&
+        saved.workspace.status === "active",
+      "Workspace 身份或占用状态异常",
+    );
+    check(
+      partial ||
+        (saved.workspace.git?.branch === git.branch &&
+          saved.workspace.git.repo === git.repo &&
+          saved.workspace.git.baseCommit === git.baseCommit),
+      "Git 绑定不匹配",
+    );
     const signal = AbortSignal.timeout(180000);
     const work = await prepareWorkspace(
       { ...saved.ref, workCheckpoint: saved.ref.workCheckpoint ?? undefined },
@@ -101,9 +123,26 @@ async function verify(
       async (c, b) => {
         check(b?.sessionId === sessionId && !b.id, "拒绝复用已有沙箱");
         guest = await createE2B(c, b);
+        check(guest.info && fingerprint(guest.info.id) !== previous, "拒绝使用旧实例");
+        if (!first && !partial) {
+          // Do not fetch or initialize a missing checkout on the recovery host.
+          const probe = await guest.run(
+            "test -d /work/.navi-git && test -f /work/repo/.git && test -f /work/proof.txt",
+            { signal, user: "user", cwd: "/", timeoutMs: 15000, limit: 4096 },
+          );
+          check(probe.exitCode === 0, "未发现原工作树，禁止重新检出");
+        }
         return guest;
       },
-      { sessionId, workspaceGit: saved.workspace.git, report: () => {} },
+      {
+        sessionId,
+        workspaceGit: saved.workspace.git,
+        report: () => {},
+        reportEnvironment(step) {
+          if (step.status !== "running")
+            console.log("环境复核", step.environment?.state, step.environment?.digest.slice(0, 12));
+        },
+      },
     );
     try {
       const original = Buffer.concat([Buffer.from([0, 255, 13, 10]), Buffer.from(marker)]);
@@ -117,13 +156,14 @@ test ! -w /input/proof.csv
 printf '%s  /input/proof.csv\n' '${hash}' | sha256sum -c -
 ${first ? `printf '%s' '${marker}' > /work/proof.txt` : ""}
 printf '%s' '${marker}' | cmp /work/proof.txt -
-${partial ? "" : verifyGit("/work", first)}`;
+${partial ? "" : verifyGit("/work", first, marker, git)}`;
       const result = await run(command);
       check(result.exitCode === 0, first ? "首次命令或 Git 检出失败" : "重建后文件或 Git 校验失败");
       console.log("只读 /input 原件 SHA-256 一致");
       const current = guest?.info?.id;
-      check(current && current !== previous, "未确认新实例身份");
-      previous = current;
+      check(current && fingerprint(current) !== previous, "未确认新实例身份");
+      previous = fingerprint(current);
+      lastGuest = current;
       if (!partial) {
         check((await cloud.readText("/work/proof.txt")) === marker, "持久卷文件读取失败");
         check(!(await work.checkpoint()) && !saved.ref.workCheckpoint, "持久卷不应发布自动检查点");
@@ -164,6 +204,12 @@ ${partial ? "" : verifyGit("/work", first)}`;
       }
     }
   }
+  if (handoff) {
+    check(lastGuest, "缺少实例释放记录");
+    await publishHandoff(client, marker, target.ref, hostname(), lastGuest, sessionId);
+    console.log("请在另一台主机执行 pnpm workspace:check --resume", marker);
+    return;
+  }
   const archived = await store.changeWorkspace(actor, workspace.id, "archive");
   check(
     archived &&
@@ -177,8 +223,12 @@ ${partial ? "" : verifyGit("/work", first)}`;
 }
 async function main() {
   check(
-    process.argv.slice(2).every((arg) => ["--checkpoint-only", "--probe-git"].includes(arg)) &&
-      (!probeGit || partial),
+    (handoff && args.length === 1) ||
+      (resume &&
+        args.length === 2 &&
+        /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(marker)) ||
+      (args.every((arg) => ["--checkpoint-only", "--probe-git"].includes(arg)) &&
+        (!probeGit || partial)),
     "参数错误",
   );
   const database = process.env.NAVI_TEST_DATABASE_URL;
