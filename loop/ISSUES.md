@@ -69,11 +69,11 @@
 
 <a id="lp-023"></a>
 ### LP-023 Queue expiry depends on a free control-plane execution slot
-- 状态: OPEN
+- 状态: FIXED
 - 位置: [Worker](../apps/control-plane/src/modules/scheduling/worker.ts), [dispatch and reconciliation](../apps/control-plane/src/infrastructure/postgres/leases.ts)
 - 问题: The worker cannot claim another Run while its four local slots are busy. Only dispatch checks the 180-second deadline. Reconciliation skips undispatched Runs. A queued Run can block its Session long past the deadline even when the Agent has capacity. LP-016 covers dispatch once called.
 - 验收: Expire overdue undispatched Runs during reconciliation even when all workers are occupied. Preserve the final dispatch check. Test concurrent dispatch, cancellation, duplicate sweepers, one terminal event and Session reuse. Never interrupt dispatched Runs based on queue age.
-- 验证: Reproduced on 5ee4e57 with one worker, isolated PostgreSQL and a local HTTP Agent advertising eight slots. Hold four response streams open. Submit a fifth Session and subtract 181000 ms from its Run start in the test database. After 2.6 s it was still RUNNING, undispatched and unclaimed. Closing one stream led to FAILED / unavailable. The Agent received only four execution requests.
+- 验证: Reproduced on 5ee4e57 with one worker, isolated PostgreSQL and a local HTTP Agent advertising eight slots. Hold four response streams open. Submit a fifth Session and subtract 181000 ms from its Run start in the test database. After 2.6 s it was still RUNNING, undispatched and unclaimed. Closing one stream led to FAILED / unavailable. The Agent received only four execution requests. After the fix the same probe expired the fifth Run before any stream closed, with no claim or fifth dispatch. All 24 lease tests passed, including concurrent reconciliation, dispatch and Session reuse.
 
 <a id="lp-024"></a>
 ### LP-024 Missing workspace snapshot is reported as a model failure

@@ -4,6 +4,7 @@ import { db } from "./database.ts";
 import { type Lease, writable } from "./guards.ts";
 
 const now = sql`extract(epoch from clock_timestamp())*1000`;
+const queueExpired = sql`started<=${now}-180000`;
 const deadline = sql`clock_timestamp()+interval '15 seconds'`;
 export async function claim(id?: string): Promise<Lease | undefined> {
   const [row] = await db.execute(sql`WITH candidate AS (
@@ -45,7 +46,7 @@ export async function dispatch(lease: Lease, nodes: NodeInfo[]) {
     // must not revive an expired queue entry or interrupt an authorized run.
     const expired =
       await tx.execute(sql`UPDATE runs SET status='FAILED',failure='unavailable',finished=${now},sequence=sequence+1
-      WHERE ${writable(lease)} AND NOT dispatched AND started<=${now}-180000 RETURNING id`);
+      WHERE ${writable(lease)} AND NOT dispatched AND ${queueExpired} RETURNING id`);
     if (expired.length) return;
     if (!selected) {
       // No authorization was granted. Yield the slot so unrelated runs can progress.
@@ -91,9 +92,17 @@ export async function renew(lease: Lease) {
 
 // Once dispatch was authorized we cannot prove that retrying is safe.
 export async function reconcile() {
-  return db.execute(sql`WITH expired AS (
+  // Separate batches keep a queue backlog from delaying lost-lease recovery.
+  return db.execute(sql`WITH queued AS (
+    SELECT id FROM runs WHERE status='RUNNING' AND NOT dispatched AND ${queueExpired}
+    ORDER BY started,id LIMIT 100 FOR UPDATE SKIP LOCKED
+  ), lost AS (
     SELECT id FROM runs WHERE status='RUNNING' AND dispatched AND lease_until<=clock_timestamp()
     ORDER BY lease_until LIMIT 100 FOR UPDATE SKIP LOCKED
-  ) UPDATE runs r SET status='INTERRUPTED',finished=${now},sequence=sequence+1
-    FROM expired WHERE r.id=expired.id RETURNING r.id AS "runId",r."sessionId",r."runtimeId",r.trace->>'id' AS "traceId"`);
+  ), expired AS (
+    SELECT id FROM queued UNION ALL SELECT id FROM lost
+  ) UPDATE runs r SET status=CASE WHEN r.dispatched THEN 'INTERRUPTED' ELSE 'FAILED' END,
+    failure=CASE WHEN r.dispatched THEN r.failure ELSE 'unavailable' END,
+    finished=${now},sequence=sequence+1
+    FROM expired WHERE r.id=expired.id RETURNING r.dispatched,r.id AS "runId",r."sessionId",r."runtimeId",r.trace->>'id' AS "traceId"`);
 }

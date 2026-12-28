@@ -22,7 +22,8 @@ export async function work(signal: AbortSignal, log: FastifyBaseLogger) {
           });
       }
       if (performance.now() >= nextCheck) {
-        for (const run of await reconcile()) log.warn(run, "run.lease_expired");
+        for (const run of await reconcile())
+          log.warn(run, run.dispatched ? "run.lease_expired" : "run.queue_expired");
         nextCheck = performance.now() + 1000;
       }
       while (!signal.aborted && active.size < 4) {

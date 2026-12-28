@@ -422,6 +422,47 @@ describe.skipIf(!url)("PostgreSQL run leases", () => {
     });
   });
 
+  it("expires unclaimed work even when all four worker slots are occupied", async () => {
+    const active = [];
+    for (let i = 0; i < 4; i++) {
+      const lease = await store.claim(await submit());
+      if (!lease) throw Error("Missing lease");
+      expect(await store.dispatch(lease, [node])).toBe(node);
+      active.push(lease);
+    }
+    const id = await submit();
+    const ids = [id, ...active.map((l) => l.id)];
+    await sql`UPDATE runs SET started=started-181000 WHERE id IN ${sql(ids)}`;
+    try {
+      await Promise.all([store.reconcile(), store.reconcile()]);
+      const expired = await store.getRun(localPrincipal, id);
+      expect(expired).toMatchObject({ status: "FAILED", failure: "unavailable", runtimeId: null });
+      expect(await store.eventPage(localPrincipal, id, 0)).toMatchObject([
+        { type: "run.finished", run: { status: "FAILED", failure: "unavailable" } },
+      ]);
+      expect(await store.claim(id)).toBeUndefined();
+      for (const lease of active) expect(await store.renew(lease)).toBe(true);
+      if (!expired) throw Error("Missing expired run");
+      const next = await store.submit(localPrincipal, expired.sessionId, "next", randomUUID());
+      if (!next || typeof next === "string") throw Error("Session still blocked");
+      await store.cancelRun(localPrincipal, next.data.id);
+    } finally {
+      for (const runId of ids) await store.cancelRun(localPrincipal, runId);
+    }
+  });
+
+  it("settles an overdue claim exactly once when dispatch races reconciliation", async () => {
+    const id = await submit();
+    const lease = await store.claim(id);
+    if (!lease) throw Error("Missing lease");
+    await sql`UPDATE runs SET started=started-181000 WHERE id=${id}`;
+    const [selected] = await Promise.all([store.dispatch(lease, [node]), store.reconcile()]);
+    expect(selected).toBeUndefined();
+    expect(await store.eventPage(localPrincipal, id, 0)).toMatchObject([
+      { type: "run.finished", run: { status: "FAILED", failure: "unavailable" } },
+    ]);
+  });
+
   it("admits a queued run before expiry and never applies the queue deadline after dispatch", async () => {
     const id = await submit();
     const full = { ...node, active: node.capacity };
@@ -447,6 +488,7 @@ describe.skipIf(!url)("PostgreSQL run leases", () => {
     if (!lease) throw new Error("Missing lease");
     await sql`UPDATE runs SET started=started-181000 WHERE id=${id}`;
     await store.cancelRun(localPrincipal, id);
+    await store.reconcile();
     expect(await store.dispatch(lease, [{ ...node, active: node.capacity }])).toBeUndefined();
     expect((await store.getRun(localPrincipal, id))?.status).toBe("CANCELLED");
   });
