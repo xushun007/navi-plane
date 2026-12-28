@@ -5,6 +5,7 @@ import { ArtifactPanel, type PanelProps } from "../artifacts/ArtifactPanel";
 import { FileTree } from "./FileTree";
 import { explain, workspaceFiles } from "./files";
 import { WorkspaceCode } from "./WorkspaceCode";
+import { WorkspaceDetails } from "./WorkspaceDetails";
 import { canPreview, WorkspacePreview } from "./WorkspacePreview";
 import "./workspace.css";
 
@@ -50,7 +51,7 @@ export default function WorkspacePanel({ id, revision, ...panel }: Props) {
       const next = await api.list();
       if (key === generation.current)
         setList((prev) =>
-          prev?.version === next.version && prev.running === next.running ? prev : next,
+          prev?.version === next.version ? { ...next, entries: prev.entries } : next,
         );
     } catch (e) {
       if (key === generation.current) fail(explain(e));
@@ -127,6 +128,18 @@ export default function WorkspacePanel({ id, revision, ...panel }: Props) {
             重试读取
           </button>
         </div>
+      )}
+      {list && (
+        <WorkspaceDetails
+          key={list.workspace?.id}
+          list={list}
+          refresh={refresh}
+          changed={(workspace) => {
+            generation.current++;
+            busy(false);
+            setList((prev) => prev && { ...prev, workspace });
+          }}
+        />
       )}
       <div ref={layout} className="work-layout" data-open={tree} data-selected={!!path}>
         {list && list.entries.length > 0 && (

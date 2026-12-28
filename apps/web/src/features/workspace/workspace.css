@@ -136,3 +136,46 @@
 .work-main [hidden] {
   display: none;
 }
+
+.work-details {
+  overflow: auto;
+  flex: none;
+  max-height: 60%;
+  border-bottom: 1px solid var(--line);
+  background: #fafbfd;
+  color: #43526a;
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.work-details summary {
+  padding: 8px 16px;
+  cursor: pointer;
+}
+.work-settings,
+.work-settings form {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.work-settings {
+  padding: 0 16px 12px;
+}
+.work-settings summary {
+  color: var(--blue);
+  padding: 4px 0;
+}
+.work-settings .button {
+  justify-self: start;
+}
+.work-settings input:not([type="checkbox"]) {
+  display: block;
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 6px 9px;
+  background: white;
+}
+.work-settings [role="alert"] {
+  color: #a82a2a;
+}

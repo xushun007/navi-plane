@@ -1,3 +1,4 @@
+import { submissionConflict } from "@navi/protocol/public";
 import { useEffect, useState } from "react";
 import { ArtifactPanel, type PanelProps } from "../artifacts/ArtifactPanel";
 import { ChangeLabel, comparison, Stats } from "./ChangesCard";
@@ -41,8 +42,14 @@ export default function ChangesPanel({
         body: JSON.stringify({ point, version }),
         signal: AbortSignal.timeout(30000),
       });
-      if (res.status === 409) notify("工作区已更新或正在使用，未恢复。请重新核对后操作。");
-      else if (res.ok) notify(`已将 /work 恢复到${label[point]}，下次 Agent 执行 Bash 时同步。`);
+      if (res.status === 409) {
+        const conflict = submissionConflict.safeParse(await res.json().catch(() => null));
+        notify(
+          conflict.data?.code === "WORKSPACE_ARCHIVED"
+            ? "工作区已归档，未还原快照。请先在工作区面板恢复工作区。"
+            : "工作区已更新或正在使用，未恢复。请重新核对后操作。",
+        );
+      } else if (res.ok) notify(`已将 /work 恢复到${label[point]}，下次 Agent 执行 Bash 时同步。`);
       else notify("恢复失败，请确认快照可用后重试。");
     } catch {
       notify("连接中断，恢复结果未知。请先检查工作区。");
