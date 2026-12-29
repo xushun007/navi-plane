@@ -1,9 +1,9 @@
 import { httpEvent, submissionReceipt } from "@navi/protocol/public";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
+import { localPrincipal } from "../identity/provider.ts";
 import { agentCapabilities } from "../modules/scheduling/registry.ts";
 import { getRun, submitEvent } from "../storage.ts";
-import { localPrincipal } from "./identity.ts";
 
 export function registerHttpEvents(app: FastifyInstance) {
   app.post("/v1/events", async (req, reply) => {

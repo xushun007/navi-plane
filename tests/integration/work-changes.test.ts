@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { bashSession } from "../../apps/agent-server/src/tools/bash/bash.ts";
 import { prepareWorkspace } from "../../apps/agent-server/src/workspace/workspace.ts";
-import { localPrincipal as actor } from "../../apps/control-plane/src/http/identity.ts";
+import { localPrincipal as actor } from "../../apps/control-plane/src/identity/provider.ts";
 
 it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
   "compares fenced Bash changes across runs and restores only a matching idle work version",

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, it, vi } from "vitest";
-import { localPrincipal } from "../../apps/control-plane/src/http/identity.ts";
+import { localPrincipal } from "../../apps/control-plane/src/identity/provider.ts";
 import { applyRunEvent } from "../../packages/protocol/src/events.ts";
 import { run, steeringItem } from "../../packages/protocol/src/public.ts";
 

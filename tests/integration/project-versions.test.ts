@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, it, vi } from "vitest";
-import { localPrincipal } from "../../apps/control-plane/src/http/identity.ts";
+import { localPrincipal } from "../../apps/control-plane/src/identity/provider.ts";
 import { projectHistory } from "../../packages/protocol/src/index.ts";
 
 const url = process.env.NAVI_TEST_DATABASE_URL;

@@ -2,7 +2,9 @@ import { randomUUID } from "node:crypto";
 import { applyRunEvent, runEvent } from "@navi/protocol/events";
 import Fastify from "fastify";
 import { expect, it, vi } from "vitest";
-import { installIdentity, localPrincipal } from "../../http/identity.ts";
+import { installIdentity } from "../../http/identity.ts";
+import { createLocalIdentity } from "../../identity/local.ts";
+import { localPrincipal } from "../../identity/provider.ts";
 
 it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
   "replays committed events across subscriptions, restart and page boundaries",
@@ -25,7 +27,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       const store = await import("../../storage.ts");
       const { registerEvents } = await import("../../http/events.ts");
       const app = Fastify();
-      installIdentity(app);
+      installIdentity(app, createLocalIdentity());
       await registerEvents(app);
       const base = await app.listen({ host: "127.0.0.1", port: 0 });
       return {

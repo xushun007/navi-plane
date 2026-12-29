@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { app } from "./http/app.ts";
-import { taskOwners } from "./http/identity.ts";
+import { identityProvider } from "./identity/index.ts";
 import { work } from "./modules/scheduling/worker.ts";
 
 const shutdown = new AbortController();
@@ -14,4 +14,4 @@ await app.listen({
     .max(65535)
     .parse(process.env.CONTROL_PORT ?? 4311),
 });
-void work(shutdown.signal, app.log, taskOwners());
+void work(shutdown.signal, app.log, (actor) => identityProvider.isEnabled(actor));

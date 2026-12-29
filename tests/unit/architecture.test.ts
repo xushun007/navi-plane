@@ -26,6 +26,8 @@ it("keeps workspace imports local and the web client on public protocol entry po
         if (specifier.startsWith(".")) {
           const path = resolve(dirname(file), specifier);
           if (relative(root, path).startsWith("..")) violations.push(`${file} → ${specifier}`);
+        } else if (/^navi-(enterprise|sdlc)(\/|$)/.test(specifier)) {
+          violations.push(`${file} → ${specifier}`);
         } else if (specifier.startsWith("@navi/")) {
           const allowed = ["@navi/protocol/public", "@navi/protocol/events"];
           if (root === "apps/control-plane" || root === "apps/agent-server") {
@@ -47,12 +49,18 @@ it("keeps scheduling independent, HTTP out of persistence and SQL out of routes"
     if (file.endsWith(".test.ts")) continue;
     const source = readFileSync(resolve(root, file), "utf8");
     const layer = file.split(sep)[0];
+    if (resolve(root, file) !== resolve(root, "identity/local.ts") && source.includes("NAVI_USERS"))
+      violations.push(file);
     for (const [, spec] of source.matchAll(
       /(?:\bfrom\s+|\bimport\s*(?:\(\s*)?)["']([^"']+)["']/g,
     )) {
       const local = spec.startsWith(".");
       const dep = local ? relative(root, resolve(root, dirname(file), spec)).split(sep)[0] : spec;
       if (
+        (layer === "identity" && local && dep !== "identity") ||
+        (layer !== "identity" &&
+          local &&
+          resolve(root, dirname(file), spec) === resolve(root, "identity/local.ts")) ||
         (layer === "domain" &&
           (local
             ? dep !== "domain"

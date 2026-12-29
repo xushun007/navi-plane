@@ -4,6 +4,14 @@
 
 默认使用单人模式，所有请求共享 `tenantId=local`、`ownerId=local`。服务只应绑定回环地址。HTTP Basic 不加密凭证，开发配置只适用于本机受信任的测试用户和数据。请勿对公网开放服务、提交 `.env` 或分享包含环境变量的日志和 Compose 展开结果。
 
+## 身份模块边界
+
+Control Plane 在[启动时](../apps/control-plane/src/identity/index.ts)创建一次[本地身份源](../apps/control-plane/src/identity/local.ts)。HTTP 登录与定时任务共用同一份账号快照。每个实例修改配置后都要重启。移除账号会阻止新的登录和后续定时任务准入，不能据此保证已经运行的命令立即停止。
+
+[IdentityProvider](../apps/control-plane/src/identity/provider.ts) 只负责认证和账号启用检查。HTTP 层校验认证结果，只向业务传递 `tenantId` 与 `ownerId`。凭据无效或账号停用返回 401，身份源抛出异常返回 503，两种情况都不会回退到单人身份。调度器在事务内同步检查账号，不能在此处发起远程请求。
+
+资源归属、工具确认和执行授权仍由基座检查。未来由 navi-sdlc 集成公司能力，依赖方向见 [ADR-031](../loop/ADR.md#adr-031)。
+
 ## 启用多用户
 
 在仓库根目录的 `.env` 中设置一行 JSON。每个密码占位符都必须换成独立的随机密码，例如用 `openssl rand -hex 24` 分别生成。

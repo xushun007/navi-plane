@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { describe as describeProvider } from "../../apps/agent-server/src/bootstrap/config.ts";
 import { claude } from "../../apps/agent-server/src/harness/claude/claude.ts";
-import { localPrincipal } from "../../apps/control-plane/src/http/identity.ts";
+import { localPrincipal } from "../../apps/control-plane/src/identity/provider.ts";
 import type { Publication } from "../../packages/protocol/src/internal.ts";
 import { messagesFixture } from "../fixtures/messages.ts";
 

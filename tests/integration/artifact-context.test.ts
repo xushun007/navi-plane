@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { claude } from "../../apps/agent-server/src/harness/claude/claude.ts";
-import { localPrincipal } from "../../apps/control-plane/src/http/identity.ts";
+import { localPrincipal } from "../../apps/control-plane/src/identity/provider.ts";
 import { htmlVersions, run } from "../../packages/protocol/src/index.ts";
 import { messagesFixture } from "../fixtures/messages.ts";
 

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { localPrincipal } from "../../http/identity.ts";
+import { localPrincipal } from "../../identity/provider.ts";
 
 const node = {
   runtimeId: randomUUID(),

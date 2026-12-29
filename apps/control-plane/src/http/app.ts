@@ -14,6 +14,7 @@ import {
 } from "@navi/protocol/public";
 import Fastify from "fastify";
 import { z } from "zod";
+import { identityProvider } from "../identity/index.ts";
 import { cancel } from "../modules/runs/execute.ts";
 import { agentCapabilities, headers, probe } from "../modules/scheduling/registry.ts";
 import {
@@ -54,7 +55,7 @@ await app.register(websocket, {
   options: { maxPayload: 128 * 1024, perMessageDeflate: false },
   errorHandler: (_error, socket) => socket.terminate(),
 });
-installIdentity(app);
+installIdentity(app, identityProvider);
 const params = z.object({ id: z.uuid() });
 app.setErrorHandler((error, _req, reply) => {
   if (error instanceof Error && "statusCode" in error && error.statusCode === 413)

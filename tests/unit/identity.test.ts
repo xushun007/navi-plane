@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { installIdentity, localPrincipal } from "../../apps/control-plane/src/http/identity.ts";
+import { installIdentity } from "../../apps/control-plane/src/http/identity.ts";
+import { createLocalIdentity } from "../../apps/control-plane/src/identity/local.ts";
+import { localPrincipal } from "../../apps/control-plane/src/identity/provider.ts";
 
 // Resolve Fastify from the workspace that owns the dependency.
 const Fastify: () => Parameters<typeof installIdentity>[0] = createRequire(
@@ -24,9 +26,9 @@ function basic(user = alice) {
   return `Basic ${Buffer.from(`${user.username}:${user.password}`).toString("base64")}`;
 }
 
-function server() {
+function server(provider = createLocalIdentity()) {
   const app = Fastify();
-  installIdentity(app);
+  installIdentity(app, provider);
   app.get("/v1/session", async (req, reply) => {
     reply.header("Cache-Control", "no-cache, no-transform");
     return req.principal;
@@ -152,4 +154,42 @@ it("defaults to local only for a missing file and refuses unreadable configurati
     throw Object.assign(new Error(alice.password), { code: "EACCES" });
   });
   expect(server).toThrow(/^Cannot read NAVI_USERS from .env$/);
+});
+
+it("checks scheduled owners against the same startup snapshot as HTTP", async () => {
+  const provider = createLocalIdentity();
+  vi.stubEnv("NAVI_USERS", "");
+  expect(await provider.authenticate(basic())).toEqual({ tenantId: "team", ownerId: "A" });
+  expect(provider.isEnabled(alice)).toBe(true);
+  expect(provider.isEnabled(bob)).toBe(true);
+  expect(provider.isEnabled({ tenantId: "third", ownerId: "A" })).toBe(false);
+  expect(provider.isEnabled(localPrincipal)).toBe(false);
+  const restarted = createLocalIdentity();
+  expect(restarted.isEnabled(alice)).toBe(false);
+  expect(restarted.isEnabled(localPrincipal)).toBe(true);
+});
+
+it("accepts a replacement provider, exposes only the principal and fails closed", async () => {
+  const isEnabled = vi.fn(() => true);
+  const authenticate = vi.fn(async (header: string | undefined) => {
+    if (header === "Bearer valid") return { tenantId: "team", ownerId: "A", department: "private" };
+    return undefined;
+  });
+  const app = server({ authenticate, isEnabled, challenge: "Bearer" });
+  try {
+    const request = () =>
+      app.inject({ url: "/v1/session", headers: { authorization: "Bearer valid" } });
+    const denied = await app.inject({ url: "/v1/session" });
+    expect(denied.statusCode).toBe(401);
+    expect(denied.headers["www-authenticate"]).toBe("Bearer");
+    expect((await request()).json()).toEqual({ tenantId: "team", ownerId: "A" });
+    isEnabled.mockReturnValueOnce(false);
+    expect((await request()).statusCode).toBe(401);
+    authenticate.mockRejectedValueOnce(new Error("private upstream details"));
+    const unavailable = await request();
+    expect(unavailable.statusCode).toBe(503);
+    expect(unavailable.json()).toEqual({ code: "IDENTITY_UNAVAILABLE" });
+  } finally {
+    await app.close();
+  }
 });
