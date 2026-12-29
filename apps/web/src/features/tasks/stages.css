@@ -1,0 +1,39 @@
+.task-stages {
+  margin: 12px 0;
+}
+.task-stages :is(div, li) {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  align-items: baseline;
+}
+.task-stages progress {
+  display: block;
+  width: 100%;
+  height: 6px;
+  margin: 6px 0;
+  accent-color: #10745b;
+}
+.task-stages ol {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.task-stages span {
+  overflow-wrap: anywhere;
+}
+.task-stages small {
+  flex: none;
+}
+.task-stages [data-approved="true"] small {
+  color: #10745b;
+}
+.task-stages [aria-current="step"] {
+  font-weight: 600;
+}
+.task-stages [aria-current="step"] small {
+  color: #2459bc;
+}
+.task-stages [role="status"] {
+  color: #985100;
+}
