@@ -8,8 +8,10 @@ import {
   type TaskSpec,
   taskDetail,
   taskPage,
+  type Upload,
 } from "@navi/protocol/public";
 import { sql } from "drizzle-orm";
+import { taskInput } from "./artifact-queries.ts";
 import { db, type Transaction } from "./database.ts";
 import { ownedBy, visible } from "./guards.ts";
 import { admit } from "./submission.ts";
@@ -293,13 +295,27 @@ async function applyTask(
         !["INTERRUPTED", "FAILED", "CANCELLED"].includes(task.attempts[0].status))
     )
       return "STALE_CONTINUATION";
+    // Recheck on every attempt, including scheduler and correction paths.
+    const files: Upload[] = [];
+    const source = task.spec.inputArtifact;
+    if (source) {
+      const file = await taskInput(
+        tx,
+        actor,
+        source.sessionId,
+        source.fileId,
+        task.spec.inputVersion,
+      );
+      if (!file) return "INVALID_TASK_INPUT";
+      files.push(file);
+    }
     const result = await admit(tx, actor, sessionId ?? target ?? null, {
       key: randomUUID(),
       continueFrom: input.continueFrom,
       correctionOf,
       taskRecovery: Boolean(input.continueFrom),
       text,
-      files: [],
+      files,
     });
     if (!result || typeof result === "string") return result ?? undefined;
     sessionId = result.data.sessionId;

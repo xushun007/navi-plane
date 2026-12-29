@@ -1,9 +1,32 @@
 import type { Identity as Principal } from "@navi/protocol/public";
-import { fileInfo, projectHistory, webProject } from "@navi/protocol/public";
+import { fileError, fileInfo, projectHistory, webProject } from "@navi/protocol/public";
 import { sql } from "drizzle-orm";
 import { artifacts } from "../files/artifacts.ts";
 import { db, type Transaction } from "./database.ts";
 import { visible } from "./guards.ts";
+
+async function fileRecord(
+  actor: Principal,
+  sessionId: string,
+  fileId: string,
+  publishedOnly = false,
+  reader: Pick<Transaction, "execute"> = db,
+) {
+  const [file] = await reader.execute(
+    sql`SELECT f.id,f.bytes,f.sha256,f.name,s.id AS session FROM run_files f JOIN runs r ON f.run_id=r.id JOIN sessions s ON s.id=r."sessionId" WHERE ${visible(actor)} AND r."sessionId"=${sessionId} AND f.id=${fileId}
+    ${publishedOnly ? sql`AND r.status='SUCCEEDED' AND EXISTS (SELECT FROM jsonb_array_elements(r.files) item WHERE item->>'id'=f.id::text AND item->>'kind'='output')` : sql``}`,
+  );
+  if (!file || typeof file.name !== "string") return null;
+  return {
+    name: file.name,
+    key: {
+      sessionId: String(file.session),
+      id: String(file.id),
+      bytes: Number(file.bytes),
+      sha256: String(file.sha256),
+    },
+  };
+}
 
 export async function download(
   actor: Principal,
@@ -11,18 +34,23 @@ export async function download(
   fileId: string,
   publishedOnly = false,
 ) {
-  const [file] = await db.execute(
-    sql`SELECT f.id,f.bytes,f.sha256,f.name,s.id AS session FROM run_files f JOIN runs r ON f.run_id=r.id JOIN sessions s ON s.id=r."sessionId" WHERE ${visible(actor)} AND r."sessionId"=${sessionId} AND f.id=${fileId}
-    ${publishedOnly ? sql`AND r.status='SUCCEEDED' AND EXISTS (SELECT FROM jsonb_array_elements(r.files) item WHERE item->>'id'=f.id::text AND item->>'kind'='output')` : sql``}`,
-  );
-  if (!file || typeof file.name !== "string") return null;
-  const data = await artifacts.get({
-    sessionId: String(file.session),
-    id: String(file.id),
-    bytes: Number(file.bytes),
-    sha256: String(file.sha256),
-  });
-  return { name: file.name, data };
+  const file = await fileRecord(actor, sessionId, fileId, publishedOnly);
+  return file && { name: file.name, data: await artifacts.get(file.key) };
+}
+
+export async function taskInput(
+  tx: Transaction,
+  actor: Principal,
+  sessionId: string,
+  fileId: string,
+  sha256: string,
+) {
+  const file = await fileRecord(actor, sessionId, fileId, true, tx);
+  if (!file || file.key.sha256 !== sha256 || fileError(file.name, file.key.bytes)) return null;
+  // Artifact storage verifies length and digest. A missing or corrupt file must
+  // block this task without rolling back the scheduler's blocked transition.
+  const data = await artifacts.get(file.key).catch(() => null);
+  return data && { name: file.name, data: data.toString("base64") };
 }
 
 // All version writers serialize on the original file. Read the chain in a

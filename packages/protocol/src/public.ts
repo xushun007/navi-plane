@@ -542,6 +542,9 @@ export const taskSpec = z
     assigneeRef: modelTarget.shape.ref.optional(),
     parentId: z.uuid().toLowerCase().optional(),
     inputVersion: taskText(120),
+    inputArtifact: z
+      .strictObject({ sessionId: z.uuid().toLowerCase(), fileId: z.uuid().toLowerCase() })
+      .optional(),
     deliverable: taskText(150),
     criteria: taskText(200),
     sessionId: z.uuid().optional(),
@@ -573,6 +576,7 @@ export const taskSpec = z
       (s.stageChecks.every((c) => c.stage < (s.stages?.length ?? 1)) &&
         new Set(s.stageChecks.map((c) => c.stage)).size === s.stageChecks.length),
   )
+  .refine((s) => !s.inputArtifact || /^[a-f0-9]{64}$/.test(s.inputVersion))
   .refine((s) => !s.maxCorrections || Boolean(s.stageChecks || s.autoAccept))
   .refine((s) => !(s.assigneeRef && s.sessionId))
   .refine((s) => !s.startAt || Boolean((s.sessionId || s.assigneeRef) && s.stages))

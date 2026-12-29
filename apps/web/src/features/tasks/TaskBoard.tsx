@@ -68,6 +68,10 @@ function useMutation() {
       });
       if (response.status === 409) {
         const code = (await response.json()).code;
+        if (code === "INVALID_TASK_INPUT") {
+          fail("输入文件不可用或版本不匹配，未启动执行。请核对原文件和 SHA-256。");
+          return;
+        }
         fail(
           code === "INVALID_EVIDENCE"
             ? "所选文件不可用或完整性校验失败，未发起评审。"
@@ -821,6 +825,7 @@ export function TaskBoard({ sessions, target, select }: Props) {
                     ，不再启动新一轮。
                   </p>
                 )}
+                {item.spec.inputArtifact && <div>已绑定文件 · 每轮执行前核对 SHA-256</div>}
                 {item.spec.stageChecks?.map((c) => (
                   <div key={c.stage}>
                     阶段 {c.stage} 自动验收 · {c.name} · SHA-256 {c.sha256}
@@ -848,7 +853,13 @@ export function TaskBoard({ sessions, target, select }: Props) {
                 ) : (
                   item.dispatchError &&
                   !item.budget.reason && (
-                    <p role="alert">调度已停止 · {item.dispatchError}，请处理后手动执行。</p>
+                    <p role="alert">
+                      调度已停止 ·{" "}
+                      {item.dispatchError === "INVALID_TASK_INPUT"
+                        ? "输入文件不可用或版本不匹配"
+                        : item.dispatchError}
+                      ，请处理后手动执行。
+                    </p>
                   )
                 )}
 
