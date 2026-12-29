@@ -369,6 +369,7 @@ test("compares verified task versions only on demand and keeps historical downlo
     attempts,
   };
   const requests: string[] = [];
+  let corrupt = false;
   await page.route("**/v1/**", (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === "/v1/me") return route.fulfill({ json: { tenantId: "local", ownerId: "local" } });
@@ -379,7 +380,7 @@ test("compares verified task versions only on demand and keeps historical downlo
     const index = files.findIndex((f) => path === `/v1/sessions/${sessionId}/files/${f.id}`);
     if (index >= 0) {
       requests.push(path);
-      return route.fulfill({ body: index === 2 ? "tampered" : texts[index] });
+      return route.fulfill({ body: index === 2 || corrupt ? "tampered" : texts[index] });
     }
     return route.abort();
   });
@@ -410,6 +411,9 @@ test("compares verified task versions only on demand and keeps historical downlo
   expect(Object.keys(zip).sort()).toEqual(["README.md", "report.md"]);
   expect(strFromU8(zip["report.md"])).toBe(texts[0]);
   expect(strFromU8(zip["README.md"])).toBe(texts[3]);
+  corrupt = true;
+  await dialog.getByRole("button", { name: "下载第 3 轮 ZIP" }).click();
+  await expect(dialog.getByText(/无法打包/)).toBeVisible();
 });
 
 test("requires explicit file verification and stops after the authorized correction", async ({
