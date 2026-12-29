@@ -3,6 +3,11 @@ on:
   schedule:
     - cron: '0 0 * * *' # Asia/Shanghai 08:00
   workflow_dispatch:
+    inputs:
+      check_credentials:
+        description: Check for the Codex secret only, without calling the API or writing a report
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -12,7 +17,7 @@ concurrency:
 
 jobs:
   assess:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && !inputs.check_credentials
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:
@@ -53,9 +58,44 @@ jobs:
         run: |
           pnpm exec vitest run --no-file-parallelism tests/integration/{schema-migrations,identity,tasks,workspace-catalog,workspace-handoff}.test.ts
 
-  record:
-    needs: assess
+  codex:
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    outputs:
+      report: ${{ steps.review.outputs.final-message }}
+      day: ${{ steps.date.outputs.day }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: date
+        run: |
+          day=$(TZ=Asia/Shanghai date +%F)
+          echo "day=$day" >> "$GITHUB_OUTPUT"
+          if grep -q "^<!-- codex-review:$day " loop/ARCHITECTURE.md; then
+            echo "done=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Check Codex authentication
+        env:
+          HAS_KEY: ${{ secrets.OPENAI_API_KEY != '' }}
+        run: |
+          if [ "$HAS_KEY" != true ]; then
+            echo "::error::Set the OPENAI_API_KEY Actions secret for the Codex architecture review."
+            exit 1
+          fi
+      - id: review
+        if: steps.date.outputs.done != 'true' && !inputs.check_credentials
+        uses: openai/codex-action@72a8252ca7bc8723ad872daa57b92783c378dc11
+        with:
+          openai-api-key: ${{ secrets.OPENAI_API_KEY }}
+          permission-profile: ":read-only"
+          prompt-file: .github/architecture-prompt.md
+
+  record:
+    needs: [assess, codex]
+    if: ${{ !inputs.check_credentials && !cancelled() && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -66,6 +106,9 @@ jobs:
           fetch-depth: 0
       - name: Record results for the assessed revision only
         env:
+          CODEX_RESULT: ${{ needs.codex.result }}
+          CODEX_DAY: ${{ needs.codex.outputs.day }}
+          CODEX_REPORT: ${{ needs.codex.outputs.report }}
           REVIEW_SETUP: ${{ needs.assess.outputs.setup }}
           REVIEW_BOUNDARIES: ${{ needs.assess.outputs.boundaries }}
           REVIEW_BUILD: ${{ needs.assess.outputs.build }}

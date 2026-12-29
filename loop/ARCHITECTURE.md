@@ -223,6 +223,18 @@ Lint、类型检查、构建、231 项单测、54 项隔离 PostgreSQL 集成测
 3. 验收后更新基线和相关行，附实现提交、测试证据及未验证范围。涉及模型上下文时比对实际模型输入、持久化记录与用户界面。Fake 测试和真实 SDK 验证分开记录。
 4. 已完成的行为同步到 [模块文档](../docs/README.md)。决策被替代时保留旧记录及后继编号，方便追溯。
 
+## Codex 每日架构评审
+
+<!-- codex-review:2026-12-29 8acdf3ede46b0f06b84b54ffebb99adf29d100d5 -->
+### 2026-12-29 · `8acdf3ede46b` · Codex 会话内复核
+
+- **结论** 从 `d5dd2d3c1a77` 到当前版本，重点复核 Task V2 的调度与验收边界。保留停用账号不能自动验收的约束，补齐跳过验收的审计记录。无需调整服务拆分。
+- **证据** [tickTask](https://github.com/xushun007/navi-plane/blob/8acdf3ede46b/apps/control-plane/src/infrastructure/postgres/tasks.ts#L270-L276) 对已完成且处于 CHECKING 的任务，在账号被停用时只清空 check_run。按同文件第 56–62 行的状态投影，未决的成功执行会变成 REVIEW。普通定时派发分支则显式记录 OWNER_DISABLED。[现有回归](https://github.com/xushun007/navi-plane/blob/8acdf3ede46b/tests/integration/tasks.test.ts#L200-L205) 覆盖派发前停用。
+- **P2 风险** 执行成功后、自动核验前停用账号，恢复后可能无法判断为什么仍需人工验收。未发现越权交付。此项基于静态复核，尚未复现该时序。
+- **行动** 用隔离 PostgreSQL 创建匹配自动验收条件的任务，完成 Run 后以禁用身份调用 tickTask，再恢复账号。断言不交付、不启动新阶段，并能查询到跳过原因。建议以该轮为单位记录原因和时间，避免将未核验误记成校验失败。
+
+[工作流](../.github/workflows/architecture.yml) 按北京时间每天 08:00 调度，实际启动可能延迟。只读 Codex 依据[评审要求](../.github/architecture-prompt.md)查阅代码、历史决策和上次风险。按北京时间每天保留一份成功评审。已记录当天评审时重跑跳过模型调用。运行需要仓库 Actions Secret `OPENAI_API_KEY`，使用 OpenAI API 计费。没有密钥或调用失败时工作流报错，下方检查结果不能作为 Codex 已评审的依据。
+
 ## 每日架构评估
 
 <!-- review:2026-12-29 b22946e80a6b62e4c5b981db8063b1b64dc5ca9d -->
@@ -241,4 +253,4 @@ Lint、类型检查、构建、231 项单测、54 项隔离 PostgreSQL 集成测
 - 评估与建议。核对迁移兼容性与租约失效后的拒写。验证新旧节点的协议兼容性。用隔离账号复查挂载归属和重连。回归刷新、断线和误重放。
 <!-- /review -->
 
-[定时工作流](../.github/workflows/architecture.yml) 每天北京时间 08:00 触发，也可从 Actions 手动运行。本节按北京时间保留每日最新一次评估。首次对比最近 24 小时，此后从上次评估的提交起算。评估依据为[规则](../scripts/architecture-review.py)、架构边界测试、构建和隔离 PostgreSQL 回归。检查失败或未执行会明确记录。云账号、真实模型、跨主机与 Compose 均不在自动验收范围内。
+[定时工作流](../.github/workflows/architecture.yml) 每天北京时间 08:00 触发，也可从 Actions 手动运行。本节仅记录自动检查和按路径生成的规则提示，按北京时间保留每日最新一次检查。首次对比最近 24 小时，此后从上次评估的提交起算。评估依据为[规则](../scripts/architecture-review.py)、架构边界测试、构建和隔离 PostgreSQL 回归。检查失败或未执行会明确记录。云账号、真实模型、跨主机与 Compose 均不在自动验收范围内。

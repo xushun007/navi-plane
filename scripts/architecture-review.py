@@ -2,6 +2,7 @@
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
+import html
 import os
 import re
 import subprocess
@@ -50,7 +51,7 @@ def render(doc, day, sha, run, repo, base, paths, outcomes):
 
 - 对比 `{base[:12]}` 至 `{sha[:12]}`，应用、协议、脚本和测试共变动 {len(paths)} 个文件。
 - {'，'.join(summary)}。
-- 评估与建议。{conclusion}。
+- 规则检查提示。{conclusion}。
 <!-- /review -->
 """
     if doc.count(HEADING + "\n\n") != 1:
@@ -59,9 +60,35 @@ def render(doc, day, sha, run, repo, base, paths, outcomes):
     return doc.replace(HEADING + "\n\n", HEADING + "\n\n" + entry + "\n", 1)
 
 
+def record_codex(doc, day, sha, run, repo, result, report):
+    heading = "## Codex 每日架构评审\n\n"
+    if doc.count(heading) != 1:
+        raise ValueError("Missing Codex review heading")
+    if f"<!-- codex-review:{day} " in doc:
+        return doc
+    if result != "success":
+        return doc
+    report = report.strip()
+    if not 100 <= len(report) <= 3000 or not all(
+        re.search("^" + label + r"\s*—\s*\S", report, re.M)
+        for label in ("结论", "证据", "风险", "行动")
+    ):
+        raise ValueError("Missing or invalid Codex review")
+    # Store model text as literal content. It must not introduce links or history markers.
+    paragraphs = "\n\n".join(f"<p>{html.escape(line.strip())}</p>"
+                              for line in report.splitlines() if line.strip())
+    entry = f"""<!-- codex-review:{day} {sha} -->
+### {day} · `{sha[:12]}` · [Codex 运行记录](https://github.com/{repo}/actions/runs/{run})
+
+{paragraphs}
+
+"""
+    return doc.replace(heading, heading + entry, 1)
+
+
 def main():
     doc = DOC.read_text()
-    day = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
+    day = os.getenv("CODEX_DAY") or datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
     sha = git("rev-parse", "HEAD")
     if sha != os.environ["GITHUB_SHA"]:
         raise ValueError("Review SHA does not match checkout")
@@ -71,7 +98,11 @@ def main():
     paths = git("diff", "--name-only", base, sha, "--", "apps", "packages", "scripts", "tests").splitlines()
     outcomes = {key: os.getenv("REVIEW_" + key) for key in CHECKS}
     run = int(os.environ["GITHUB_RUN_ID"])
-    DOC.write_text(render(doc, day, sha, run, os.environ["GITHUB_REPOSITORY"], base, paths, outcomes))
+    repo = os.environ["GITHUB_REPOSITORY"]
+    datetime.strptime(day, "%Y-%m-%d")
+    doc = render(doc, day, sha, run, repo, base, paths, outcomes)
+    DOC.write_text(record_codex(doc, day, sha, run, repo, os.getenv("CODEX_RESULT"),
+                                 os.getenv("CODEX_REPORT", "")))
 
 
 if __name__ == "__main__":
