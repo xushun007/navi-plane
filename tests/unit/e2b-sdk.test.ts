@@ -1,7 +1,7 @@
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { expect, it, vi } from "vitest";
-import type { E2BConfig } from "../../apps/agent-server/src/sandbox/config.ts";
+import { type E2BConfig, sandboxScope } from "../../apps/agent-server/src/sandbox/config.ts";
 import { checkE2B, createE2B, manageE2B } from "../../apps/agent-server/src/sandbox/e2b.ts";
 
 type Call = { request: string; authenticated: boolean; body: unknown };
@@ -155,6 +155,34 @@ it("reports rejected credentials without the provider response", async () => {
   }, 401);
 });
 
+it("rejects mismatched cloud credentials before even a not-found lookup", async () => {
+  await withApi(async (config, calls) => {
+    const binding = {
+      id: "sb-unit",
+      sessionId: "owned",
+      target: {
+        model: "cloud",
+        ref: "b".repeat(64),
+        sandbox: true,
+        cloud: { allowInternet: false },
+      },
+    };
+    const foreign = sandboxScope({ ...config, apiKey: "unrelated" });
+    for (const action of ["inspect", "pause", "resume", "destroy"] as const) {
+      await expect(
+        manageE2B(config, { ...binding, action, sandboxScope: foreign }),
+      ).rejects.toThrow("ownership");
+      if (action !== "inspect")
+        await expect(manageE2B(config, { ...binding, action })).rejects.toThrow("ownership");
+    }
+    expect(calls).toHaveLength(0);
+    await expect(
+      manageE2B(config, { ...binding, action: "inspect", sandboxScope: sandboxScope(config) }),
+    ).resolves.toMatchObject({ state: "released" });
+    expect(calls).toHaveLength(1);
+  }, 404);
+});
+
 it("checks provider metadata before reconnecting or destroying a session guest", async () => {
   await withApi(async (config, calls) => {
     const binding = { sessionId: "owned", report: vi.fn() };
@@ -171,12 +199,25 @@ it("checks provider metadata before reconnecting or destroying a session guest",
       createE2B(config, { ...binding, sessionId: "different", id: "sb-unit" }),
     ).rejects.toThrow("ownership");
     await expect(
-      manageE2B(config, { id: "sb-unit", sessionId: "different", action: "destroy", target }),
+      manageE2B(config, {
+        sandboxScope: sandboxScope(config),
+        id: "sb-unit",
+        sessionId: "different",
+        action: "destroy",
+        target,
+      }),
     ).rejects.toThrow("ownership");
     expect(calls.slice(1).every((call) => call.request === "GET /sandboxes/sb-unit")).toBe(true);
     expect(
-      (await manageE2B(config, { id: "sb-unit", sessionId: "owned", action: "destroy", target }))
-        .state,
+      (
+        await manageE2B(config, {
+          sandboxScope: sandboxScope(config),
+          id: "sb-unit",
+          sessionId: "owned",
+          action: "destroy",
+          target,
+        })
+      ).state,
     ).toBe("released");
     expect(calls.at(-1)?.request).toBe("DELETE /sandboxes/sb-unit");
   });

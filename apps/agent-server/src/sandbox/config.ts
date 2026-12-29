@@ -1,5 +1,5 @@
 import { createHash, createHmac } from "node:crypto";
-import { defaultSandboxRetentionSeconds } from "@navi/protocol/internal";
+import { defaultSandboxRetentionSeconds, type SandboxRequest } from "@navi/protocol/internal";
 import { z } from "zod";
 import { type AgenticFS, parseStorage } from "./agenticfs.ts";
 import { type EnvironmentDefinition, parseEnvironment } from "./environment.ts";
@@ -55,6 +55,19 @@ export function sandboxScope(config: E2BConfig) {
   return createHmac("sha256", config.apiKey)
     .update(JSON.stringify(["e2b-v1", config.apiUrl, config.domain]))
     .digest("hex");
+}
+
+// Unscoped legacy records can only be inspected to recover ownership.
+export function allowsSandboxAction(
+  scope: string | undefined,
+  request: Pick<SandboxRequest, "action" | "sandboxScope">,
+) {
+  return (
+    !!scope &&
+    (request.sandboxScope === undefined
+      ? request.action === "inspect"
+      : request.sandboxScope === scope)
+  );
 }
 
 // A deployment may attest the same physical volume across key rotations.

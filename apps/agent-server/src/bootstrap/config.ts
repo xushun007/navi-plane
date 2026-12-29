@@ -16,6 +16,7 @@ import { type McpBinding, mcpDefinitions } from "../capabilities/mcp.ts";
 import { type SkillBinding, skillLoader } from "../capabilities/skills.ts";
 import { rates } from "../harness/usage.ts";
 import {
+  allowsSandboxAction,
   type E2BConfig,
   parseSandbox,
   sandboxEnvironment,
@@ -335,9 +336,7 @@ function buildRegistry(env: NodeJS.ProcessEnv, cloud: E2BConfig | undefined) {
       return resolve(request.target)?.cloud;
     },
     resolveSandbox(request: SandboxRequest) {
-      if (!request.sandboxScope && request.action !== "inspect") return;
-      if (!request.target.cloud) return;
-      if (request.sandboxScope && request.sandboxScope !== scope) return;
+      if (!request.target.cloud || !allowsSandboxAction(scope, request)) return;
       if (request.sandboxScope && request.action !== "resume") return cloud;
       return resolve(request.target)?.cloud;
     },

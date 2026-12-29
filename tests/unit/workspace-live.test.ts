@@ -10,6 +10,9 @@ it.each([
   { args: [], message: "缺少 AgenticFS 配置" },
   { args: ["--resume", "invalid"], message: "参数错误" },
   { args: ["--handoff", "--checkpoint-only"], message: "参数错误" },
+  { args: ["--handoff-checkpoint"], message: "请配置独立的共享测试目录" },
+  { args: ["--resume-checkpoint", randomUUID()], message: "请配置独立的共享测试目录" },
+  { args: ["--reject-foreign", "bad"], message: "参数错误" },
   { args: ["--probe-git"], message: "参数错误" },
   {
     args: ["--checkpoint-only", "--probe-git"],
