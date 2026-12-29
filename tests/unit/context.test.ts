@@ -149,3 +149,42 @@ it("keeps recent confirmed corrections in order and reports omissions without di
   expect(turns[0].appliedSteering).toEqual(appliedSteering.slice(omittedSteering));
   expect(Buffer.byteLength(JSON.stringify(turns))).toBeLessThanOrEqual(recoveryByteLimit);
 });
+
+it("keeps the newest corrections across turns and includes the history envelope in 48 KiB", async () => {
+  const correction = (n: number) => `update-${n}-${"改".repeat(975)}`;
+  const turns = Array.from({ length: 16 }, (_, i) => ({
+    turn: i === 0 ? 1 : 6 + i,
+    status: "INTERRUPTED" as const,
+    text: `turn-${i}-${"文".repeat(850)}`,
+    answer: null,
+    gap: true,
+    truncated: false,
+    appliedSteering: [correction(i)],
+  }));
+  const current = "当前消息".repeat(250);
+  const draft = execution.parse({
+    ...input,
+    text: current,
+    harnessState: null,
+    history: { total: 21, gaps: 21, turns },
+  });
+  const result = await resolveContext(draft, "");
+  const data = result.prompt.split("\n")[2];
+  expect(Buffer.byteLength(data)).toBeLessThanOrEqual(recoveryByteLimit);
+  expect(result.stats).toMatchObject({
+    priorTurns: 21,
+    recoveredTurns: 16,
+    omittedTurns: 5,
+    omittedSteering: 14,
+  });
+  expect(data).toContain('"omittedSteering":14');
+  expect(data).toContain(correction(15));
+  expect(data).toContain(correction(14));
+  expect(data).not.toContain("update-0-");
+  expect(result.prompt.endsWith(current)).toBe(true);
+  const oversized = fitHistory(turns.map((t) => ({ ...t, text: "\u0001".repeat(998) })));
+  expect(oversized.turns.length).toBeLessThan(16);
+  expect(oversized.omittedSteering).toBe(
+    16 - oversized.turns.flatMap((t) => t.appliedSteering ?? []).length,
+  );
+});

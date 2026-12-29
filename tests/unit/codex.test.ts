@@ -1,8 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { loadRegistry } from "../../apps/agent-server/src/bootstrap/config.ts";
+import { exampleServer } from "../../apps/agent-server/src/examples/mcp.ts";
+import { decide } from "../../apps/agent-server/src/execution/approvals.ts";
 import { codexTools } from "../../apps/agent-server/src/harness/codex/tools.ts";
 import { openRuntime } from "../../apps/agent-server/src/tools/runtime.ts";
+import { listen } from "../gateway/agentgateway.ts";
 
 const settings = {
   MODEL_BASE_URL: "https://claude.example/anthropic",
@@ -74,4 +77,67 @@ it("exposes only draft tools for project edits and rejects unexpected and repeat
   await expect(
     tools.invoke({ ...call, callId: "b", tool: "bash" }, () => {}).next(),
   ).rejects.toThrow();
+});
+
+it("invalidates a pending Codex approval on cancellation without executing the tool", async () => {
+  await using mcp = exampleServer();
+  const url = `http://127.0.0.1:${await listen(mcp)}/mcp`;
+  const registry = loadRegistry({
+    ...settings,
+    NAVI_MCP_SERVERS: JSON.stringify([
+      { name: "sample", url, tools: ["lookup"], requireApproval: ["lookup"] },
+    ]),
+    NAVI_AGENTS: JSON.stringify([
+      {
+        id: "workspace",
+        harness: "codex",
+        name: "Workspace",
+        model: "test",
+        instructions: "Follow user requests.",
+        tools: [],
+        mcp: ["sample"],
+      },
+    ]),
+  });
+  const target = registry.capabilities.agents.find((a) => a.agent.id === "workspace");
+  const provider = target && registry.resolve(target);
+  if (!target || !provider) throw Error("Missing guarded Codex target");
+  const controller = new AbortController();
+  const runId = randomUUID();
+  const runtime = await openRuntime(
+    {
+      sessionId: randomUUID(),
+      runId,
+      text: "lookup",
+      target,
+      workspaceVersion: null,
+      harnessState: null,
+    },
+    provider,
+    { cwd: "", checkpoint: async () => randomUUID() },
+    [],
+    controller.signal,
+  );
+  await using _scope = { [Symbol.asyncDispose]: runtime.close };
+  const invoke = vi.spyOn(runtime.external.servers.sample.tools[0], "invoke");
+  const tools = codexTools(runtime, controller.signal);
+  const reply = vi.fn();
+  const stream = tools.invoke(
+    { callId: "guarded", tool: "ext__sample__lookup", arguments: { term: "navi" } },
+    reply,
+  );
+  let pending = false;
+  async function run() {
+    for await (const event of stream) {
+      if (event.type === "step" && event.step.approval?.status === "pending") {
+        pending = true;
+        controller.abort();
+        expect(decide(runId, event.step.id, true)).toBe(false);
+      }
+    }
+  }
+  await expect(run()).rejects.toMatchObject({ name: "AbortError" });
+  expect(pending).toBe(true);
+  expect(invoke).not.toHaveBeenCalled();
+  expect(reply).not.toHaveBeenCalled();
 });

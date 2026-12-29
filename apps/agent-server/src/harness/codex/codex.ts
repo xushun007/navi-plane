@@ -33,7 +33,9 @@ const counts = z.object({
   cachedInputTokens: count,
   cacheWriteInputTokens: count.default(0),
 });
-const usage = z.object({ tokenUsage: z.object({ total: counts }) });
+const usage = z.object({
+  tokenUsage: z.object({ total: counts, last: z.object({ inputTokens: count }).nullish() }),
+});
 const text = (value: string) => ({ type: "text", text: value, text_elements: [] });
 function userInput(input: Execution, prompt: string, documents: HarnessContext["documents"]) {
   const parts: object[] = [];
@@ -245,7 +247,11 @@ async function* run(
         );
         if (parsed.success) yield { type: "plan", plan: parsed.data };
       } else if (method === "thread/tokenUsage/updated") {
-        const u = usage.parse(params).tokenUsage.total;
+        const { total: u, last: latest } = usage.parse(params).tokenUsage;
+        // Only the last measurement describes an individual request. The thread
+        // total includes previous tool rounds and cannot tell us a call count.
+        if (latest)
+          yield { type: "context", context: { ...stats, lastInputTokens: latest.inputTokens } };
         last = summarize(
           {
             input_tokens: Math.max(0, u.inputTokens - u.cachedInputTokens),

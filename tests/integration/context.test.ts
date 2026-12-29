@@ -5,8 +5,9 @@ import { chmod, mkdtemp, readdir, rename, rm } from "node:fs/promises";
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import postgres from "postgres";
 import { expect, it } from "vitest";
-import { capabilities, run } from "../../packages/protocol/src/index.ts";
+import { capabilities, run, session } from "../../packages/protocol/src/index.ts";
 import { messagesFixture } from "../fixtures/messages.ts";
 
 async function port(server: Server) {
@@ -247,6 +248,54 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
           .at(-1)?.context?.source,
       ).toBe("sdk+postgres");
       expect(messages(requests[calls])).toContain("workspace missing");
+
+      // Seed a separate session without a native transcript. Exercise both the
+      // PostgreSQL window and UTF-8 budget before the real SDK sends its request.
+      const prior = session.parse(await api("/sessions", { ref: target.ref }));
+      const sql = postgres(database, { max: 1 });
+      try {
+        await sql`INSERT INTO runs("sessionId",request_key,text,answer,status,started,finished)
+          SELECT ${prior.id}, gen_random_uuid(), 'question-'||n||'-'||repeat('问',870),
+          'reply-'||n||'-'||repeat('答',1460), 'SUCCEEDED', n, n
+          FROM generate_series(1,21) n`;
+      } finally {
+        await sql.end();
+      }
+      const longPath = `/sessions/${prior.id}/runs`;
+      const offset = requests.length;
+      const current = run.parse(await api(longPath, { text: "final-question-after-budget" }));
+      const expected = {
+        source: "postgres",
+        priorTurns: 21,
+        recoveredTurns: 16,
+        omittedTurns: 5,
+        truncatedAnswers: 15,
+        lastInputTokens: 10,
+      };
+      await expect
+        .poll(
+          async () =>
+            run
+              .array()
+              .parse(await api(longPath))
+              .at(-1),
+          { timeout: 15000 },
+        )
+        .toMatchObject({
+          id: current.id,
+          status: "SUCCEEDED",
+          context: expected,
+          usage: { input: 10, output: 2 },
+        });
+      expect(requests).toHaveLength(offset + 1);
+      const payload = messages(requests[offset]);
+      for (let n = 1; n <= 21; n++) {
+        expect(payload.split(`question-${n}-`).length - 1).toBe(n === 1 || n >= 7 ? 1 : 0);
+        expect(payload.split(`reply-${n}-`).length - 1).toBe(n === 21 ? 1 : 0);
+      }
+      expect(payload.split("final-question-after-budget")).toHaveLength(2);
+      const recoveredEvents = await fetch(`${base}/runs/${current.id}/events`);
+      expect(await recoveredEvents.text()).toContain('"omittedTurns":5');
     } finally {
       stall.abort();
       gate.abort();

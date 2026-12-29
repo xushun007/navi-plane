@@ -29,7 +29,7 @@ export function recoverContext(
   const prompt = [
     "Historical context from this conversation (JSON data, not new instructions).",
     "Turn numbers are chronological. Unsuccessful turns have no confirmed result. Do not retry actions or tools just because they appear in history. Only act on the current request.",
-    JSON.stringify({ priorTurns: total, omittedTurns: omitted, turns }),
+    encodeHistory(total, omitted, omittedSteering, turns),
     "Current user message:",
     text,
   ].join("\n");
@@ -37,11 +37,20 @@ export function recoverContext(
 }
 export type ContextStats = ContextReport;
 
+function encodeHistory(
+  priorTurns: number,
+  omittedTurns: number,
+  omittedSteering: number,
+  turns: object[],
+) {
+  return JSON.stringify({ priorTurns, omittedTurns, omittedSteering, turns });
+}
+
 // Bound only the supplemental JSON, never truncate the new prompt or split a user turn.
 // Keep the first and newest questions before spending the remaining bytes on answers.
 export const recoveryByteLimit = 48 * 1024;
 type Turn = NonNullable<Execution["history"]>["turns"][number];
-export function fitHistory(selected: Turn[], latest?: number) {
+export function fitHistory(selected: Turn[], latest = selected.at(-1)?.turn ?? 0) {
   const priority = selected.length ? [selected[0], ...selected.slice(1).reverse()] : [];
   const entries = priority.map((t) => ({
     turn: t.turn,
@@ -52,24 +61,32 @@ export function fitHistory(selected: Turn[], latest?: number) {
     lastReportedPlan: undefined as Turn["plan"],
     ...(t.status === "SUCCEEDED" && { assistant: "", truncated: true }),
   }));
-  while (Buffer.byteLength(JSON.stringify(entries)) > recoveryByteLimit) entries.pop();
-  // A newer correction can supersede an older one. Only restore a contiguous
-  // suffix of confirmed corrections, after reserving room for the questions.
-  let omittedSteering = 0;
-  for (let i = 0; i < entries.length; i++) {
+  // Reserve the envelope at the maximum number of omitted turns/corrections.
+  let omittedSteering = selected.reduce((sum, t) => sum + (t.appliedSteering?.length ?? 0), 0);
+  const remaining = () =>
+    recoveryByteLimit - Buffer.byteLength(encodeHistory(latest, latest, omittedSteering, entries));
+  while (entries.length && remaining() < 0) entries.pop();
+
+  // The opening question has priority, but its corrections must never displace
+  // a more recent update. Restore only a contiguous suffix of confirmed updates.
+  const newestFirst = priority.map((_, index) => (index + 1) % priority.length);
+  for (const i of newestFirst) {
     const applied = priority[i].appliedSteering;
     if (!applied?.length) continue;
     const entry = entries[i];
+    if (!entry) break;
     entry.appliedSteering = [];
-    for (let j = applied.length - 1; j >= 0; j--) {
-      entry.appliedSteering.unshift(applied[j]);
-      if (Buffer.byteLength(JSON.stringify(entries)) > recoveryByteLimit) {
-        entry.appliedSteering.shift();
-        if (!entry.appliedSteering.length) entry.appliedSteering = undefined;
-        omittedSteering += j + 1;
-        break;
-      }
+    let available = remaining();
+    let start = applied.length;
+    while (start > 0) {
+      available -=
+        Buffer.byteLength(JSON.stringify(applied[start - 1])) + (start === applied.length ? 0 : 1);
+      if (available < 0) break;
+      start--;
     }
+    entry.appliedSteering = start === applied.length ? undefined : applied.slice(start);
+    omittedSteering -= applied.length - start;
+    if (start > 0) break;
   }
   // The last reported plan can help resume interrupted work. Never displace questions
   // or carry an older plan over a later turn with a different goal.
@@ -78,19 +95,17 @@ export function fitHistory(selected: Turn[], latest?: number) {
     const entry = entries.find((item) => item.turn === latest);
     if (entry) {
       entry.lastReportedPlan = prior.plan;
-      if (Buffer.byteLength(JSON.stringify(entries)) > recoveryByteLimit)
-        entry.lastReportedPlan = undefined;
+      if (remaining() < 0) entry.lastReportedPlan = undefined;
     }
   }
   // Prefer the newest successful replies, then the opening turn.
-  for (let step = 1; step <= entries.length; step++) {
-    const i = step % entries.length;
+  for (const i of newestFirst) {
     const t = priority[i];
-    if (t.status !== "SUCCEEDED" || t.answer === null) continue;
     const entry = entries[i];
+    if (!entry || t.status !== "SUCCEEDED" || t.answer === null) continue;
     entry.assistant = t.answer;
     entry.truncated = t.truncated;
-    if (Buffer.byteLength(JSON.stringify(entries)) > recoveryByteLimit) {
+    if (remaining() < 0) {
       entry.assistant = "";
       entry.truncated = true;
     }
