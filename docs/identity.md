@@ -12,6 +12,12 @@ Control Plane 在[启动时](../apps/control-plane/src/identity/index.ts)创建�
 
 资源归属、工具确认和执行授权仍由基座检查。未来由 navi-sdlc 集成公司能力，依赖方向见 [ADR-031](../loop/ADR.md#adr-031)。
 
+## 授权边界
+
+- [外部事件准入](../apps/control-plane/src/domain/authorization.ts)要求具名账号。`local` 租户可以交互执行任务，不能用 HTTP 事件触发自动化。HTTP 入口在解析事件和探测执行目标之前返回 403，直接调用提交函数也会拒绝。
+- [资源归属](../apps/control-plane/src/infrastructure/postgres/guards.ts)在读取、修改或锁定资源的 SQL 中同时限定租户和用户。任务、工作区、个人技能和技能偏好共用这一条件。Run 和事件通过父会话判断归属。跨账号请求不透露资源是否存在。
+- 账号启用、资源归属、定时任务授权和执行租约分别检查。拥有会话不能替代工具确认，也不授予执行器写入权限。
+
 ## 启用多用户
 
 在仓库根目录的 `.env` 中设置一行 JSON。每个密码占位符都必须换成独立的随机密码，例如用 `openssl rand -hex 24` 分别生成。

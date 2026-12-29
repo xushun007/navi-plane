@@ -11,13 +11,11 @@ import {
 } from "@navi/protocol/public";
 import { sql } from "drizzle-orm";
 import { db, type Transaction } from "./database.ts";
-import { visible } from "./guards.ts";
+import { ownedBy, visible } from "./guards.ts";
 import { admit } from "./submission.ts";
 import { requestAdvice } from "./task-advice.ts";
 import { taskMessage } from "./task-message.ts";
 
-const owned = (actor: Identity) =>
-  sql`t.tenant_id=${actor.tenantId} AND t.owner_id=${actor.ownerId}`;
 // Immutable edges point only to existing tasks. A stage approval is not a delivery.
 const dependencies = sql`LEFT JOIN LATERAL (
  SELECT coalesce(jsonb_agg(jsonb_build_object('id',p.id,'goal',p.spec->>'goal','state',p.state)),'[]'::jsonb) AS items,
@@ -70,8 +68,8 @@ const source = sql`FROM tasks t
  LEFT JOIN runs r ON r.id=last_run.run_id ${dependencies}`;
 
 export async function tasks(actor: Identity, before?: string) {
-  const rows = await db.execute(sql`SELECT ${projection} ${source} WHERE ${owned(actor)}
- ${before ? sql`AND (t.created_at,t.id)<(SELECT t.created_at,t.id FROM tasks t WHERE t.id=${before} AND ${owned(actor)})` : sql``}
+  const rows = await db.execute(sql`SELECT ${projection} ${source} WHERE ${ownedBy(actor, "t")}
+ ${before ? sql`AND (t.created_at,t.id)<(SELECT t.created_at,t.id FROM tasks t WHERE t.id=${before} AND ${ownedBy(actor, "t")})` : sql``}
  ORDER BY t.created_at DESC,t.id DESC LIMIT 31`);
   return taskPage.parse({ items: rows.slice(0, 30), more: rows.length > 30 });
 }
@@ -102,7 +100,7 @@ async function detail(actor: Identity, id: string, tx: Transaction | typeof db) 
  'stage',a.stage,'scheduled',a.scheduled,'correctionOf',a.correction_of,'verification',a.verification,'instruction',a.instruction,'decision',a.decision,'note',a.note,'reviewedAt',a.reviewed_at)
  ORDER BY a.ordinal DESC),'[]'::jsonb)
  FROM task_runs a JOIN runs x ON x.id=a.run_id AND x."sessionId"=t.session_id
- WHERE a.task_id=t.id) AS attempts ${source} WHERE t.id=${id} AND ${owned(actor)}`);
+ WHERE a.task_id=t.id) AS attempts ${source} WHERE t.id=${id} AND ${ownedBy(actor, "t")}`);
   return row ? taskDetail.parse(row) : undefined;
 }
 export const getTask = (actor: Identity, id: string) => detail(actor, id, db);
@@ -117,13 +115,13 @@ export function createTask(actor: Identity, key: string, spec: TaskSpec, target?
     }
     if (spec.parentId) {
       const [parent] = await tx.execute(
-        sql`SELECT id FROM tasks t WHERE t.id=${spec.parentId} AND ${owned(actor)}`,
+        sql`SELECT id FROM tasks t WHERE t.id=${spec.parentId} AND ${ownedBy(actor, "t")}`,
       );
       if (!parent) return;
     }
     if (spec.dependsOn) {
       const rows = await tx.execute(
-        sql`SELECT id FROM tasks t WHERE ${owned(actor)} AND id IN (SELECT value::uuid FROM jsonb_array_elements_text(${JSON.stringify(spec.dependsOn)}::jsonb))`,
+        sql`SELECT id FROM tasks t WHERE ${ownedBy(actor, "t")} AND id IN (SELECT value::uuid FROM jsonb_array_elements_text(${JSON.stringify(spec.dependsOn)}::jsonb))`,
       );
       if (rows.length !== spec.dependsOn.length) return;
     }
@@ -131,7 +129,7 @@ export function createTask(actor: Identity, key: string, spec: TaskSpec, target?
     if (spec.assigneeRef && (!target?.agent || target.ref !== spec.assigneeRef)) {
       // A successful create can be retried after the assigned runtime went offline.
       const [prior] = await tx.execute<{ id: string; matches: boolean }>(
-        sql`SELECT id,spec=${body}::jsonb AS matches FROM tasks t WHERE ${owned(actor)} AND creation_key=${key}`,
+        sql`SELECT id,spec=${body}::jsonb AS matches FROM tasks t WHERE ${ownedBy(actor, "t")} AND creation_key=${key}`,
       );
       return prior ? (prior.matches ? { id: prior.id } : "KEY_CONFLICT") : "TARGET_UNAVAILABLE";
     }
@@ -172,7 +170,7 @@ async function applyTask(
 ) {
   // Lock the task before reading the version. Ordinary submissions never lock tasks.
   const [lock] = await tx.execute(
-    sql`SELECT id FROM tasks t WHERE t.id=${id} AND ${owned(actor)} FOR UPDATE`,
+    sql`SELECT id FROM tasks t WHERE t.id=${id} AND ${ownedBy(actor, "t")} FOR UPDATE`,
   );
   if (!lock) return;
   const body = JSON.stringify(input);

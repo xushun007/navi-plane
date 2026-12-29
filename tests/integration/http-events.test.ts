@@ -81,6 +81,13 @@ it.skipIf(!database)(
     };
     try {
       expect(
+        await store.submitEvent(
+          { tenantId: "local", ownerId: "local" },
+          { ...body, ref: null },
+          null,
+        ),
+      ).toBe("AUTH_REQUIRED");
+      expect(
         (await app.inject({ method: "POST", url: "/v1/events", payload: body })).statusCode,
       ).toBe(401);
       for (const invalid of [

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { type Identity, parallelPair, target, workspaceGit } from "@navi/protocol/public";
 import { sql } from "drizzle-orm";
 import { db, type Transaction } from "./database.ts";
+import { ownedBy } from "./guards.ts";
 import { admit } from "./submission.ts";
 import { describeWorkspace } from "./workspace-catalog.ts";
 
@@ -22,7 +23,7 @@ export async function listPairs(
  FROM workspace_pairs p JOIN workspaces w ON w.id=p.source_id
  JOIN runs a ON a.id=p.run_a JOIN runs b ON b.id=p.run_b
  JOIN workspaces wa ON wa.session_id=a."sessionId" JOIN workspaces wb ON wb.session_id=b."sessionId"
- WHERE w.id=${source} AND w.tenant_id=${actor.tenantId} AND w.owner_id=${actor.ownerId}
+ WHERE w.id=${source} AND ${ownedBy(actor, "w")}
  AND (wa.tenant_id,wa.owner_id)=(w.tenant_id,w.owner_id)
  AND (wb.tenant_id,wb.owner_id)=(w.tenant_id,w.owner_id)
  ${key ? sql`AND p.request_key=${key}` : sql``}
@@ -39,7 +40,7 @@ export function startPair(
   return db.transaction(async (tx) => {
     // Serialize duplicate clicks before allocating either child. No source session or files are copied.
     const [row] = await tx.execute(
-      sql`SELECT * FROM workspaces WHERE id=${source} AND tenant_id=${actor.tenantId} AND owner_id=${actor.ownerId} FOR UPDATE`,
+      sql`SELECT * FROM workspaces WHERE id=${source} AND ${ownedBy(actor)} FOR UPDATE`,
     );
     if (!row) return;
     const [prior] = await listPairs(actor, source, key, tx);

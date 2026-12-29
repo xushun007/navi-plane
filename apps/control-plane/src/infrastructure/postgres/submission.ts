@@ -16,6 +16,7 @@ import {
   totalLimit,
 } from "@navi/protocol/public";
 import { sql } from "drizzle-orm";
+import { canSubmitEvent } from "../../domain/authorization.ts";
 import { sameSubmission } from "../../domain/submission.ts";
 import { htmlHistory, projectChain } from "./artifact-queries.ts";
 import { db, type Transaction } from "./database.ts";
@@ -38,7 +39,8 @@ export function submit(
   );
 }
 
-export function submitEvent(actor: Principal, input: HttpEvent, target: Target | undefined) {
+export async function submitEvent(actor: Principal, input: HttpEvent, target: Target | undefined) {
+  if (!canSubmitEvent(actor)) return "AUTH_REQUIRED" as const;
   return db.transaction(async (tx) => {
     const origin = { source: input.source, eventId: input.eventId };
     const owner = JSON.stringify([actor.tenantId, actor.ownerId]);

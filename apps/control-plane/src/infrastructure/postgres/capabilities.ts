@@ -1,13 +1,13 @@
 import { activity, type Identity } from "@navi/protocol/public";
 import { sql } from "drizzle-orm";
 import { db } from "./database.ts";
-import { visible } from "./guards.ts";
+import { ownedBy, visible } from "./guards.ts";
 
 export async function setSkillPreference(actor: Identity, version: string, enabled: boolean) {
   const { tenantId, ownerId } = actor;
   await db.execute(
     enabled
-      ? sql`DELETE FROM disabled_skills WHERE tenant_id=${tenantId} AND owner_id=${ownerId} AND version=${version}`
+      ? sql`DELETE FROM disabled_skills WHERE ${ownedBy(actor)} AND version=${version}`
       : sql`INSERT INTO disabled_skills(tenant_id,owner_id,version) VALUES(${tenantId},${ownerId},${version}) ON CONFLICT DO NOTHING`,
   );
 }
@@ -30,7 +30,7 @@ export async function recentActivity(actor: Identity) {
 
 export async function disabledSkills(actor: Identity) {
   const rows = await db.execute<{ version: string }>(
-    sql`SELECT version FROM disabled_skills WHERE tenant_id=${actor.tenantId} AND owner_id=${actor.ownerId}`,
+    sql`SELECT version FROM disabled_skills WHERE ${ownedBy(actor)}`,
   );
   return rows.map((r) => r.version);
 }

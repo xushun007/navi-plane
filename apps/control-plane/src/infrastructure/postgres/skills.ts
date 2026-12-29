@@ -9,25 +9,25 @@ import {
 import { sql } from "drizzle-orm";
 import type { z } from "zod";
 import { db } from "./database.ts";
+import { ownedBy } from "./guards.ts";
 
-const owner = (actor: Principal) => sql`tenant_id=${actor.tenantId} AND owner_id=${actor.ownerId}`;
 const record = sql`revision||jsonb_build_object('id',id,'active',active,'hasAssets',assets IS NOT NULL)`;
 
 // Pin public metadata in the same statement that creates the session. The
 // immutable body stays in one owner-scoped row across upgrades and rollbacks.
 export function snapshotSkills(actor: Principal, target: Target) {
   if (!target || target.agent) return sql`NULL`;
-  return sql`(SELECT jsonb_agg(${record} ORDER BY name) FROM personal_skills WHERE ${owner(actor)} AND active)`;
+  return sql`(SELECT jsonb_agg(${record} ORDER BY name) FROM personal_skills WHERE ${ownedBy(actor)} AND active)`;
 }
 export async function revisions(actor: Principal, activeOnly = false) {
   const rows =
-    await db.execute(sql`SELECT ${record} AS data FROM personal_skills WHERE ${owner(actor)}
+    await db.execute(sql`SELECT ${record} AS data FROM personal_skills WHERE ${ownedBy(actor)}
  ${activeOnly ? sql`AND active` : sql``} ORDER BY name,installed_at DESC`);
   return rows.map((row) => skillRecord.parse(row.data));
 }
 export async function readRevision(actor: Principal, id: string) {
   const [row] = await db.execute(
-    sql`SELECT revision,content,assets FROM personal_skills WHERE ${owner(actor)} AND id=${id}`,
+    sql`SELECT revision,content,assets FROM personal_skills WHERE ${ownedBy(actor)} AND id=${id}`,
   );
   if (!row) return;
   return skillPreview.parse({
@@ -64,7 +64,7 @@ export async function activate(
       sql`SELECT pg_advisory_xact_lock(hashtextextended(${JSON.stringify([actor.tenantId, actor.ownerId])}, 83))`,
     );
     const rows = await tx.execute(
-      sql`SELECT ${record} AS data FROM personal_skills WHERE ${owner(actor)}`,
+      sql`SELECT ${record} AS data FROM personal_skills WHERE ${ownedBy(actor)}`,
     );
     const all = rows.map((row) => skillRecord.parse(row.data));
     const selected = typeof source === "string" ? all.find((s) => s.id === source) : source;
@@ -89,11 +89,11 @@ export async function activate(
     if (!known && all.length >= 128) return;
     if (current)
       await tx.execute(
-        sql`UPDATE personal_skills SET active=false WHERE ${owner(actor)} AND id=${current.id}`,
+        sql`UPDATE personal_skills SET active=false WHERE ${ownedBy(actor)} AND id=${current.id}`,
       );
     if (known) {
       await tx.execute(
-        sql`UPDATE personal_skills SET active=true WHERE ${owner(actor)} AND id=${known.id}`,
+        sql`UPDATE personal_skills SET active=true WHERE ${ownedBy(actor)} AND id=${known.id}`,
       );
       return { ...known, active: true };
     }

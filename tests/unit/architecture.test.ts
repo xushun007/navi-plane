@@ -57,7 +57,7 @@ it("keeps scheduling independent, HTTP out of persistence and SQL out of routes"
       const local = spec.startsWith(".");
       const dep = local ? relative(root, resolve(root, dirname(file), spec)).split(sep)[0] : spec;
       if (
-        (layer === "identity" && local && dep !== "identity") ||
+        (layer === "identity" && local && dep !== "identity" && dep !== "domain") ||
         (layer !== "identity" &&
           local &&
           resolve(root, dirname(file), spec) === resolve(root, "identity/local.ts")) ||

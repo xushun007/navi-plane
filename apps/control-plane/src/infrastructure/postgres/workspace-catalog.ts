@@ -9,10 +9,9 @@ import {
 } from "@navi/protocol/public";
 import { sql } from "drizzle-orm";
 import { db, type Transaction } from "./database.ts";
-import { visible } from "./guards.ts";
+import { ownedBy, visible } from "./guards.ts";
 import { snapshotSkills } from "./skills.ts";
 
-const ownedBy = (actor: Identity) => sql`tenant_id=${actor.tenantId} AND owner_id=${actor.ownerId}`;
 export function cloudWorkspace(selected: Target) {
   return !!(selected?.cloud && (selected.sandbox || selected.agent?.tools.includes("bash")));
 }

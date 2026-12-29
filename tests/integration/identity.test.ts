@@ -95,6 +95,18 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       ).toBe(true);
       const [completed] = run.array().parse((await call(0, `${path}/runs`)).json());
       expect(completed.files).toHaveLength(2);
+      // Exercise the storage guards directly, without the HTTP cursor check.
+      expect((await store.eventPage(accounts[0], first.id, 0)).length).toBeGreaterThan(0);
+      const version = "f".repeat(64);
+      await store.setSkillPreference(accounts[0], version, false);
+      for (const other of accounts.slice(1)) {
+        expect(await store.eventPage(other, first.id, 0)).toEqual([]);
+        expect(await store.disabledSkills(other)).toEqual([]);
+        await store.setSkillPreference(other, version, true);
+      }
+      expect(await store.disabledSkills(accounts[0])).toEqual([version]);
+      await store.setSkillPreference(accounts[0], version, true);
+      expect(await store.disabledSkills(accounts[0])).toEqual([]);
       expect((await call(0, "/executions?scope=history")).json().items).toMatchObject([
         { id: first.id, status: "SUCCEEDED" },
       ]);

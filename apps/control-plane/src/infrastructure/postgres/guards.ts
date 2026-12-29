@@ -1,9 +1,14 @@
 import type { Identity as Principal } from "@navi/protocol/public";
 import { sql } from "drizzle-orm";
 export type Lease = { id: string; fence: string; queueAgeMs?: number };
-// Public reads and mutations are scoped through the immutable parent session.
-export const visible = (actor: Principal) =>
-  sql`s.tenant_id=${actor.tenantId} AND s.owner_id=${actor.ownerId}`;
+// Keep both checks in the statement that reads or locks the resource.
+export function ownedBy(actor: Principal, alias?: "s" | "t" | "w") {
+  const prefix = alias ? sql`${sql.identifier(alias)}.` : sql``;
+  return sql`${prefix}tenant_id=${actor.tenantId} AND ${prefix}owner_id=${actor.ownerId}`;
+}
+
+// Public Run access follows its immutable parent session.
+export const visible = (actor: Principal) => ownedBy(actor, "s");
 export const visibleRun = (actor: Principal) =>
   sql`EXISTS (SELECT 1 FROM sessions s WHERE s.id=runs."sessionId" AND ${visible(actor)})`;
 

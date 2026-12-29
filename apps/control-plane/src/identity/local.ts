@@ -11,7 +11,7 @@ const users = z
     z.strictObject({
       username: id,
       password: z.string().refine((value) => [...value.trim()].length >= 16),
-      tenantId: id.refine((value) => value !== "local"),
+      tenantId: id.refine((value) => value !== localPrincipal.tenantId),
       ownerId: id,
     }),
   )

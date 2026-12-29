@@ -1,6 +1,7 @@
 import type { Identity } from "@navi/protocol/public";
+import { localTenant } from "../domain/authorization.ts";
 
-export const localPrincipal: Identity = Object.freeze({ tenantId: "local", ownerId: "local" });
+export const localPrincipal: Identity = Object.freeze({ tenantId: localTenant, ownerId: "local" });
 
 export interface IdentityProvider {
   readonly challenge?: string;
