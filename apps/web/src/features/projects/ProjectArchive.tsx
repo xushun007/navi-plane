@@ -1,6 +1,6 @@
-import { strToU8, zipSync } from "fflate";
 import { Download, LoaderCircle } from "lucide-react";
 import { useEffect, useState } from "react";
+import { archiveUrl } from "./archive";
 
 type Files = Record<string, string>;
 
@@ -19,9 +19,7 @@ export default function ProjectArchive({
     let url: string | undefined;
     const timer = setTimeout(() => {
       try {
-        const entries = Object.entries(files).map(([name, text]) => [name, strToU8(text)]);
-        const zip = zipSync(Object.fromEntries(entries), { level: 1 });
-        url = URL.createObjectURL(new Blob([new Uint8Array(zip)], { type: "application/zip" }));
+        url = archiveUrl(files);
         setArchive({ files, url });
       } catch {
         setArchive({ files });

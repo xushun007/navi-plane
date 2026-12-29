@@ -4,6 +4,8 @@ import { useEffect, useMemo, useState } from "react";
 
 import { readSource } from "../artifacts/readSource";
 
+import { TaskArchive } from "./TaskArchive";
+
 type Version = FileInfo & { label: string; url: string };
 const limit = 128 * 1024;
 
@@ -65,7 +67,8 @@ export function TaskVersions({ item }: { item: TaskDetail }) {
       ),
     [item.attempts, item.count, item.sessionId],
   );
-  if (!item.sessionId || !versions.length) return null;
+  const sessionId = item.sessionId;
+  if (!sessionId || !versions.length) return null;
   const after = versions.find((v) => v.id === right) ?? versions[0];
   const before =
     versions.find((v) => v.id === left) ??
@@ -79,6 +82,17 @@ export function TaskVersions({ item }: { item: TaskDetail }) {
   return (
     <article className="task-versions">
       <strong>交付物 · {versions.length} 份</strong>
+      {item.attempts.map(
+        (attempt, index) =>
+          attempt.outputs.length > 1 && (
+            <TaskArchive
+              key={attempt.id}
+              files={attempt.outputs}
+              sessionId={sessionId}
+              round={item.count - index}
+            />
+          ),
+      )}
       {versions.map((v) => (
         <div className="version-file" key={v.id}>
           <span>

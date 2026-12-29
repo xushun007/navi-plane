@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
+import { strFromU8, unzipSync } from "fflate";
 
 test.use({ channel: "chrome", baseURL: process.env.NAVI_E2E_URL ?? "http://127.0.0.1:4173" });
 test("lists owned executions, reconciles a lost cancellation and opens a verified run", async ({
@@ -343,6 +345,10 @@ test("compares verified task versions only on demand and keeps historical downlo
     reviewedAt: null,
     outputs: [file],
   }));
+  const extra = { ...files[0], id: crypto.randomUUID(), name: "README.md" };
+  files.push(extra);
+  texts.push(texts[0]);
+  attempts[0].outputs.push(extra);
   const task = {
     id: crypto.randomUUID(),
     spec: { goal: "比较三轮", inputVersion: "v1", deliverable: "报告", criteria: "有统计" },
@@ -358,7 +364,7 @@ test("compares verified task versions only on demand and keeps historical downlo
     count: 3,
     cancellation: null,
     budget: { tokens: 0, amount: 0, reason: null },
-    outputs: [files[0]],
+    outputs: attempts[0].outputs,
     advice: [],
     attempts,
   };
@@ -396,4 +402,12 @@ test("compares verified task versions only on demand and keeps historical downlo
   await dialog.getByLabel("基准文件").selectOption(files[2].id);
   await expect(dialog.getByText(/无法校验/)).toBeVisible();
   await expect(diff).toHaveCount(0);
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    dialog.getByRole("button", { name: "下载第 3 轮 ZIP" }).click(),
+  ]);
+  const zip = unzipSync(await readFile(await download.path()));
+  expect(Object.keys(zip).sort()).toEqual(["README.md", "report.md"]);
+  expect(strFromU8(zip["report.md"])).toBe(texts[0]);
+  expect(strFromU8(zip["README.md"])).toBe(texts[3]);
 });
