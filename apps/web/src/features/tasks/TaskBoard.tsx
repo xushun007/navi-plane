@@ -121,7 +121,7 @@ function Create({
   const [invalid, mark] = useState(false);
   return (
     <form
-      className="business-form"
+      className="task-create"
       onSubmit={async (e) => {
         e.preventDefault();
         const data = new FormData(e.currentTarget);
@@ -163,150 +163,160 @@ function Create({
         if (id) created(id);
       }}
     >
-      {parent && <small>父任务 · {parent.spec.goal}。子任务独立执行和验收，默认不共享会话。</small>}
-      {fields.map(([name, title, max]) => (
-        <label key={name}>
-          {title}
-          <input
-            required
-            name={name}
-            defaultValue={name === "inputVersion" ? parent?.spec.inputVersion : undefined}
-            placeholder={examples[name]}
-            maxLength={max}
-            pattern={".*\\S.*"}
-            disabled={busy}
-          />
-        </label>
-      ))}
-      <label>
-        执行上下文
-        <select
-          aria-label="执行上下文"
-          name="sessionId"
-          disabled={busy}
-          onChange={(e) => bind(Boolean(e.target.value))}
-        >
-          <option value="">首次执行时新建会话</option>
-          {sessions.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.title} · {s.id.slice(0, 8)}
-            </option>
-          ))}
-        </select>
-      </label>
-      {!bound && <TaskAssignee busy={busy} />}
-      <small>绑定已有会话会沿用它的上下文和工作区。未设置定时启动时，保存后需手动执行。</small>
-      <details>
-        <summary>阶段、调度与验收（可选）</summary>
-        <div className="business-form">
-          <label>
-            阶段指令（每行一个阶段，最多 160 字）
-            <textarea
-              name="stages"
-              rows={3}
+      <div className="business-form">
+        {parent && (
+          <small>父任务 · {parent.spec.goal}。子任务独立执行和验收，默认不共享会话。</small>
+        )}
+        {fields.map(([name, title, max]) => (
+          <label key={name}>
+            {title}
+            <input
+              required
+              name={name}
+              defaultValue={name === "inputVersion" ? parent?.spec.inputVersion : undefined}
+              placeholder={examples[name]}
+              maxLength={max}
+              pattern={".*\\S.*"}
               disabled={busy}
-              value={plan}
-              onChange={(e) => setPlan(e.target.value)}
             />
           </label>
-          <Button
-            variant="outline"
-            disabled={busy || !!plan.trim()}
-            onClick={() =>
-              setPlan(
-                "核对输入版本和现有资料，列出缺口、风险与执行计划。\n按已确认的计划制作交付物，记录改动与未完成项。\n逐项核对验收标准，提供最终交付物和可复核的验证证据。",
-              )
-            }
+        ))}
+        <label>
+          使用哪个会话
+          <select
+            aria-label="使用哪个会话"
+            name="sessionId"
+            disabled={busy}
+            onChange={(e) => bind(Boolean(e.target.value))}
           >
-            按准备、执行、验收拆分
-          </Button>
-          <small>中间阶段默认人工验收。通过后会自动执行下一阶段，可能产生费用。</small>
-          {lines.slice(0, -1).map((line, i) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: Reset the check if its stage number or instruction changes.
-            <details key={`${i}-${line}`}>
-              <summary>阶段 {i + 1} 自动验收（可选）</summary>
-              <label>
-                阶段 {i + 1} 文件名
-                <input name={`file${i}`} disabled={busy} />
-              </label>
-              <label>
-                阶段 {i + 1} SHA-256
-                <input name={`hash${i}`} disabled={busy} />
-              </label>
-              <small>填入两项即授权在本轮唯一输出匹配后自动执行下一阶段。</small>
-            </details>
-          ))}
-          <label>
-            前置任务 ID（可选，多个用逗号分隔）
-            <textarea name="dependsOn" rows={2} disabled={busy} />
-          </label>
-          <small>可在任务详情复制 ID。前置任务全部交付后才可启动，定时任务到期后会继续等待。</small>
-          <label>
-            定时启动（本地时间）
-            <input type="datetime-local" name="startAt" disabled={busy} />
-          </label>
-          <small>
-            定时启动需填写阶段指令，并指派智能体或绑定会话。到期后自动执行，可能产生费用。
-          </small>
-          <label>
-            最多执行次数
-            <input type="number" min={1} step={1} name="maxRuns" disabled={busy} />
-          </label>
-          <small>次数不能少于阶段数。规划、评审、失败、停止和重试都占用次数。</small>
-          <label>
-            累计 Token 阈值
-            <input name="maxTokens" type="number" step="1" min="1" disabled={busy} />
-          </label>
-          <label>
-            累计费用阈值
-            <input name="amount" type="number" step="any" min="0" disabled={busy} />
-          </label>
-          <label>
-            费用币种
-            <select name="currency" disabled={busy}>
-              <option>USD</option>
-              <option>CNY</option>
-            </select>
-          </label>
-          <small>
-            按已结束轮次的用量判断。达到阈值或缺少对应数据时停止后续执行，单轮可能超额。
-          </small>
-          <label>
-            自动验收文件名
-            <input name="name" placeholder="report.md" disabled={busy} />
-          </label>
-          <label>
-            预期 SHA-256
-            <input name="sha256" maxLength={64} disabled={busy} />
-          </label>
-          <small>
-            同时填写两项即启用最终自动交付。仅当最后一轮成功且唯一输出文件完全匹配时通过，不匹配时默认转人工验收。
-          </small>
-          <label>
-            文件验收不匹配时自动纠错
-            <select name="maxCorrections" disabled={busy} defaultValue="">
-              <option value="">关闭，交给我处理</option>
-              {[1, 2, 3].map((n) => (
-                <option key={n} value={n}>
-                  全任务最多 {n} 次
-                </option>
-              ))}
-            </select>
-          </label>
-          <small>
-            需配置阶段或最终文件验收。开启后，文件不符会自动启动新一轮修正，计入预算并可能产生费用。中断、失败和人工退回不会触发。
-          </small>
-        </div>
-      </details>
-      {error && <span role="alert">{error}</span>}
-      {invalid && (
-        <span role="alert">
-          请检查必填项、阶段长度、前置任务 ID、定时依赖、预算和验收文件配置。
-        </span>
-      )}
-      <Button type="submit" disabled={busy}>
-        保存任务
-      </Button>
+            <option value="">首次执行时新建会话</option>
+            {sessions.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.title} · {s.id.slice(0, 8)}
+              </option>
+            ))}
+          </select>
+        </label>
+        {!bound && <TaskAssignee busy={busy} />}
+        <small>
+          {bound && "沿用所选会话的历史消息和工作区。"}未设置定时启动时，保存后需手动执行。
+        </small>
+        <details>
+          <summary>阶段、调度与验收（可选）</summary>
+          <div className="business-form">
+            <label>
+              阶段指令（每行一个阶段，最多 160 字）
+              <textarea
+                name="stages"
+                rows={3}
+                disabled={busy}
+                value={plan}
+                onChange={(e) => setPlan(e.target.value)}
+              />
+            </label>
+            <Button
+              variant="outline"
+              disabled={busy || !!plan.trim()}
+              onClick={() =>
+                setPlan(
+                  "核对输入版本和现有资料，列出缺口、风险与执行计划。\n按已确认的计划制作交付物，记录改动与未完成项。\n逐项核对验收标准，提供最终交付物和可复核的验证证据。",
+                )
+              }
+            >
+              按准备、执行、验收拆分
+            </Button>
+            <small>中间阶段默认人工验收。通过后会自动执行下一阶段，可能产生费用。</small>
+            {lines.slice(0, -1).map((line, i) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: Reset the check if its stage number or instruction changes.
+              <details key={`${i}-${line}`}>
+                <summary>阶段 {i + 1} 自动验收（可选）</summary>
+                <label>
+                  阶段 {i + 1} 文件名
+                  <input name={`file${i}`} disabled={busy} />
+                </label>
+                <label>
+                  阶段 {i + 1} SHA-256
+                  <input name={`hash${i}`} disabled={busy} />
+                </label>
+                <small>填入两项即授权在本轮唯一输出匹配后自动执行下一阶段。</small>
+              </details>
+            ))}
+            <label>
+              前置任务 ID（可选，多个用逗号分隔）
+              <textarea name="dependsOn" rows={2} disabled={busy} />
+            </label>
+            <small>
+              可在任务详情复制 ID。前置任务全部交付后才可启动，定时任务到期后会继续等待。
+            </small>
+            <label>
+              定时启动（本地时间）
+              <input type="datetime-local" name="startAt" disabled={busy} />
+            </label>
+            <small>
+              定时启动需填写阶段指令，并指派智能体或绑定会话。到期后自动执行，可能产生费用。
+            </small>
+            <label>
+              最多执行次数
+              <input type="number" min={1} step={1} name="maxRuns" disabled={busy} />
+            </label>
+            <small>次数不能少于阶段数。规划、评审、失败、停止和重试都占用次数。</small>
+            <label>
+              累计 Token 阈值
+              <input name="maxTokens" type="number" step="1" min="1" disabled={busy} />
+            </label>
+            <label>
+              累计费用阈值
+              <input name="amount" type="number" step="any" min="0" disabled={busy} />
+            </label>
+            <label>
+              费用币种
+              <select name="currency" disabled={busy}>
+                <option>USD</option>
+                <option>CNY</option>
+              </select>
+            </label>
+            <small>
+              按已结束轮次的用量判断。达到阈值或缺少对应数据时停止后续执行，单轮可能超额。
+            </small>
+            <label>
+              自动验收文件名
+              <input name="name" placeholder="report.md" disabled={busy} />
+            </label>
+            <label>
+              预期 SHA-256
+              <input name="sha256" maxLength={64} disabled={busy} />
+            </label>
+            <small>
+              同时填写两项即启用最终自动交付。仅当最后一轮成功且唯一输出文件完全匹配时通过，不匹配时默认转人工验收。
+            </small>
+            <label>
+              文件验收不匹配时自动纠错
+              <select name="maxCorrections" disabled={busy} defaultValue="">
+                <option value="">关闭，交给我处理</option>
+                {[1, 2, 3].map((n) => (
+                  <option key={n} value={n}>
+                    全任务最多 {n} 次
+                  </option>
+                ))}
+              </select>
+            </label>
+            <small>
+              需配置阶段或最终文件验收。开启后，文件不符会自动启动新一轮修正，计入预算并可能产生费用。中断、失败和人工退回不会触发。
+            </small>
+          </div>
+        </details>
+      </div>
+      <div className="task-save">
+        {error && <span role="alert">{error}</span>}
+        {invalid && (
+          <span role="alert">
+            请检查必填项、阶段长度、前置任务 ID、定时依赖、预算和验收文件配置。
+          </span>
+        )}
+        <Button type="submit" disabled={busy}>
+          保存任务
+        </Button>
+      </div>
     </form>
   );
 }

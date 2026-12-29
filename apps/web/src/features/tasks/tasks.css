@@ -67,10 +67,32 @@
 .task-center button:disabled {
   opacity: 0.55;
 }
+.task-create {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
 .business-form {
   display: grid;
   gap: 12px;
   padding: 8px 2px;
+}
+.task-create > .business-form {
+  overflow: auto;
+  scroll-padding-block: 8px;
+  padding-inline: 4px;
+}
+.task-save {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  border-top: 1px solid var(--line);
+  padding: 12px 4px 2px;
+}
+.task-save .button {
+  flex: none;
 }
 .business-form label {
   display: grid;

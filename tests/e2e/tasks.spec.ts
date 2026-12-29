@@ -589,3 +589,46 @@ test("pins a registered task agent, changes it before execution and records its 
   await dialog.getByText("执行标识").click();
   await expect(dialog.getByText(/运行实例 · /)).toBeVisible();
 });
+
+for (const width of [1440, 390]) {
+  test(`keeps task save visible with a registered agent at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    const agent = {
+      ref: "c".repeat(64),
+      model: "fixture",
+      agent: { id: "report", name: "报告助手", description: "", tools: [] },
+    };
+    await page.route("**/v1/**", (route) => {
+      const path = new URL(route.request().url()).pathname;
+      const json =
+        path === "/v1/me"
+          ? { tenantId: "local", ownerId: "local" }
+          : path === "/v1/capabilities"
+            ? { target: null, agents: [agent] }
+            : path === "/v1/tasks"
+              ? { items: [], more: false }
+              : [];
+      return route.fulfill({ json });
+    });
+    await page.goto("/");
+    const click = (name: string) => page.getByRole("button", { name, exact: true }).click();
+    if (width === 390) await click("切换侧栏");
+    await click("任务中心");
+    await click("新建任务");
+    const dialog = page.getByRole("dialog", { name: "任务中心" });
+    const save = dialog.getByRole("button", { name: "保存任务" });
+    await expect(dialog.getByLabel("执行智能体")).toBeVisible();
+    await expect(save).toBeInViewport({ ratio: 1 });
+    await dialog.getByText("阶段、调度与验收（可选）").click();
+    await expect(save).toBeInViewport({ ratio: 1 });
+    for (const label of ["任务目标", "输入版本", "预期交付物", "验收标准"])
+      await dialog.getByLabel(label, { exact: true }).fill(label);
+    const last = dialog.getByLabel("文件验收不匹配时自动纠错");
+    await last.selectOption("1");
+    await save.click();
+    await expect(dialog.getByRole("alert")).toBeVisible();
+    await last.scrollIntoViewIfNeeded();
+    await expect(last).toBeInViewport({ ratio: 1 });
+    await expect(save).toBeInViewport({ ratio: 1 });
+  });
+}
