@@ -4,6 +4,39 @@
 
 本页用于架构评审和选择下一步改动。每轮评审回答三个问题：哪些边界已经稳定？替换一个实现会影响哪些模块？下一步用什么测试证明耦合已经解除？
 
+## ARCH-015
+
+### 2026-12-29 · 底层基座专项评审 · `6b7e06c`
+
+**首要缺口是接管节点能否读取会话数据。** 现阶段优先保障已确认的状态可恢复、未知结果不重放。暂停新增业务编排、SDLC 和 IM 功能，保留已有功能维护。下次评审先核对以下 P0 的证据变化。
+
+#### P0-1 调度与工作区可达性
+
+- **观察** 在隔离 PostgreSQL 和同机双 Agent Server 上，复用[实例池测试](../tests/integration/pool.test.ts)的双会话与本地 Messages 服务。前两轮分别成功后强杀左节点，临时移走测试数据根目录下左会话的 UUID 目录，显式提交该会话下一轮。Run 记录了右节点的 runtimeId 并进入 FAILED，模型请求仍为两次。对照组共享目录可读时右节点能续接并读回标记文件。该故障注入模拟挂载缺失，未使用两台物理主机。
+- **原因与影响** [健康探测](../apps/control-plane/src/modules/scheduling/registry.ts)检查协议与能力，[派发事务](../apps/control-plane/src/infrastructure/postgres/leases.ts)检查容量、沙箱和 AgenticFS 归属。普通快照依赖所有节点共享同一绝对路径的 NAVI_DATA_DIR。[执行端](../apps/agent-server/src/workspace/workspace.ts)取得派发许可后才校验具体版本。目录缺失时能阻止空白续聊，但仍消耗本轮执行机会。未发现误写或自动重放。
+- **建议验收** 两个配置相同的节点分别使用可读与缺失的快照目录。只允许能读取指定版本和检查点的节点接管。全部不可读时给出可诊断原因，模型调用为零。恢复存储后验证原文件和上下文。预检不得持有数据库事务跨网络等待，派发后仍要校验，结果不明时禁止重发。复用[缺失、损坏与恢复回归](../tests/integration/context.test.ts)。
+
+#### 六项基座核对
+
+状态只覆盖表中所述场景。🟢 有真实组件实测，🔵 已实现待指定环境验证，🟡 尚有能力缺口，🔴 未实现。各行按剩余风险排序。
+
+| 模块 | 已核对的行为 | 仍需证明 |
+| --- | --- | --- |
+| Scheduler 🟡 | [负载选择](../apps/control-plane/src/domain/scheduling.ts)取节点负载与数据库预留的较大值。双控制面重启和全池离线恢复通过 | P0-1 先验证存储可达性，再量测并发排队和公平性 |
+| Workspace 🟢 | 禁公网模式下发布 /work 检查点，释放原实例，新实例逐字节读回文件。两次只读 /input 原件 SHA-256 均一致 | P0-2 使用独立主机验证共享目录与 AgenticFS 原工作树，分别核对 SDK 历史和业务文件 |
+| Sandbox 🟢 | [云端实测](../scripts/workspace-live.ts)的两个新实例都通过临时标记准备与复核，环境摘要一致，均确认释放 | P0-2 双账号错配拒绝、原账号恢复、真实依赖安装及重连。保留未知写入者隔离 |
+| Session 🟢 | [真实模型两轮](../tests/provider/live.test.ts)验证流式输出、SDK 原生续接和 save_file 精确写回随机码。本地服务验证中断原问题只补入一次 | P0-3 超过 16 轮及 48 KiB 补充预算后核对实际模型输入、省略统计和 UI。两轮通过不覆盖长会话压缩 |
+| Harness 🔵 | [注册与选择](../apps/agent-server/src/harness/registry.ts)按目标绑定。Claude 使用原生记录，Codex App Server 临时线程依赖平台历史 | P0-3 同一输入分别验收取消、工具审批、恢复和用量。此次未运行真实 Codex |
+| Run 🟢 | [强杀和重启](../tests/integration/acceptance.test.ts)、[过期写入拒绝](../tests/integration/fencing.test.ts)、[续接去重](../tests/integration/continuation.test.ts)通过。已派发失联进入 INTERRUPTED | 跨主机断链时同时核对租约、已确认文件与外部副作用。恢复仅承诺从已确认状态开始新一轮 |
+
+#### 其余基座与证据范围
+
+- P1 [模型网关](../docs/model-gateway.md) 🔵 补取消传播、故障和预算隔离。直连实测未经过网关。[能力管理](../docs/capabilities.md)和[身份](../docs/identity.md) 🔵 已有工具授权与租户隔离回归，补跨账号凭据轮换与撤权。
+- P1 [可观测性](../docs/langfuse.md) 🔵 本地采集器验证链路关联与脱敏，补真实后端故障演练。[评测](../docs/verification.md) 🟡 已有命令和产物证据，缺跨版本、跨执行器的统一质量基线。
+- P2 扩容 🟡 固定注册表支持多实例。[工作循环](../apps/control-plane/src/modules/scheduling/worker.ts)每个控制面最多同时处理四个执行，扩容前测量排队时间、租约续期延迟和吞吐。
+- 本次 Lint、类型检查和构建通过。限定 tests/unit 运行 293 项通过，默认跳过的两个 500 MiB 用例另开 NAVI_LARGE_WORKSPACE_TEST=1 补跑通过。隔离 PostgreSQL 17 下 28 个文件共 59 项通过，覆盖 tests/integration 和 leases、events 两组存储测试。SDK 集成使用本地模拟上游，500 MiB 测试使用本地脚本。
+- 真实模型与云沙箱分开验收。云端使用独立测试库及 --checkpoint-only，单次进程不加载 AgenticFS 配置，保留禁止公网策略。未做真实模型驱动的云端端到端、双主机、满载、浏览器或 Compose 验收。
+
 ## ARCH-014 Task 与执行记录分离
 
 按 [ADR-017](ADR.md#adr-017) 显式创建任务。`tasks` 保存业务目标，`task_runs` 按轮次连接执行和人工决定，`task_receipts` 保存去重依据。任务从未执行到交付有独立的生命周期。执行器和调度器无需感知任务验收状态。查阅[接口和迁移说明](../docs/tasks.md)。
