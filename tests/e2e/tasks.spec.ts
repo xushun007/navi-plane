@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { expect, test } from "@playwright/test";
 
 test.use({ channel: "chrome", baseURL: process.env.NAVI_E2E_URL ?? "http://127.0.0.1:4173" });
@@ -315,4 +316,84 @@ test("shows a skipped automatic check separately from manual acceptance", async 
   await expect(dialog.getByText(/自动验收已跳过 · 当时账号已停用/)).toBeVisible();
   await expect(dialog.getByText(/验收通过 · 已人工核对/)).toBeVisible();
   await expect(dialog.getByText(/自动验收未匹配/)).toHaveCount(0);
+});
+
+test("compares verified task versions only on demand and keeps historical downloads scoped", async ({
+  page,
+}) => {
+  const sessionId = crypto.randomUUID();
+  const texts = ["final\n", "draft\n", "older\n"];
+  const files = texts.map((body) => ({
+    id: crypto.randomUUID(),
+    kind: "output",
+    name: "report.md",
+    bytes: body.length,
+    sha256: createHash("sha256").update(body).digest("hex"),
+  }));
+  const attempts = files.map((file, i) => ({
+    id: crypto.randomUUID(),
+    started: Date.now() - i,
+    status: "SUCCEEDED",
+    stage: 1,
+    scheduled: false,
+    verification: null,
+    instruction: "统计",
+    decision: i ? "reject" : "accept",
+    note: "核对",
+    reviewedAt: null,
+    outputs: [file],
+  }));
+  const task = {
+    id: crypto.randomUUID(),
+    spec: { goal: "比较三轮", inputVersion: "v1", deliverable: "报告", criteria: "有统计" },
+    sessionId,
+    workspaceId: null,
+    revision: 6,
+    stage: 1,
+    dueAt: null,
+    dispatchError: null,
+    prerequisites: [],
+    status: "DELIVERED",
+    updated: "today",
+    count: 3,
+    cancellation: null,
+    budget: { tokens: 0, amount: 0, reason: null },
+    outputs: [files[0]],
+    advice: [],
+    attempts,
+  };
+  const requests: string[] = [];
+  await page.route("**/v1/**", (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/v1/me") return route.fulfill({ json: { tenantId: "local", ownerId: "local" } });
+    if (path === "/v1/capabilities") return route.fulfill({ json: { target: null } });
+    if (path === "/v1/sessions") return route.fulfill({ json: [] });
+    if (path === "/v1/tasks") return route.fulfill({ json: { items: [task], more: false } });
+    if (path === `/v1/tasks/${task.id}`) return route.fulfill({ json: task });
+    const index = files.findIndex((f) => path === `/v1/sessions/${sessionId}/files/${f.id}`);
+    if (index >= 0) {
+      requests.push(path);
+      return route.fulfill({ body: index === 2 ? "tampered" : texts[index] });
+    }
+    return route.abort();
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "任务中心" }).click();
+  await page.getByText("比较三轮", { exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "任务中心" });
+  await expect(dialog.getByRole("link", { name: /下载第 1 轮/ })).toHaveAttribute(
+    "href",
+    `/v1/sessions/${sessionId}/files/${files[2].id}`,
+  );
+  expect(requests).toHaveLength(0);
+  await dialog.getByText("对比版本").click();
+  const diff = dialog.getByRole("region", { name: "逐行差异" });
+  await expect(diff).toContainText("− draft");
+  await expect(diff).toContainText("+ final");
+  await dialog.getByLabel("基准文件").selectOption(files[0].id);
+  await expect(dialog.getByText(/SHA-256 一致/)).toBeVisible();
+  expect(requests).toHaveLength(2);
+  await dialog.getByLabel("基准文件").selectOption(files[2].id);
+  await expect(dialog.getByText(/无法校验/)).toBeVisible();
+  await expect(diff).toHaveCount(0);
 });

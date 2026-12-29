@@ -17,6 +17,7 @@ import { Button } from "../../shared/ui/Button";
 import { RunVerification } from "../verification/RunVerification";
 
 import { AdviceRecord, AdviceRequest, EditSuggestion } from "./TaskAdvice";
+import { TaskVersions } from "./TaskVersions";
 
 const labels = {
   ADVISING: "顾问处理中",
@@ -308,13 +309,6 @@ function Evidence({ id }: { id: string }) {
         {run.answer.slice(0, 2000)}
         {run.answer.length > 2000 ? "…（在会话中查看全文）" : ""}
       </p>
-      {run.files
-        .filter((file) => file.kind === "output")
-        .map((file) => (
-          <div key={file.id}>
-            {file.name} · {file.bytes} 字节
-          </div>
-        ))}
       <RunVerification run={run} />
     </div>
   );
@@ -708,6 +702,7 @@ export function TaskBoard({ sessions, target, select }: Props) {
                 )}
                 {item.cancellation && <p>取消原因 · {item.cancellation}</p>}
               </article>
+              <TaskVersions key={item.id + item.count} item={item} />
               {item.advice.map((row) => (
                 <AdviceRecord key={row.id} row={row} select={select} />
               ))}

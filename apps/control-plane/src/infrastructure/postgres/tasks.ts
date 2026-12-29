@@ -82,6 +82,7 @@ async function detail(actor: Identity, id: string, tx: Transaction | typeof db) 
  FROM task_advice a JOIN runs x ON x.id=a.run_id JOIN sessions s ON s.id=x."sessionId"
  WHERE a.task_id=t.id AND s.tenant_id=t.tenant_id AND s.owner_id=t.owner_id) AS advice,
  (SELECT coalesce(jsonb_agg(jsonb_build_object('id',x.id,'started',x.started,'status',x.status,
+ 'outputs',CASE WHEN x.status='SUCCEEDED' THEN jsonb_path_query_array(x.files,'$[*] ? (@.kind == "output")') ELSE '[]'::jsonb END,
  'verificationSkipped',CASE WHEN a.verification_owner_disabled_at IS NOT NULL THEN
  jsonb_build_object('reason','OWNER_DISABLED','at',a.verification_owner_disabled_at) END,
  'stage',a.stage,'scheduled',a.scheduled,'verification',a.verification,'instruction',a.instruction,'decision',a.decision,'note',a.note,'reviewedAt',a.reviewed_at)

@@ -685,6 +685,7 @@ export const taskDetail = taskSummary.extend({
     run.pick({ id: true, status: true, started: true }).extend({
       stage: z.int().positive(),
       scheduled: z.boolean(),
+      outputs: z.array(taskOutput).default([]),
       verification: z.enum(["matched", "mismatch"]).nullable(),
       verificationSkipped: z
         .object({

@@ -262,3 +262,42 @@
   outline: 2px solid #9db9fc;
   outline-offset: 1px;
 }
+.version-file {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 5px 0;
+  overflow-wrap: anywhere;
+}
+.version-file a {
+  flex: none;
+  color: #2456b3;
+}
+.version-select {
+  grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
+}
+.business-form.version-select label {
+  min-width: 0;
+}
+.version-diff {
+  max-height: 320px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.version-diff pre {
+  padding: 0 10px;
+  margin: 0;
+  font: 13px / 1.6 monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.version-diff [data-change="added"] {
+  background: #e1f7eb;
+  color: #165b3a;
+}
+.version-diff [data-change="removed"] {
+  background: #ffebe9;
+  color: #922c26;
+}

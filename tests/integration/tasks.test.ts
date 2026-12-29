@@ -473,6 +473,12 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       ]);
       expect(JSON.stringify(material)).not.toContain("do not disclose");
       const finalTask = await store.getTask(actor, checked);
+      expect(finalTask?.attempts.map((a) => a.outputs)).toEqual([outputs, [previous]]);
+      if (!finalTask?.sessionId) throw Error();
+      expect((await store.download(actor, finalTask.sessionId, previous.id))?.data.toString()).toBe(
+        "old contents",
+      );
+      expect(await store.download(accounts[1], finalTask.sessionId, previous.id)).toBeNull();
       expect(finalTask?.advice[0].includedLogs).toBe(true);
       expect(finalTask?.advice[0].evidence).toEqual([chosen]);
       expect(JSON.stringify(finalTask)).not.toContain("only this body");
