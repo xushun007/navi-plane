@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
+import { appendFileSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
@@ -69,4 +69,49 @@ it("checks the actual bind source, session, device and nested mounts before file
   ]) {
     expect(() => verify(rows, id)).toThrow();
   }
+});
+
+it("accepts an opaque bind root only with the pinned identity for this session", ({
+  onTestFinished,
+}) => {
+  const dir = mkdtempSync(join(tmpdir(), "navi-opaque-"));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  const id = randomUUID();
+  const proof = join(dir, `.navi-volume-${id.replaceAll("-", "")}`);
+  const mount = "11 1 0:42 / /work rw - nfs server rw";
+  const parent = "10 1 0:42 / /mnt/navi/volume rw - nfs server rw";
+  function verify(sid = id, rows = [mount, parent], owner = "0:444") {
+    const check = mountCheck({ volume: "team" }, "/work", sid)
+      .replace("test ! -x /mnt/navi", "true")
+      .replace("test ! -w /", "true")
+      .replaceAll("/work", dir)
+      .replaceAll("/.navi-volume-", `${dir}/.navi-volume-`)
+      .replace("/proc/self/mountinfo", "/dev/stdin")
+      .replace(/\$\(\/usr\/bin\/stat -c '%u:%a' [^)]+\)/, owner);
+    execFileSync("/bin/sh", ["-c", check], {
+      stdio: "pipe",
+      input: rows.join("\n").replaceAll("/work", dir),
+    });
+  }
+  expect(() => verify()).toThrow();
+  const stamp = execFileSync("/usr/bin/stat", ["-c", "%d:%i", dir]);
+  writeFileSync(proof, stamp);
+  verify();
+  expect(() => verify(randomUUID())).toThrow();
+  expect(() => verify(id, undefined, "1000:444")).toThrow();
+  expect(() => verify(id, undefined, "0:666")).toThrow();
+  for (const rows of [
+    [mount, parent, parent],
+    [mount, parent, mount.replace("/work", "/work/sub")],
+    [mount.replace("0:42", "0:45"), parent],
+    [mount.replace(" / ", " /other "), parent],
+    [mount, parent.replace(" / ", " /other ")],
+  ])
+    expect(() => verify(id, rows)).toThrow();
+  writeFileSync(proof, "1:2");
+  expect(() => verify()).toThrow();
+  rmSync(proof);
+  writeFileSync(join(dir, "fake"), stamp);
+  symlinkSync(join(dir, "fake"), proof);
+  expect(() => verify()).toThrow();
 });

@@ -106,7 +106,16 @@ fi
 test ! -L "$dir"
 test -d "$dir"
 mount --bind "$dir" ${root}
-mountpoint -q ${root}`;
+mountpoint -q ${root}
+test "${root}" -ef "$dir"
+test ! "${root}" -ef ${volumeRoot}
+# Some kernels report "/" for a bind source. Pin the verified identity
+# outside the volume, where only root can replace it.
+proof=/.navi-volume-${id}
+test ! -L "$proof"
+set -C
+/usr/bin/stat -c '%d:%i' "$dir" > "$proof"
+chmod 444 "$proof"`;
 }
 
 // Check from the unprivileged process namespace. A writable local directory
@@ -119,10 +128,25 @@ export function mountCheck(storage: AgenticFS, root: VolumePath = "/work", sessi
   const match = named
     ? `
     $5 == "${volumeRoot}" { parents++; dev=$3; prefix=$4 == "/" ? "" : $4 }
-    END { exit !(parents==1 && roots==1 && !nested && device==dev && "${folder}"!="" && path==prefix "/${folder}") }`
-    : "END { exit !(roots==1 && !nested) }";
-  return `test ! -L ${root} && ${named ? "test ! -x /mnt/navi && " : ""}/usr/bin/awk '
+    END {
+      if (parents!=1 || roots!=1 || nested || device!=dev || "${folder}"=="") exit 1
+      if (path==prefix "/${folder}") print "exact"
+      else if (prefix=="" && path=="/") print "opaque"
+      else exit 1
+    }`
+    : 'END { if (roots!=1 || nested) exit 1; print "exact" }';
+  const proof = `/.navi-volume-${folder}`;
+  const identity = named
+    ? `{ test "$layout" = exact || {
+      test "$layout" = opaque && test ! -w / &&
+      test ! -L ${proof} && test -f ${proof} &&
+      test "$(/usr/bin/stat -c '%u:%a' ${proof})" = 0:444 &&
+      actual=$(/usr/bin/stat -c '%d:%i' ${root}) &&
+      expected=$(/usr/bin/cat ${proof}) && test "$actual" = "$expected"
+    }; }`
+    : 'test "$layout" = exact';
+  return `test ! -L ${root} && ${named ? "test ! -x /mnt/navi && " : ""}layout=$(/usr/bin/awk '
     $5 == "${root}" { roots++; device=$3; path=$4 }
     index($5, "${root}/")==1 { nested++ }
-    ${match}' /proc/self/mountinfo && test -r ${root} && test -w ${root} && test -x ${root}`;
+    ${match}' /proc/self/mountinfo) && ${identity} && test -r ${root} && test -w ${root} && test -x ${root}`;
 }

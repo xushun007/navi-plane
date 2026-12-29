@@ -82,6 +82,7 @@ SANDBOX_ALLOWED_DOMAINS=github.com,codeload.github.com,raw.githubusercontent.com
 
 - 如果已创建实例但首次访问目录超时，核对出站策略。杭州实测在 .local/cloud.env 中设置 `SANDBOX_AGENTICFS_ENDPOINT_IP` 后恢复正常。填写经核对的存储服务私网 IPv4，不带掩码。系统仅为该地址添加一条 /32 出站例外，保留已有域名列表和默认拒绝策略。该例外按主机生效，未限定端口。不要填写本机回环代理地址、网段或公网地址。若存储端点 IP 变化，需更新配置并重新验证。该参数仅适用于命名卷。
 - 模板必须支持 mount、mountpoint 和绑定挂载，预留 /mnt/navi 与 /work。平台先将卷挂在 /mnt/navi/volume，限制父目录仅 root 可访问，再将会话 UUID 子目录绑定到 /work。普通 user 必须看不到父目录且能读写自己的挂载。挂载或隔离检查失败时停止执行，不回退到临时磁盘。仅用于同一信任域，不授予用户 root 权限。
+- 命名卷绑定后由 root 核实挂载点和会话源目录指向同一目录，并在实例根目录写入只读的 `/.navi-volume-<会话标识>`。模板须允许 root 写入根目录，禁止普通用户写入。当挂载信息不显示绑定子路径时，用记录中的设备号和 inode 校验当前工作区。旧实例若缺少记录且不显示绑定子路径，先确认工作已持久化并释放旧实例，再用新版本重建。不要手工伪造记录。
 - 运行 `pnpm sandbox:check --live` 验证挂载。验收使用两个计费实例，禁用公网，在随机目录中创建本地 Git 仓库和工作树，修改已跟踪文件并添加未跟踪文件。确认第一台实例已释放后再创建第二台，核对分支、提交、状态和 SHA-256。成功后删除测试工作树，可能保留空目录。失败时检查输出的测试 Session 对应目录。该检查独立于 GitHub 可用性。
 - 如果列表可读但创建返回 mount_denied，检查卷配置的[角色信任关系](https://help.aliyun.com/zh/agent-sandbox/create-ram-role)、[挂载授权](https://help.aliyun.com/zh/agent-sandbox/create-an-agenticfs-volume)及 Access Point 状态。仅凭 403 无法判定缺失的具体授权。
 
