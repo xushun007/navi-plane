@@ -1,24 +1,8 @@
 import type { PreviewEndpoint, PreviewLookup } from "@navi/protocol/internal";
 import { previewPort } from "@navi/protocol/public";
 import type { WebSocket } from "ws";
-import type { E2BConfig } from "./config.ts";
-import { previewGuest } from "./e2b.ts";
+import type { Lookup, Stream } from "./access.ts";
 import { listeners } from "./listeners.ts";
-import type { Guest } from "./session.ts";
-
-type Stream = {
-  write(data: Buffer): Promise<void>;
-  wait(): Promise<unknown>;
-  stop(): Promise<void>;
-};
-type PreviewGuest = Pick<Guest, "run"> & {
-  stream(command: string, output: (data: string) => void, signal: AbortSignal): Promise<Stream>;
-};
-type Lookup = (
-  config: E2BConfig,
-  sessionId: string,
-  id: string,
-) => Promise<PreviewGuest | "paused" | "released" | undefined>;
 
 const defaults = [5173, 3000, 4173, 8080, 8000, 5174, 3001, 4200, 4321, 5000, 8501, 7860];
 
@@ -57,13 +41,12 @@ function command(ports: number[], stream = false) {
 }
 
 export async function lookupPreview(
-  config: E2BConfig,
   request: PreviewLookup,
-  lookup: Lookup = previewGuest,
+  lookup: Lookup,
 ): Promise<PreviewEndpoint> {
   try {
     const ports = request.port === undefined ? defaults : [previewPort.parse(request.port)];
-    const guest = await lookup(config, request.sessionId, request.id);
+    const guest = await lookup(request.sessionId, request.id);
     if (guest === "paused") return { state: "paused" };
     if (!guest || guest === "released") return { state: "unavailable" };
     const result = await guest.run(command(ports), {
@@ -84,12 +67,7 @@ export async function lookupPreview(
   }
 }
 
-export function previewSocket(
-  socket: WebSocket,
-  config: E2BConfig,
-  request: PreviewLookup,
-  lookup: Lookup = previewGuest,
-) {
+export function previewSocket(socket: WebSocket, request: PreviewLookup, lookup: Lookup) {
   const lifetime = new AbortController();
   const { signal } = lifetime;
   let active: Stream | undefined;
@@ -126,7 +104,7 @@ export function previewSocket(
   socket.on("error", () => close());
   async function open() {
     const port = previewPort.parse(request.port);
-    const guest = await lookup(config, request.sessionId, request.id);
+    const guest = await lookup(request.sessionId, request.id);
     if (signal.aborted || !guest || typeof guest === "string") throw Error("Guest unavailable");
     const stream = await guest.stream(command([port], true), output, signal);
     if (signal.aborted) {

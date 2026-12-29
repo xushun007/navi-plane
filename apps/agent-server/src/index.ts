@@ -10,6 +10,7 @@ import {
   mountPermit,
   previewLookup,
   rejectionStatus,
+  type SandboxRequest,
   sandboxRequest,
   serviceRequest,
   volumeImport,
@@ -30,7 +31,7 @@ import { execute } from "./execution/runner.ts";
 import { SteeringInbox } from "./execution/steering.ts";
 import { checkCodex } from "./harness/codex/server.ts";
 import { initTracing } from "./observability/tracing.ts";
-import { manageE2B } from "./sandbox/e2b.ts";
+import { e2bAccess, manageE2B } from "./sandbox/e2b.ts";
 import { lookupPreview, previewSocket } from "./sandbox/preview.ts";
 import { manageService } from "./sandbox/services.ts";
 import { terminalSession } from "./sandbox/terminal.ts";
@@ -80,6 +81,11 @@ app.post("/workspace/probe", { bodyLimit: 1024 }, async (req, reply) => {
   if (parsed.data.runtimeId !== runtimeId) return reply.code(409).send();
   return { runtimeId, state: await probeWorkspace(parsed.data) };
 });
+function boundAccess(request: Pick<SandboxRequest, "target" | "sandboxScope">) {
+  const config = loadRegistry().resolveBound(request);
+  return config && e2bAccess(config);
+}
+
 app.get("/preview/socket", { websocket: true }, (socket, req) => {
   try {
     const header = req.headers["x-navi-preview"];
@@ -87,9 +93,9 @@ app.get("/preview/socket", { websocket: true }, (socket, req) => {
     const request = previewLookup.parse(
       JSON.parse(Buffer.from(header, "base64url").toString("utf8")),
     );
-    const config = loadRegistry().resolveBound(request);
-    if (!config || !request.port) return socket.close(1008);
-    previewSocket(socket, config, request);
+    const access = boundAccess(request);
+    if (!access || !request.port) return socket.close(1008);
+    previewSocket(socket, request, access.lookup);
   } catch {
     socket.close(1008);
   }
@@ -98,34 +104,34 @@ app.post("/preview", async (req, reply) => {
   reply.header("Cache-Control", "no-store");
   const parsed = previewLookup.safeParse(req.body);
   if (!parsed.success) return reply.code(400).send();
-  const config = loadRegistry().resolveBound(parsed.data);
-  if (!config) return reply.code(404).send();
-  return lookupPreview(config, parsed.data);
+  const access = boundAccess(parsed.data);
+  if (!access) return reply.code(404).send();
+  return lookupPreview(parsed.data, access.lookup);
 });
 app.post("/volume/import", async (req, reply) => {
   const parsed = volumeImport.safeParse(req.body);
   if (!parsed.success) return reply.code(400).send();
-  const config = loadRegistry().resolveBound(parsed.data);
-  if (!config) return reply.code(404).send();
+  const access = boundAccess(parsed.data);
+  if (!access) return reply.code(404).send();
   return reply
     .type("application/json")
-    .send(JSON.stringify(await importVolumeFile(config, parsed.data).catch(() => "unknown")));
+    .send(JSON.stringify(await importVolumeFile(access, parsed.data).catch(() => "unknown")));
 });
 app.post("/volume", async (req, reply) => {
   reply.header("Cache-Control", "no-store");
   const parsed = volumeLookup.safeParse(req.body);
   if (!parsed.success) return reply.code(400).send();
-  const config = loadRegistry().resolveBound(parsed.data);
-  if (!config?.agenticFS) return reply.code(404).send();
-  return browseVolume(config, parsed.data).catch(() => ({ state: "unavailable" }));
+  const access = boundAccess(parsed.data);
+  if (!access?.volume) return reply.code(404).send();
+  return browseVolume(access, parsed.data).catch(() => ({ state: "unavailable" }));
 });
 app.post("/services", async (req, reply) => {
   reply.header("Cache-Control", "no-store");
   const parsed = serviceRequest.safeParse(req.body);
   if (!parsed.success) return reply.code(400).send();
-  const config = loadRegistry().resolveBound(parsed.data);
-  if (!config) return reply.code(404).send();
-  return manageService(config, parsed.data);
+  const access = boundAccess(parsed.data);
+  if (!access) return reply.code(404).send();
+  return manageService(access, parsed.data);
 });
 app.post("/sandbox", async (req, reply) => {
   const parsed = sandboxRequest.safeParse(req.body);

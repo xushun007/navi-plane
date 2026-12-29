@@ -1,9 +1,8 @@
 import { createHash } from "node:crypto";
 import type { volumeImport } from "@navi/protocol/internal";
 import type { z } from "zod";
+import type { VolumeAccess } from "./access.ts";
 import { mountCheck } from "./agenticfs.ts";
-import { type E2BConfig, volumeBacked } from "./config.ts";
-import { previewGuest } from "./e2b.ts";
 import { browseVolume } from "./volume-files.ts";
 
 // Stdin carries the validated artifact. Publish with link(2) so even a concurrent
@@ -35,18 +34,18 @@ finally:
     os.unlink(stage,dir_fd=root)
 `;
 
-export async function importVolumeFile(config: E2BConfig, input: z.infer<typeof volumeImport>) {
-  if (!volumeBacked(config) || !config.agenticFS) return "unavailable";
+export async function importVolumeFile(access: VolumeAccess, input: z.infer<typeof volumeImport>) {
+  if (access.volume?.root !== "/work") return "unavailable";
   const { sessionId, id, version, file } = input;
-  const list = await browseVolume(config, { sessionId, id });
+  const list = await browseVolume(access, { sessionId, id });
   if (list.state !== "list") return "unavailable";
   if (createHash("sha256").update(`${id}:${list.revision}`).digest("hex") !== version)
     return "stale";
-  const guest = await previewGuest(config, sessionId, id);
+  const guest = await access.lookup(sessionId, id);
   if (!guest || typeof guest === "string") return "unavailable";
   let output = "";
   const stream = await guest.stream(
-    `${mountCheck(config.agenticFS, "/work", sessionId)} && /usr/bin/python3 -I -S -c '${importProgram}'`,
+    `${mountCheck(access.volume.storage, "/work", sessionId)} && /usr/bin/python3 -I -S -c '${importProgram}'`,
     (chunk) => {
       output = (output + chunk).slice(0, 40);
     },

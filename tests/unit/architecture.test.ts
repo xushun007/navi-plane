@@ -88,3 +88,10 @@ it("keeps tool definitions and MCP discovery independent of Claude registration"
     );
   }
 });
+
+it("keeps bound sandbox operations independent of the E2B adapter", () => {
+  for (const name of ["access", "preview", "services", "volume-files", "volume-import"]) {
+    const source = readFileSync(`apps/agent-server/src/sandbox/${name}.ts`, "utf8");
+    expect(source, name).not.toMatch(/E2BConfig|["'](?:\.\/)?e2b(?:\.ts)?["']/);
+  }
+});

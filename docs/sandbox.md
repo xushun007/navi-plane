@@ -145,3 +145,9 @@ SANDBOX_VSWITCH_ID=vsw-xxx
 ### Agent Server 的出站代理
 
 在需要 HTTPS 代理的主机上，为 Agent Server 和检查脚本设置进程变量 `HTTPS_PROXY`，按需用 `NO_PROXY` 排除 API 主机。小写变量优先。SDK 使用专用网络连接，平台通过 proxy-from-env 按沙箱 API 地址选择一条路由，传给 E2B 的 API 和命令通道。代理需允许连接 API 及实例域名。代理不会注入沙箱，也不改变工作区的出网权限。Compose 部署时须在执行容器内配置可达的代理。请勿将带凭据的代理地址写入仓库。
+
+## 已绑定实例的访问边界
+
+Agent Server 在 [boundAccess](../apps/agent-server/src/index.ts) 校验执行目标和沙箱归属范围，再装配 [SandboxAccess](../apps/agent-server/src/sandbox/access.ts)。供应商仍须核验会话与实例的绑定。预览、服务查询与卷操作只查询已有连接，暂停、释放或连接丢失时不会自动唤醒实例。卷导入在版本检查后重新查询连接，写入结果不确定时不重放。
+
+只有服务启停使用 connectService 重新连接并校验挂载。替换这组连接操作时，用[访问契约测试](../tests/unit/sandbox-access.test.ts)和[预览测试](../tests/unit/preview-agent.test.ts)验证。实例生命周期、交互终端和 AgenticFS 挂载仍有专用实现。

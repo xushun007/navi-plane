@@ -3,8 +3,7 @@ import type { ServiceRequest } from "@navi/protocol/internal";
 import { type ServiceReply, serviceReply } from "@navi/protocol/public";
 import { displayText } from "../tools/display-text.ts";
 import { openWorkState } from "../workspace/workspace.ts";
-import { type E2BConfig, volumeBacked } from "./config.ts";
-import { adapter, connectTerminal, previewGuest } from "./e2b.ts";
+import type { SandboxAccess } from "./access.ts";
 import { systemdCommand } from "./systemd.ts";
 
 export function serviceLog(text: string) {
@@ -18,7 +17,7 @@ export function serviceLog(text: string) {
 }
 
 export async function manageService(
-  config: E2BConfig,
+  access: SandboxAccess,
   request: ServiceRequest,
 ): Promise<ServiceReply> {
   const { command, sessionId, id } = request;
@@ -26,7 +25,7 @@ export async function manageService(
   let dispatched = false;
   try {
     let digest: string | undefined;
-    if (command.action === "start" && !volumeBacked(config)) {
+    if (command.action === "start" && access.volume?.root !== "/work") {
       const work = await openWorkState({
         action: "list",
         sessionId,
@@ -40,8 +39,8 @@ export async function manageService(
       digest = createHash("sha256").update(Buffer.from(file[1], "base64")).digest("hex");
     }
     const guest = mutate
-      ? adapter(await connectTerminal(config, sessionId, id), undefined, true, config)
-      : await previewGuest(config, sessionId, id);
+      ? await access.connectService(sessionId, id)
+      : await access.lookup(sessionId, id);
     if (!guest || typeof guest === "string") return { state: "unavailable" };
     const script = systemdCommand(
       command.action,

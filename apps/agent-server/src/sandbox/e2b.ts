@@ -7,6 +7,7 @@ import {
 import type { Sandbox } from "e2b";
 import { getProxyForUrl } from "proxy-from-env";
 import { RecordReader } from "../workspace/work-file.ts";
+import type { SandboxAccess } from "./access.ts";
 import { bindVolume, mountCheck, storageMetadata, volumeRoot } from "./agenticfs.ts";
 import { restoreStream } from "./checkpoint.ts";
 import {
@@ -334,7 +335,18 @@ export async function connectTerminal(
   return remember(config, sessionId, sandbox);
 }
 
-export async function previewGuest(config: E2BConfig, sessionId: string, id: string) {
+export function e2bAccess(config: E2BConfig): SandboxAccess {
+  return {
+    volume: config.agenticFS ? { storage: config.agenticFS, root: volumePath(config) } : undefined,
+    lookup: (sessionId, id) => previewGuest(config, sessionId, id),
+    async connectService(sessionId, id) {
+      const sandbox = await connectTerminal(config, sessionId, id);
+      return { run: adapter(sandbox, undefined, true, config).run };
+    },
+  };
+}
+
+async function previewGuest(config: E2BConfig, sessionId: string, id: string) {
   const info = await inspect(config, sessionId, id, 5000);
   if (info.state !== "running") return info.state;
   const sandbox = connections.get(key(config, sessionId, id));

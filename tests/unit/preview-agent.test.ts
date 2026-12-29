@@ -3,7 +3,7 @@ import { createServer, type Server } from "node:http";
 import { expect, it, vi } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
 import type { E2BConfig } from "../../apps/agent-server/src/sandbox/config.ts";
-import { createE2B, previewGuest } from "../../apps/agent-server/src/sandbox/e2b.ts";
+import { createE2B, e2bAccess } from "../../apps/agent-server/src/sandbox/e2b.ts";
 import { lookupPreview, previewSocket } from "../../apps/agent-server/src/sandbox/preview.ts";
 import { previewLookup } from "../../packages/protocol/src/internal.ts";
 
@@ -34,7 +34,7 @@ function stub(stdout: string) {
 
 it("discovers an owned user port and returns no cloud endpoint or credentials", async () => {
   const guest = stub("5173\n");
-  expect(await lookupPreview(config, request, async () => guest)).toEqual({
+  expect(await lookupPreview(request, async () => guest)).toEqual({
     state: "ready",
     port: 5173,
   });
@@ -43,26 +43,26 @@ it("discovers an owned user port and returns no cloud endpoint or credentials", 
     expect.objectContaining({ user: "user", cwd: "/" }),
   );
   const explicit = { ...request, port: 5678 };
-  expect(await lookupPreview(config, explicit, async () => stub("5678"))).toEqual({
+  expect(await lookupPreview(explicit, async () => stub("5678"))).toEqual({
     state: "ready",
     port: 5678,
   });
-  expect(await lookupPreview(config, explicit, async () => guest)).toEqual({
+  expect(await lookupPreview(explicit, async () => guest)).toEqual({
     state: "unavailable",
   });
-  expect(await lookupPreview(config, request, async () => stub("0"))).toEqual({ state: "idle" });
+  expect(await lookupPreview(request, async () => stub("0"))).toEqual({ state: "idle" });
 });
 
 it("fails closed on reserved ports, provider errors and untrusted diagnostics", async () => {
   for (const port of [80, 918, 49983, 65536])
     expect(previewLookup.safeParse({ ...request, port }).success).toBe(false);
   for (const stdout of ["49983", "secret provider output", "80", "", "3000\n5173"]) {
-    expect(await lookupPreview(config, request, async () => stub(stdout))).toEqual({
+    expect(await lookupPreview(request, async () => stub(stdout))).toEqual({
       state: "unavailable",
     });
   }
   expect(
-    await lookupPreview(config, request, async () => {
+    await lookupPreview(request, async () => {
       throw Error("secret token");
     }),
   ).toEqual({ state: "unavailable" });
@@ -104,16 +104,18 @@ it("never connects, wakes, or renews a guest during discovery and evicts paused 
   const local = { ...config, apiUrl: `http://127.0.0.1:${await listen(server)}` };
   vi.stubEnv("E2B_SANDBOX_URL", undefined);
   try {
-    const check = () => previewGuest(local, request.sessionId, request.id);
+    const access = e2bAccess(local);
+    const check = () => access.lookup(request.sessionId, request.id);
     expect(await check()).toBeUndefined();
     await createE2B(local, { sessionId: request.sessionId, report: vi.fn() });
     expect(await check()).toMatchObject({
       run: expect.any(Function),
       stream: expect.any(Function),
     });
-    await expect(previewGuest(local, "other", request.id)).rejects.toThrow("ownership");
+    await expect(access.lookup("other", request.id)).rejects.toThrow("ownership");
+    await expect(access.connectService("other", request.id)).rejects.toThrow("ownership");
     state = "paused";
-    expect(await lookupPreview(local, request)).toEqual({ state: "paused" });
+    expect(await lookupPreview(request, access.lookup)).toEqual({ state: "paused" });
     state = "running";
     expect(await check()).toBeUndefined();
     expect(calls.filter((c) => !c.startsWith("GET "))).toEqual(["POST /v2/sandboxes"]);
@@ -144,7 +146,7 @@ it("queues early binary input, decodes fragmented output and stops the command o
     };
   };
   ws.on("connection", (client) =>
-    previewSocket(client, config, { ...request, port: 5173 }, async () => ({
+    previewSocket(client, { ...request, port: 5173 }, async () => ({
       ...stub(""),
       stream: echo,
     })),
@@ -171,7 +173,7 @@ it("closes the private socket if the provider rejects a stream", async () => {
   const ws = new WebSocketServer({ server });
   const port = await listen(server);
   ws.on("connection", (client) =>
-    previewSocket(client, config, { ...request, port: 5173 }, async () => stub("")),
+    previewSocket(client, { ...request, port: 5173 }, async () => stub("")),
   );
   const client = new WebSocket(`ws://127.0.0.1:${port}`);
   try {

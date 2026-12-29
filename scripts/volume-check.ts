@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { type E2BConfig, sandboxScope } from "../apps/agent-server/src/sandbox/config.ts";
-import { createE2B, manageE2B } from "../apps/agent-server/src/sandbox/e2b.ts";
+import { createE2B, e2bAccess, manageE2B } from "../apps/agent-server/src/sandbox/e2b.ts";
 import { cloudSession } from "../apps/agent-server/src/sandbox/session.ts";
 import { browseVolume } from "../apps/agent-server/src/sandbox/volume-files.ts";
 
@@ -65,8 +65,9 @@ export async function verifyVolume(config: E2BConfig) {
       if (!id || id === previous) throw Error("Missing fresh sandbox identity");
       if (previous) {
         const path = `navi-check-${marker}/repo/untracked`;
-        const list = await browseVolume(config, { sessionId, id });
-        const file = await browseVolume(config, { sessionId, id, path });
+        const access = e2bAccess(config);
+        const list = await browseVolume(access, { sessionId, id });
+        const file = await browseVolume(access, { sessionId, id, path });
         if (
           list.state !== "list" ||
           !list.entries.some((entry) => entry.path === path) ||
