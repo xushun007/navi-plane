@@ -102,7 +102,15 @@ function useMutation() {
   return { busy, error, send };
 }
 
-function Create({ sessions, created }: { sessions: Session[]; created: (id: string) => void }) {
+function Create({
+  sessions,
+  created,
+  parent,
+}: {
+  parent?: TaskDetail;
+  sessions: Session[];
+  created: (id: string) => void;
+}) {
   const { busy, error, send } = useMutation();
   const [bound, bind] = useState(false);
   const [plan, setPlan] = useState("");
@@ -145,6 +153,7 @@ function Create({ sessions, created }: { sessions: Session[]; created: (id: stri
             data.get("name") || data.get("sha256")
               ? { name: data.get("name"), sha256: data.get("sha256") }
               : undefined,
+          parentId: parent?.id,
           assigneeRef: data.get("assigneeRef") || undefined,
           sessionId: data.get("sessionId") || undefined,
         });
@@ -154,12 +163,14 @@ function Create({ sessions, created }: { sessions: Session[]; created: (id: stri
         if (id) created(id);
       }}
     >
+      {parent && <small>父任务 · {parent.spec.goal}。子任务独立执行和验收，默认不共享会话。</small>}
       {fields.map(([name, title, max]) => (
         <label key={name}>
           {title}
           <input
             required
             name={name}
+            defaultValue={name === "inputVersion" ? parent?.spec.inputVersion : undefined}
             placeholder={examples[name]}
             maxLength={max}
             pattern={".*\\S.*"}
@@ -364,7 +375,8 @@ function Actions({
   refresh: () => void;
 }) {
   const { busy, error, send } = useMutation();
-  const [assigning, setAssigning] = useState(false);
+  const [pendingRevision, setPendingRevision] = useState<number>();
+  const assigning = pendingRevision === item.revision;
   const [note, write] = useState("");
   const [resume, setResume] = useState(false);
   const [stopping, stop] = useState(false);
@@ -423,7 +435,8 @@ function Actions({
         <TaskAssignee
           busy={busy}
           item={item}
-          pending={setAssigning}
+          key={revision}
+          pending={(changed) => setPendingRevision(changed ? revision : undefined)}
           assign={(ref) => void act({ action: "assign", revision, ref })}
         />
       )}
@@ -568,6 +581,7 @@ function Actions({
 
 export function TaskBoard({ sessions, target, select }: Props) {
   const [id, open] = useState("");
+  const [parent, split] = useState<TaskDetail>();
   const [query, search] = useState("");
   const [status, filter] = useState("");
   const [pages, move] = useState<string[]>([]);
@@ -584,7 +598,8 @@ export function TaskBoard({ sessions, target, select }: Props) {
   const [error, fail] = useState(false);
   const [version, bump] = useState(0);
   const refresh = () => bump((n) => n + 1);
-  function navigate(next: string) {
+  function navigate(next: string, from?: TaskDetail) {
+    split(from);
     set(undefined);
     show(undefined);
     fail(false);
@@ -691,11 +706,16 @@ export function TaskBoard({ sessions, target, select }: Props) {
       )}
       <div className="task-list" key={id || cursor || "list"}>
         {id === "new" ? (
-          <Create sessions={sessions} created={navigate} />
+          <Create sessions={sessions} created={navigate} parent={parent} />
         ) : id ? (
           item && (
             <>
               <article>
+                {item.parent && (
+                  <Button variant="ghost" onClick={() => navigate(item.parent?.id ?? "")}>
+                    父任务 · {item.parent.goal}
+                  </Button>
+                )}
                 <h3 className="task-goal">{item.spec.goal}</h3>
                 <strong className="task-state" data-state={item.status}>
                   {labels[item.status]} · {item.count} 次执行
@@ -801,6 +821,29 @@ export function TaskBoard({ sessions, target, select }: Props) {
                   )
                 )}
 
+                {!!item.children?.length && (
+                  <section className="task-children" aria-label="子任务">
+                    <strong>
+                      子任务 · 已交付 {item.children.filter((c) => c.state === "delivered").length}{" "}
+                      / {item.children.length}
+                    </strong>
+                    {item.children.map((c) => (
+                      <button key={c.id} type="button" onClick={() => navigate(c.id)}>
+                        <span>{c.goal}</span>
+                        <small>
+                          {{ open: "未交付", delivered: "已交付", cancelled: "已取消" }[c.state]}
+                        </small>
+                        <ChevronRight size={14} />
+                      </button>
+                    ))}
+                  </section>
+                )}
+                {!["DELIVERED", "CANCELLED"].includes(item.status) && (
+                  <Button variant="ghost" onClick={() => navigate("new", item)}>
+                    <Plus size={14} />
+                    拆分子任务
+                  </Button>
+                )}
                 {item.sessionId && (
                   <Button variant="ghost" onClick={() => select(item.sessionId as string)}>
                     打开会话
@@ -872,7 +915,12 @@ export function TaskBoard({ sessions, target, select }: Props) {
                 </article>
               ))}
               {!error && (
-                <Actions key={item.revision} item={item} target={target} refresh={refresh} />
+                <Actions
+                  key={item.sessionId ? item.revision : item.id}
+                  item={item}
+                  target={target}
+                  refresh={refresh}
+                />
               )}
             </>
           )

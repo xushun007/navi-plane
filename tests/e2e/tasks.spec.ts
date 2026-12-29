@@ -455,3 +455,78 @@ test("requires explicit file verification and stops after the authorized correct
   await expect(dialog.getByText("自动纠错 · 针对第 1 次执行")).toBeVisible();
   await expect(dialog.getByText("自动验收未匹配，请人工核对交付物。")).toBeVisible();
 });
+
+test("splits a task and navigates its independent child without creating a run", async ({
+  page,
+  request,
+}) => {
+  test.skip(process.env.NAVI_TASK_DEMO !== "1", "Requires an isolated local database");
+  const goal = `拆分验收 ${crypto.randomUUID().slice(0, 8)}`;
+  const created = await request.post("/v1/tasks", {
+    headers: { "Idempotency-Key": crypto.randomUUID() },
+    data: { goal, inputVersion: "release-2", criteria: "核对", deliverable: "报告" },
+  });
+  expect(created.ok()).toBe(true);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  await page.getByRole("button", { name: "切换侧栏" }).click();
+  await page.getByRole("button", { name: "任务中心" }).click();
+  const dialog = page.getByRole("dialog", { name: "任务中心" });
+  await dialog.getByText(goal, { exact: true }).click();
+  await dialog.getByRole("button", { name: "拆分子任务" }).click();
+  await expect(dialog.getByLabel("输入版本")).toHaveValue("release-2");
+  await dialog.getByLabel("任务目标").fill("核验成本");
+  await dialog.getByLabel("预期交付物").fill("清单");
+  await dialog.getByLabel("验收标准").fill("附证据");
+  await dialog.getByRole("button", { name: "保存任务" }).click();
+  await dialog.getByRole("button", { name: /父任务/ }).click();
+  await dialog.getByRole("button", { name: /核验成本.*未交付/ }).click();
+  await expect(dialog.getByText("待执行 · 0 次执行")).toBeVisible();
+  expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+});
+
+test("pins a registered task agent, changes it before execution and records its runtime", async ({
+  page,
+  request,
+}) => {
+  test.skip(
+    process.env.NAVI_ASSIGNMENT_DEMO !== "1",
+    "Requires two isolated registered test agents",
+  );
+  test.setTimeout(60000);
+  const caps = await (await request.get("/v1/capabilities")).json();
+  const [first, second] = caps.agents;
+  expect(first.agent.id).toBe("advisor-test");
+  expect(second.agent.id).toBe("writer-test");
+  await page.goto("/");
+  await page.getByRole("button", { name: "任务中心" }).click();
+  const dialog = page.getByRole("dialog", { name: "任务中心" });
+  const button = (name: string) => dialog.getByRole("button", { name, exact: true });
+  await button("新建任务").click();
+  for (const [name, value] of [
+    ["任务目标", "指派核验"],
+    ["输入版本", "V1"],
+    ["预期交付物", "清单"],
+    ["验收标准", "有据可查"],
+  ])
+    await dialog.getByLabel(name, { exact: true }).fill(value);
+  const agent = dialog.getByLabel("执行智能体");
+  await agent.selectOption(first.ref);
+  await button("保存任务").click();
+  await expect(dialog.getByText("待执行 · 0 次执行")).toBeVisible();
+  await agent.selectOption(second.ref);
+  await dialog.getByLabel("本轮指令或取消原因").fill("核验");
+  await expect(button("开始执行")).toBeDisabled();
+  await button("确认改派").click();
+  await expect(
+    dialog.getByText(new RegExp(`首次执行将创建新会话 · ${second.agent.name}`)),
+  ).toBeVisible();
+  await expect(dialog.getByLabel("本轮指令或取消原因")).toHaveValue("核验");
+  await button("开始执行").click();
+  await expect(dialog.getByText("待验收 · 1 次执行")).toBeVisible({ timeout: 22000 });
+  await expect(agent).toHaveCount(0);
+  await dialog.getByText("指派记录").click();
+  await expect(dialog.getByText(new RegExp(first.ref.slice(0, 8)))).toBeVisible();
+  await dialog.getByText("执行标识").click();
+  await expect(dialog.getByText(/运行实例 · /)).toBeVisible();
+});

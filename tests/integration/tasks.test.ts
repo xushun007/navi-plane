@@ -255,6 +255,32 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         expect(response.statusCode).toBe(200);
         return String(response.json().id);
       };
+      const umbrella = await create({ goal: "父任务" });
+      for (const who of [1, 2]) {
+        expect(
+          (await call("", { ...spec, parentId: umbrella }, randomUUID(), who)).statusCode,
+        ).toBe(404);
+      }
+      const sub = await create({ goal: "子任务", parentId: umbrella });
+      expect(await store.getTask(actor, sub)).toMatchObject({
+        parent: { id: umbrella, goal: "父任务" },
+        sessionId: null,
+        count: 0,
+      });
+      expect(await store.getTask(actor, umbrella)).toMatchObject({
+        children: [{ id: sub, state: "open" }],
+        status: "DRAFT",
+        count: 0,
+      });
+      expect(
+        (await call(`/${sub}/actions`, { action: "cancel", revision: 0, note: "撤销子任务" }))
+          .statusCode,
+      ).toBe(200);
+      expect(await store.getTask(actor, umbrella)).toMatchObject({
+        children: [{ id: sub, state: "cancelled" }],
+        status: "DRAFT",
+        revision: 0,
+      });
       const parent = await create({ ...policy, stageChecks: [{ ...autoAccept, stage: 1 }] });
       expect((await call("", { ...spec, dependsOn: [parent] }, randomUUID(), 1)).statusCode).toBe(
         404,

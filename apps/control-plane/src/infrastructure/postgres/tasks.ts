@@ -78,6 +78,14 @@ export async function tasks(actor: Identity, before?: string) {
 
 async function detail(actor: Identity, id: string, tx: Transaction | typeof db) {
   const [row] = await tx.execute(sql`SELECT ${projection},${budget},
+ (SELECT jsonb_build_object('id',p.id,'goal',p.spec->>'goal') FROM tasks p
+ WHERE p.id=t.parent_id AND p.tenant_id=t.tenant_id AND p.owner_id=t.owner_id) AS parent,
+ (SELECT coalesce(jsonb_agg(jsonb_build_object('id',c.id,'goal',c.spec->>'goal','state',
+ CASE WHEN c.cancellation IS NOT NULL THEN 'cancelled'
+ WHEN c.due_at IS NULL AND c.dispatch_error IS NULL AND last.stage=c.stage AND last.decision='accept' THEN 'delivered'
+ ELSE 'open' END) ORDER BY c.created_at,c.id),'[]'::jsonb)
+ FROM tasks c LEFT JOIN LATERAL (SELECT stage,decision FROM task_runs WHERE task_id=c.id ORDER BY ordinal DESC LIMIT 1) last ON true
+ WHERE c.parent_id=t.id AND c.tenant_id=t.tenant_id AND c.owner_id=t.owner_id) AS children,
  (SELECT coalesce(jsonb_agg(jsonb_build_object('revision',h.revision,'at',h.assigned_at,'target',h.target) ORDER BY h.revision DESC),'[]'::jsonb)
  FROM task_assignments h WHERE h.task_id=t.id) AS assignments,
  (SELECT coalesce(jsonb_agg(f),'[]'::jsonb) FROM jsonb_array_elements(r.files) f
@@ -107,6 +115,12 @@ export function createTask(actor: Identity, key: string, spec: TaskSpec, target?
       );
       if (!session) return;
     }
+    if (spec.parentId) {
+      const [parent] = await tx.execute(
+        sql`SELECT id FROM tasks t WHERE t.id=${spec.parentId} AND ${owned(actor)}`,
+      );
+      if (!parent) return;
+    }
     if (spec.dependsOn) {
       const rows = await tx.execute(
         sql`SELECT id FROM tasks t WHERE ${owned(actor)} AND id IN (SELECT value::uuid FROM jsonb_array_elements_text(${JSON.stringify(spec.dependsOn)}::jsonb))`,
@@ -124,8 +138,8 @@ export function createTask(actor: Identity, key: string, spec: TaskSpec, target?
     const [row] = await tx.execute<{
       id: string;
       matches: boolean;
-    }>(sql`INSERT INTO tasks(tenant_id,owner_id,creation_key,spec,session_id,due_at)
- VALUES(${actor.tenantId},${actor.ownerId},${key},${body}::jsonb,${spec.sessionId ?? null},${spec.startAt ?? null})
+    }>(sql`INSERT INTO tasks(tenant_id,owner_id,creation_key,spec,session_id,due_at,parent_id)
+ VALUES(${actor.tenantId},${actor.ownerId},${key},${body}::jsonb,${spec.sessionId ?? null},${spec.startAt ?? null},${spec.parentId ?? null})
  ON CONFLICT(tenant_id,owner_id,creation_key) DO UPDATE SET creation_key=excluded.creation_key
  RETURNING id,spec=${body}::jsonb AS matches`);
     if (!row.matches) return "KEY_CONFLICT";

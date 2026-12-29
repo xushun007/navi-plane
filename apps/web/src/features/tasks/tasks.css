@@ -301,3 +301,28 @@
   background: #ffebe9;
   color: #922c26;
 }
+.task-children {
+  display: grid;
+  gap: 4px;
+  margin-block: 12px;
+}
+.task-center .task-children button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  padding: 7px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.task-center .task-children button:hover {
+  background: #f5f6f8;
+}
+.task-center .task-children button span {
+  flex: 1;
+  overflow-wrap: anywhere;
+}

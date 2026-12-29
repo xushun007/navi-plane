@@ -534,6 +534,7 @@ export const taskSpec = z
   .strictObject({
     goal: taskText(300),
     assigneeRef: modelTarget.shape.ref.optional(),
+    parentId: z.uuid().toLowerCase().optional(),
     inputVersion: taskText(120),
     deliverable: taskText(150),
     criteria: taskText(200),
@@ -669,7 +670,13 @@ export const taskSummary = z.object({
 });
 export const taskPage = z.object({ items: taskSummary.array(), more: z.boolean() });
 const taskOutput = fileInfo.extend({ kind: z.literal("output") });
+const taskLink = z.object({ id: z.uuid(), goal: z.string() });
 export const taskDetail = taskSummary.extend({
+  parent: taskLink.nullish(),
+  children: taskLink
+    .extend({ state: z.enum(["open", "delivered", "cancelled"]) })
+    .array()
+    .optional(),
   assignments: z
     .array(
       z.object({ revision, at: z.iso.datetime({ offset: true }), target: agentTarget.nullable() }),
