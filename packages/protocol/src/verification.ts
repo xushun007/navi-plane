@@ -1,4 +1,4 @@
-import type { Run, Step } from "@navi/protocol/public";
+import type { Run, Step } from "./public.ts";
 
 // A Bash step captures one exit code. Never assign that code to an individual
 // command in a pipeline, a general script, or a command with a fallback.
@@ -12,6 +12,7 @@ function checkKind(command: string) {
   const script = command.replace(/^cd (?:repo|\/work\/repo|\/mnt\/data\/repo) && /, "");
   if (/^(?:python3? -m )?pytest(?: -q)?(?: (?:[\w-]+\/)*[\w][\w.-]*\.py)?$/.test(script))
     return "test";
+  if (/^python3? -m unittest(?: discover)?(?: -[vq])?$/.test(script)) return "test";
   if (checks.test.test(script)) return "test";
   if (checks.build.test(script)) return "build";
 }
@@ -61,4 +62,26 @@ export function verificationReport(
         sha256: /^[a-f0-9]{64}$/i.test(sha256) ? sha256 : null,
       })),
   };
+}
+
+// Never forward an entire step object. Tool arguments, paths and output are untrusted.
+function excerpt(value = "") {
+  const clean = value
+    .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*/gi, "[已隐藏]")
+    .replace(
+      /^(?:.*(?:authorization|cookie|password|secret|token|api[_-]?key|bearer\s|sk-[\w-]{12}|https?:\/\/[^\s/]+@).*)$/gim,
+      "[已隐藏]",
+    );
+  return clean.length <= 600 ? clean : `${clean.slice(0, 300)}…[截断]…${clean.slice(-300)}`;
+}
+
+export function reviewLogs(steps: Step[]) {
+  const bash = steps.filter((s) => s.tool === "bash");
+  const entries = bash.slice(-6).map(({ id, command, stdout, stderr }) => ({
+    stepId: id,
+    command: excerpt(command),
+    stdout: excerpt(stdout),
+    stderr: excerpt(stderr),
+  }));
+  return { omitted: bash.length - entries.length, entries };
 }

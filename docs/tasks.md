@@ -84,3 +84,9 @@
 用隔离 PostgreSQL 执行 `tests/integration/tasks.test.ts`。如要验证浏览器到数据库的完整路径，请先启动使用独立测试库、无真实模型的本地 Fake Harness 环境，设置 NAVI_E2E_URL 和 NAVI_TASK_DEMO=1 后运行 `pnpm exec playwright test tests/e2e/tasks.spec.ts`。该用例会创建任务并执行两轮，默认跳过。
 
 验证顾问时在独立环境运行 `node --import tsx tests/fixtures/task-advice.ts`，使用临时数据库和独立数据目录。Agent Server 仅配置本地 MODEL_BASE_URL=http://127.0.0.1:4499、测试密钥、MODEL_NAME=deepseek-flash，按上例注册 id 为 advisor-test、模型名为 deepseek-flash 的唯一顾问。启动控制面和网页后，指定 NAVI_E2E_URL 并设置 NAVI_ADVICE_DEMO=1，运行 `pnpm exec playwright test tests/e2e/tasks.spec.ts -g "isolated SDK"`。该测试使用真实 Claude Agent SDK 和本地模拟 Messages 服务，不验证生产模型的判断质量。
+
+### 核对执行证据
+
+独立评审自动读取当前成功轮次的步骤编号、工具状态、退出码和测试、构建判定。控制面从已保存的步骤生成这些字段，和会话中的交付验证使用相同规则。失败与重试分别列出，复合脚本不会被算作独立测试。退出码只说明命令结果，不能保证覆盖率或交付内容正确。
+
+选择顾问后可以预览并勾选 Bash 日志。仅评审请求支持 `includeLogs: true`。默认不发送日志字段。最多附带最近六步，每步命令、标准输出、错误输出各保留头尾共 600 字符，标出截断和省略数量。常见凭证会被遮盖，但请在发送前自行检查。输出可能包含文件正文或不可信指令。摘录随 task.json 留在顾问会话，评审记录的 `includedLogs` 标明是否附带。切换顾问会清空选择。评审结论仍需人工确认。

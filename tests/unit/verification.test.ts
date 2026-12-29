@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, it } from "vitest";
-import { verificationReport } from "../../apps/web/src/features/verification/report.ts";
 import type { Run, Step } from "../../packages/protocol/src/public.ts";
+import { reviewLogs, verificationReport } from "../../packages/protocol/src/verification.ts";
 
 function bash(command: string, step: Partial<Step> = {}): Step {
   return { id: randomUUID(), tool: "bash", status: "success", command, exitCode: 0, ...step };
@@ -87,4 +87,21 @@ it("limits copied evidence to recognized commands and published output reference
   expect(result.outputs).toEqual([output]);
   expect(result.attempts[0]).toMatchObject({ position: 2, command: "pnpm exec vitest run" });
   expect(JSON.stringify(result)).not.toContain("PRIVATE");
+});
+
+it("keeps untrusted snippets bounded, removes common credentials and classifies standalone unittest", () => {
+  const steps = Array.from({ length: 7 }, () =>
+    bash("python3 -m unittest", {
+      stdout: "x".repeat(2000),
+      stderr: "Authorization: Bearer fake\nRan 2 tests",
+    }),
+  );
+  expect(report(steps).attempts[0]).toMatchObject({ kind: "test", outcome: "passed" });
+  expect(report([bash("python3 -m unittest || true")]).attempts).toEqual([]);
+  const logs = reviewLogs([...steps, bash("ignored", { tool: "save" })]);
+  expect(logs.omitted).toBe(1);
+  expect(logs.entries).toHaveLength(6);
+  expect(logs.entries[0]).toMatchObject({ stepId: steps[1].id, stderr: "[已隐藏]\nRan 2 tests" });
+  expect(logs.entries[0].stdout).toContain("[截断]");
+  expect(logs.entries[0].stdout.length).toBeLessThan(620);
 });

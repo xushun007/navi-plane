@@ -78,7 +78,7 @@ async function detail(actor: Identity, id: string, tx: Transaction | typeof db) 
  WHERE r."sessionId"=t.session_id AND r.status='SUCCEEDED' AND f->>'kind'='output') AS outputs,
  (SELECT coalesce(jsonb_agg(jsonb_build_object('id',x.id,'sessionId',s.id,'status',x.status,'revision',a.revision,
  'answer',CASE WHEN x.status='SUCCEEDED' THEN x.answer ELSE '' END,'purpose',a.purpose,'subject',a.subject,
- 'evidence',a.evidence,'advisor',s.target#>>'{agent,name}','applied',a.applied_plan) ORDER BY a.revision DESC),'[]'::jsonb)
+ 'includedLogs',a.included_logs,'evidence',a.evidence,'advisor',s.target#>>'{agent,name}','applied',a.applied_plan) ORDER BY a.revision DESC),'[]'::jsonb)
  FROM task_advice a JOIN runs x ON x.id=a.run_id JOIN sessions s ON s.id=x."sessionId"
  WHERE a.task_id=t.id AND s.tenant_id=t.tenant_id AND s.owner_id=t.owner_id) AS advice,
  (SELECT coalesce(jsonb_agg(jsonb_build_object('id',x.id,'started',x.started,'status',x.status,
@@ -174,7 +174,15 @@ async function applyTask(
       if (task.budget.reason) return task.budget.reason;
       if (remaining <= (input.purpose === "plan" ? 1 : 0)) return "BUDGET_EXHAUSTED";
       if (!target || target.ref !== input.ref || !canAdvise(target)) return "TARGET_UNAVAILABLE";
-      const problem = await requestAdvice(tx, actor, task, input.purpose, target, input.outputIds);
+      const problem = await requestAdvice(
+        tx,
+        actor,
+        task,
+        input.purpose,
+        target,
+        input.outputIds,
+        input.includeLogs,
+      );
       if (problem) return problem;
     } else {
       const latest = task.advice[0];

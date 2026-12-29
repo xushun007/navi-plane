@@ -2,6 +2,7 @@ import {
   type AgentTarget,
   canAdvise,
   readAdvice,
+  reviewLogs,
   type TaskAction,
   type TaskDetail,
 } from "@navi/protocol/public";
@@ -23,6 +24,8 @@ export function AdviceRequest({
 }) {
   const [agents, set] = useState<AgentTarget[]>();
   const [outputIds, pick] = useState<string[]>([]);
+  const [includeLogs, shareLogs] = useState(false);
+  const [logs, setLogs] = useState<ReturnType<typeof reviewLogs> | null>();
   const [ref, choose] = useState("");
   const [failed, fail] = useState(false);
   const [open, show] = useState(false);
@@ -43,6 +46,21 @@ export function AdviceRequest({
       active = false;
     };
   }, [open]);
+  const runId = item.attempts[0]?.id;
+  useEffect(() => {
+    if (!open || !review || !ref || !runId) return;
+    const controller = new AbortController();
+    api
+      .execution(runId, AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]))
+      .then((run) => {
+        if (run.id !== runId) throw Error();
+        if (!controller.signal.aborted) setLogs(reviewLogs(run.steps));
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setLogs(null);
+      });
+    return () => controller.abort();
+  }, [open, review, ref, runId]);
   if (
     !review &&
     item.spec.maxRuns !== undefined &&
@@ -72,6 +90,7 @@ export function AdviceRequest({
                 onChange={(e) => {
                   choose(e.target.value);
                   pick([]);
+                  shareLogs(false);
                 }}
               >
                 <option value="">请选择 Agent</option>
@@ -82,6 +101,41 @@ export function AdviceRequest({
                 ))}
               </select>
             </label>
+            {review && ref && (
+              <small>
+                自动附带平台记录的步骤状态、退出码及测试与构建结果。
+                {logs === null ? "无法加载日志预览。" : ""}
+              </small>
+            )}
+            {review && ref && logs && logs.entries.length > 0 && (
+              <fieldset className="review-files">
+                <legend>执行日志</legend>
+                <label>
+                  <input
+                    type="checkbox"
+                    disabled={busy}
+                    checked={includeLogs}
+                    onChange={(e) => shareLogs(e.target.checked)}
+                  />
+                  附带最近 {logs.entries.length} 条 Bash 日志
+                </label>
+                <small>
+                  命令和输出摘录会保存在顾问会话中。请先检查敏感信息。
+                  {logs.omitted > 0 && `已省略较早的 ${logs.omitted} 条。`}
+                </small>
+                <details>
+                  <summary>预览发送内容</summary>
+                  {logs.entries.map((log) => (
+                    <pre
+                      style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}
+                      key={log.stepId}
+                    >
+                      {[log.command, log.stdout, log.stderr].join("\n")}
+                    </pre>
+                  ))}
+                </details>
+              </fieldset>
+            )}
             {review && ref && item.outputs.length > 0 && (
               <fieldset className="review-files">
                 <legend>附带本轮产物正文（可选）</legend>
@@ -115,6 +169,7 @@ export function AdviceRequest({
                   revision: item.revision,
                   purpose: review ? "assess" : "plan",
                   ref,
+                  includeLogs: review && includeLogs && logs?.entries.length ? true : undefined,
                   outputIds: review && outputIds.length ? outputIds : undefined,
                 })
               }
@@ -139,6 +194,7 @@ export function AdviceRecord({ row, select }: { row: Advice; select: (id: string
       <strong>
         {row.purpose === "plan" ? "规划" : "独立评审"} · {row.advisor}
       </strong>
+      {row.includedLogs && <div>已附带 Bash 日志摘录</div>}
       {row.evidence.map((file) => (
         <div key={file.id}>
           评审附件 · {file.name} · SHA-256 {file.sha256}

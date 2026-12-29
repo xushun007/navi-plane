@@ -1,6 +1,6 @@
 import type { Run } from "@navi/protocol/public";
+import { verificationReport } from "@navi/protocol/public";
 import { CopyText } from "../../shared/ui/CopyText";
-import { verificationReport } from "./report";
 import "./verification.css";
 
 const labels = { test: "测试", build: "构建" };

@@ -390,6 +390,8 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       });
       const report = { verdict: "revise", score: 42, evidence: "仅有摘要", gaps: "缺少内容" };
       const evidence = await respondToAdvice(JSON.stringify(report));
+      expect(evidence.result.logs).toBeUndefined();
+      expect((await call(advisePath, { ...plan, includeLogs: true })).statusCode).toBe(400);
       expect(evidence.latest.id).toBe(subject);
       expect(evidence.result.outputs[0].name).toBe(name);
       expect(JSON.stringify(evidence)).not.toContain("contents");
@@ -412,6 +414,18 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       if (!checkedId) throw Error();
       const checkedLease = await store.claim(checkedId);
       if (!checkedLease) throw Error();
+      const stepId = randomUUID();
+      await store.updateSteps(checkedLease, [
+        {
+          id: stepId,
+          tool: "bash",
+          command: "pnpm test",
+          exitCode: 1,
+          status: "failed",
+          stdout: "1 failed",
+          stderr: "API_KEY=do not disclose",
+        },
+      ]);
       await store.succeed(checkedLease, null, measured, [
         { name: "chosen.md", content: "only this body" },
         { name: "other.md", content: "do not disclose" },
@@ -421,7 +435,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       if (!outputs) throw Error();
       const [chosen, other, large] = outputs;
       const share = (outputIds: string[], key: string = randomUUID()) =>
-        store.changeTask(actor, checked, key, { ...assess, outputIds }, advisor);
+        store.changeTask(actor, checked, key, { ...assess, outputIds, includeLogs: true }, advisor);
       expect((await call(checkedPath, { ...plan, outputIds: [chosen.id] })).statusCode).toBe(400);
       expect(
         (await call(checkedPath, { ...assess, outputIds: [chosen.id, chosen.id] })).statusCode,
@@ -448,11 +462,18 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       expect(await share([chosen.id], sharingKey)).toEqual({ id: checked });
       expect(await share([other.id], sharingKey)).toBe("KEY_CONFLICT");
       const material = await respondToAdvice(JSON.stringify(report), checked);
+      expect(material.result.logs.entries).toEqual([
+        { stepId, command: "pnpm test", stdout: "1 failed", stderr: "[已隐藏]" },
+      ]);
+      expect(material.result.verification.attempts).toMatchObject([
+        { stepId, kind: "test", outcome: "failed", exitCode: 1 },
+      ]);
       expect(material.evidence).toEqual([
         { name: chosen.name, sha256: chosen.sha256, content: "only this body" },
       ]);
       expect(JSON.stringify(material)).not.toContain("do not disclose");
       const finalTask = await store.getTask(actor, checked);
+      expect(finalTask?.advice[0].includedLogs).toBe(true);
       expect(finalTask?.advice[0].evidence).toEqual([chosen]);
       expect(JSON.stringify(finalTask)).not.toContain("only this body");
       expect(finalTask?.status).toBe("REVIEW");

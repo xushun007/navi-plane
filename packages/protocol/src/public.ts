@@ -11,6 +11,7 @@ import {
 
 export * from "./files.ts";
 export * from "./registry.ts";
+export * from "./verification.ts";
 export * from "./workspace-model.ts";
 
 import { z } from "zod";
@@ -602,13 +603,14 @@ export const taskAction = z.discriminatedUnion("action", [
       revision,
       purpose: z.enum(["plan", "assess"]),
       ref: z.string().length(64),
+      includeLogs: z.literal(true).optional(),
       outputIds: z
         .array(z.uuid().toLowerCase())
         .nonempty()
         .refine((ids) => new Set(ids).size === ids.length)
         .optional(),
     })
-    .refine((a) => !a.outputIds || a.purpose === "assess"),
+    .refine((a) => (!a.outputIds && !a.includeLogs) || a.purpose === "assess"),
   z.strictObject({ action: z.literal("adopt"), revision, runId: z.uuid(), stages: proposedStages }),
   z.strictObject({
     action: z.literal("run"),
@@ -670,6 +672,7 @@ export const taskDetail = taskSummary.extend({
       subject: z.uuid().nullable(),
       advisor: z.string(),
       evidence: z.array(taskOutput),
+      includedLogs: z.boolean().default(false),
       applied: z.array(z.string()).nullable(),
     }),
   ),
