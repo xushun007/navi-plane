@@ -4,8 +4,8 @@ import {
   ChevronRight,
   CircleAlert,
   CircleDashed,
-  ListTree,
   LoaderCircle,
+  Terminal,
 } from "lucide-react";
 import { useState } from "react";
 import { CopyText } from "../../shared/ui/CopyText";
@@ -57,7 +57,7 @@ function label(step: Step, status: Run["status"], disconnected: boolean) {
   }
   if (step.tool === "save" && status !== "SUCCEEDED")
     return status === "RUNNING" ? "已暂存" : "未发布";
-  return step.characters != null ? `${step.characters.toLocaleString()} 字符` : "已完成";
+  return step.characters != null ? `${step.characters.toLocaleString()} 字符` : null;
 }
 
 const changeLabels = { created: "新增", modified: "修改", deleted: "删除" };
@@ -73,17 +73,20 @@ function Entry({
 }) {
   const active = step.status === "running" && status === "RUNNING" && !disconnected;
   const failed = step.status === "failed";
+  const bash = step.tool === "bash";
   const Icon = failed
     ? CircleAlert
     : active
       ? LoaderCircle
       : step.status === "success"
-        ? Check
+        ? bash
+          ? Terminal
+          : Check
         : CircleDashed;
-  const bash = step.tool === "bash";
+  const state = label(step, status, disconnected);
   const name =
     bash && step.command
-      ? `$ ${step.command}`
+      ? step.command
       : toolTitle(
           step.approval?.status === "pending" && status !== "RUNNING"
             ? { ...step, approval: undefined }
@@ -95,10 +98,13 @@ function Entry({
       <details className={bash ? "bash-step" : undefined}>
         <summary>
           <Icon size={15} className={active ? "spin" : undefined} aria-hidden />
+          {bash && step.command && step.status === "success" && (
+            <span className="step-verb">已运行</span>
+          )}
           <Title className="step-title">{name}</Title>
           <span className="step-meta">
-            {step.exitCode != null && <span>退出码 {step.exitCode}</span>}
-            <span>{label(step, status, disconnected)}</span>
+            {step.exitCode != null && step.exitCode !== 0 && <span>退出码 {step.exitCode}</span>}
+            {state && <span>{state}</span>}
             {step.started != null &&
               (active ? (
                 <Elapsed compact started={step.started} />
@@ -111,6 +117,7 @@ function Entry({
           </span>
           <ChevronRight size={14} aria-hidden />
         </summary>
+        {step.exitCode === 0 && <div className="step-note">退出码 0</div>}
         {step.planItem && <div className="step-note">计划 · {step.planItem}</div>}
         {bash && (
           <>
@@ -163,7 +170,6 @@ export function Execution({ run, disconnected }: { run: Run; disconnected: boole
       {run.steps.length > 0 && (
         <details className="steps" open={show}>
           <summary>
-            <ListTree size={16} aria-hidden />
             执行过程 · {run.steps.length} 步{failed > 0 && <span>{failed} 步失败</span>}
             <ChevronRight size={15} aria-hidden />
           </summary>

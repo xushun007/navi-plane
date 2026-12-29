@@ -17,7 +17,7 @@ test("attach, extract, download and rate a reply", async ({ page, request }) => 
   await page.getByRole("textbox", { name: "输入消息" }).fill("提取文件");
   await page.getByRole("button", { name: "发送" }).click();
   await expect(page.locator("small.SUCCEEDED")).toBeVisible();
-  await page.locator(".steps summary").click();
+  await page.locator(".steps > summary").click();
   await expect(page.getByText("解析附件 样例.txt")).toBeVisible();
   const original = await page.locator(".user a.file").getAttribute("href");
   const result = await page.locator(".assistant a.file").getAttribute("href");
