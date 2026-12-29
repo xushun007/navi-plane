@@ -242,7 +242,7 @@ header .online:before {
   margin: 0;
 }
 .column {
-  width: min(100%, 720px);
+  width: min(100%, clamp(720px, 90%, 1120px));
   margin: 0 auto;
 }
 .composer {

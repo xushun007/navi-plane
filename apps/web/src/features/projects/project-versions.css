@@ -7,7 +7,7 @@
   font-size: 13px;
 }
 .project-diff {
-  width: min(90vw, 860px);
+  width: 90vw;
   max-height: 78dvh;
   margin: auto;
   border: none;

@@ -80,6 +80,7 @@ test("accepts only complete agent files, and previews exactly what gets committe
   page,
 }) => {
   const { modal, posts, source } = await proposal(page);
+  expect(await modal.evaluate((el) => el.clientWidth / innerWidth)).toBeGreaterThan(0.9);
   const apply = modal.getByRole("button", { name: "应用为新版本" });
   await expect(apply).toBeDisabled();
   await expect(modal.locator(".cm-content").first()).toHaveAttribute("contenteditable", "false");

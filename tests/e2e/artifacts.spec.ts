@@ -300,6 +300,8 @@ test("resizes beside chat and keeps HTML read-only across full-screen and compac
   const initial = await width();
   expect(initial).toBeLessThan(800);
   const chat = page.getByRole("textbox", { name: "输入消息" });
+  const columnWidth = () => page.locator(".dock").evaluate((el) => el.clientWidth);
+  const beforeDrag = await columnWidth();
   await chat.fill("继续对话");
   const divider = dialog.getByRole("button", { name: "调整文件面板宽度" });
   const box = await divider.boundingBox();
@@ -309,6 +311,7 @@ test("resizes beside chat and keeps HTML read-only across full-screen and compac
   await page.mouse.move(box.x - 125, box.y + 90, { steps: 5 });
   await page.mouse.up();
   expect(await width()).toBeGreaterThan(initial + 100);
+  expect(await columnWidth()).toBeLessThan(beforeDrag - 100);
   await divider.press("ArrowRight");
   expect(await width()).toBeLessThan(initial + 110);
   await dialog.getByRole("button", { name: "源码" }).click();
@@ -328,4 +331,32 @@ test("resizes beside chat and keeps HTML read-only across full-screen and compac
   await expect(dialog.frameLocator("iframe").getByRole("heading")).toHaveText("原版");
   await expect(dialog.getByRole("button", { name: /编辑|保存|恢复/ })).toHaveCount(0);
   expect(external).toEqual([]);
+});
+
+test("keeps messages and the composer aligned after closing the file panel", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 850 });
+  await openSession(page, "<h1>报告</h1>");
+  await page.getByRole("button", { name: "收起文件" }).click();
+  await expect(page.getByRole("complementary")).toBeVisible();
+  expect(await page.locator(".dock").evaluate((el) => el.clientWidth)).toBe(880);
+  await page.getByRole("button", { name: "切换侧栏" }).click();
+  for (const [width, expected] of [
+    [1280, 1109],
+    [1440, 1120],
+    [1920, 1120],
+    [390, 360],
+  ]) {
+    await page.setViewportSize({ width, height: 850 });
+    const columns = await page
+      .locator(".thread .column")
+      .evaluateAll((elements) =>
+        elements.map((el) => [Math.round(el.getBoundingClientRect().x), el.clientWidth]),
+      );
+    expect(columns).toHaveLength(2);
+    expect(columns[0]).toEqual(columns[1]);
+    expect(columns[0]?.[1]).toBe(expected);
+    expect(await page.locator(".thread").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+      true,
+    );
+  }
 });

@@ -250,6 +250,10 @@ test("keeps broken TSX read-only and never enables scripts", async ({ page }) =>
 test("compares verified project versions without offering to restore or modify them", async ({
   page,
 }) => {
+  await page.route("**/v1/me", (route) =>
+    route.fulfill({ json: { tenantId: "local", ownerId: "local" } }),
+  );
+  await page.route("**/v1/capabilities", (route) => route.fulfill({ json: { target: null } }));
   const { sessionId, files } = await showFiles(page, sources);
   const path = `**/v1/sessions/${sessionId}/files/`;
   const source = "<h1>第二版标题</h1>";
@@ -272,9 +276,9 @@ test("compares verified project versions without offering to restore or modify t
   await expect(dialog.frameLocator("iframe").getByRole("heading")).toHaveText("第二版标题");
   await expect(dialog.getByRole("button", { name: /编辑|保存|恢复/ })).toHaveCount(0);
   await dialog.getByRole("button", { name: "对比", exact: true }).click();
-  await expect(page.getByRole("dialog", { name: "项目差异" }).locator("pre")).toContainText(
-    "+<h1>第二版标题",
-  );
+  const diff = page.getByRole("dialog", { name: "项目差异" });
+  expect(await diff.evaluate((el) => el.clientWidth / innerWidth)).toBeCloseTo(0.9, 2);
+  await expect(diff.locator("pre")).toContainText("+<h1>第二版标题");
   await page.getByRole("button", { name: "关闭对比" }).click();
   await select.selectOption("0");
   await expect(dialog.frameLocator("iframe").getByRole("heading")).toHaveText("本地网页");

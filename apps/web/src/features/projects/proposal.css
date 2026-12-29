@@ -1,6 +1,6 @@
 .artifact-dialog.proposal {
   margin: auto;
-  width: min(1060px, 96vw);
+  width: 96vw;
   height: 90dvh;
   text-align: left;
   font-size: 14px;

@@ -1,5 +1,5 @@
 .terminal-dialog {
-  width: min(1040px, calc(100vw - 24px));
+  width: min(96vw, calc(100vw - 24px));
   height: min(750px, calc(100dvh - 24px));
   max-width: none;
   max-height: none;
