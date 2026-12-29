@@ -27,6 +27,7 @@ const Fastify: () => { log: Logger } = createRequire(
   new URL("../../apps/control-plane/package.json", import.meta.url),
 )("fastify");
 const log = Fastify().log;
+const info = vi.spyOn(log, "info");
 const warn = vi.spyOn(log, "warn");
 const lease = { id: "run", fence: "1" };
 
@@ -68,6 +69,20 @@ it("resets idle time on valid events only, preserving the total deadline", async
   }
   await vi.advanceTimersByTimeAsync(1000);
   await run.task;
+  expect(info).toHaveBeenCalledWith(
+    expect.objectContaining({
+      discoveryMs: 0,
+      preflightMs: 0,
+      dispatchMs: 0,
+      reservations: 1,
+      reserved: true,
+    }),
+    "run.schedule",
+  );
+  expect(info).toHaveBeenCalledWith(
+    expect.objectContaining({ stage: "stream", executionMs: 7000 }),
+    "run.execution",
+  );
   expect(store.append).toHaveBeenCalledTimes(3);
   expect(store.renew).toHaveBeenCalledTimes(3);
   expect(warn).toHaveBeenCalledWith(

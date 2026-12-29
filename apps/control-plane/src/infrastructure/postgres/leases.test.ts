@@ -473,6 +473,7 @@ describe.skipIf(!url)("PostgreSQL run leases", () => {
     const a = await store.claim(await submit());
     const b = await store.claim(await submit());
     if (!a || !b) throw Error("Missing lease");
+    expect(a.queueAgeMs).toBeGreaterThanOrEqual(0);
     expect(await store.dispatch(a, [fast])).toEqual(fast);
     expect(await store.dispatch(b, [fast], true)).toBeUndefined();
     const slow = { ...fast, runtimeId: randomUUID() };

@@ -35,6 +35,9 @@ export async function execute(lease: Lease, logger: FastifyBaseLogger) {
   const { id } = lease;
   let log = logger.child({ runId: id, fence: lease.fence });
   let stage = "load";
+  const claimedAt = performance.now();
+  let dispatchedAt: number | undefined;
+  let firstOutputMs: number | undefined;
   const controller = new AbortController();
   running.set(id, controller);
   const deltas = deltaBatch(controller, async (text, type) => {
@@ -61,6 +64,7 @@ export async function execute(lease: Lease, logger: FastifyBaseLogger) {
     if (!input || controller.signal.aborted) return;
     log = log.child({ sessionId: input.sessionId });
     stage = "schedule";
+    const loadedAt = performance.now();
     const candidates = (await candidatesFor(input.target)).filter(
       (node) =>
         (!input.sandboxId || (!!input.sandboxScope && input.sandboxScope === node.sandboxScope)) &&
@@ -72,18 +76,40 @@ export async function execute(lease: Lease, logger: FastifyBaseLogger) {
         (!input.personalSkill?.assets || node.skillPackages),
     );
     if (controller.signal.aborted) return;
+    const discoveredAt = performance.now();
+    let dispatchMs = 0;
+    let reservations = 0;
+    let early = false;
     let node: Awaited<ReturnType<typeof dispatch>>;
     for await (const batch of checkWorkspaces(candidates, input, controller.signal)) {
       if (controller.signal.aborted) return;
+      const start = performance.now();
       node = await dispatch(lease, batch.nodes, batch.partial);
+      dispatchMs += performance.now() - start;
+      reservations++;
+      early = batch.partial && !!node;
       if (node) break;
     }
+    log.info(
+      {
+        queueAgeMs: lease.queueAgeMs,
+        loadMs: Math.round(loadedAt - claimedAt),
+        discoveryMs: Math.round(discoveredAt - loadedAt),
+        preflightMs: Math.round(performance.now() - discoveredAt - dispatchMs),
+        dispatchMs: Math.round(dispatchMs),
+        candidates: candidates.length,
+        reservations,
+        early,
+        reserved: !!node,
+      },
+      "run.schedule",
+    );
     if (!node) return;
     log = log.child({ runtimeId: node.runtimeId });
     log.info("run.dispatched");
     stage = "connect";
     deadlines = watchExecution(controller);
-    const dispatchedAt = performance.now();
+    dispatchedAt = performance.now();
     const response = await startExecution(node, input, controller.signal);
     if (response.type === "not_started") {
       log.info({ reason: response.reason }, "agent.not_started");
@@ -98,7 +124,7 @@ export async function execute(lease: Lease, logger: FastifyBaseLogger) {
     let hasAnswer = false;
     let mountedAllowed = false;
     let context: ContextReport | undefined;
-    let firstOutputMs: number | undefined;
+
     async function recordContext(report: ContextReport) {
       // Measure at the control plane. Later usage and compaction reports must retain this value.
       context = { ...report, firstOutputMs };
@@ -229,6 +255,11 @@ export async function execute(lease: Lease, logger: FastifyBaseLogger) {
     await finish(lease, "INTERRUPTED");
   } finally {
     clearInterval(timer);
+    if (dispatchedAt !== undefined)
+      log.info(
+        { executionMs: Math.round(performance.now() - dispatchedAt), firstOutputMs, stage },
+        "run.execution",
+      );
     controller.abort();
     if (running.get(id) === controller) running.delete(id);
   }

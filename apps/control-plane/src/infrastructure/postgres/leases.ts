@@ -13,8 +13,8 @@ export async function claim(id?: string): Promise<Lease | undefined> {
  ${id ? sql`AND id=${id}` : sql.raw("")}
  ORDER BY started,id LIMIT 1 FOR UPDATE SKIP LOCKED
  ) UPDATE runs r SET fence=fence+1,lease_until=${deadline}
- FROM candidate WHERE r.id=candidate.id RETURNING r.id,r.fence::text`);
-  if (row) return { id: String(row.id), fence: String(row.fence) };
+ FROM candidate WHERE r.id=candidate.id RETURNING r.id,r.fence::text,greatest(0,round(${now}-r.started)) AS age`);
+  if (row) return { id: String(row.id), fence: String(row.fence), queueAgeMs: Number(row.age) };
 }
 
 // Serialize only the database reservation. Never hold a lock across network I/O.

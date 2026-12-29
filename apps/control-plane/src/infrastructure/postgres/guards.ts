@@ -1,6 +1,6 @@
 import type { Identity as Principal } from "@navi/protocol/public";
 import { sql } from "drizzle-orm";
-export type Lease = { id: string; fence: string };
+export type Lease = { id: string; fence: string; queueAgeMs?: number };
 // Public reads and mutations are scoped through the immutable parent session.
 export const visible = (actor: Principal) =>
   sql`s.tenant_id=${actor.tenantId} AND s.owner_id=${actor.ownerId}`;
