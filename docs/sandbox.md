@@ -140,3 +140,7 @@ SANDBOX_VSWITCH_ID=vsw-xxx
 `POST /v1/sessions/:id/sandbox/services` 接受实例 ID 和 list、logs、start、stop 操作。浏览器不能指定执行命令、脚本路径或 PID。每次启动使用独立单元名，启停校验服务版本，并复用会话排他租约。结果不明时保留租约直至过期，不重试写操作。启动成功表示已运行启动脚本，进程仍可能因应用错误退出，需查监听状态和日志。
 
 `pnpm sandbox:check --services` 会付费创建一个临时沙箱，无需模型调用。它检查 HTTP 就绪、日志、停止、重启及旧版本请求被拒绝，结束后请求释放实例。2026-12-25 已通过杭州实测，另用真实 DeepSeek 和 Chrome 验证了从会话启动、查看日志、停止、重新启动及打开预览。
+
+### Agent Server 的出站代理
+
+在需要 HTTPS 代理的主机上，为 Agent Server 和检查脚本设置进程变量 `HTTPS_PROXY`，按需用 `NO_PROXY` 排除 API 主机。小写变量优先。SDK 使用专用网络连接，平台通过 proxy-from-env 按沙箱 API 地址选择一条路由，传给 E2B 的 API 和命令通道。代理需允许连接 API 及实例域名。代理不会注入沙箱，也不改变工作区的出网权限。Compose 部署时须在执行容器内配置可达的代理。请勿将带凭据的代理地址写入仓库。

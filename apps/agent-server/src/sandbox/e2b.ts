@@ -5,6 +5,7 @@ import {
   sandboxInfo,
 } from "@navi/protocol/internal";
 import type { Sandbox } from "e2b";
+import { getProxyForUrl } from "proxy-from-env";
 import { RecordReader } from "../workspace/work-file.ts";
 import { bindVolume, mountCheck, storageMetadata, volumeRoot } from "./agenticfs.ts";
 import { restoreStream } from "./checkpoint.ts";
@@ -16,6 +17,10 @@ import type { Guest } from "./session.ts";
 function options(config: E2BConfig) {
   if (process.env.E2B_SANDBOX_URL) throw new Error("Unexpected E2B guest override");
   return {
+    // The SDK owns its dispatchers. Select the host-side route once for API and guest RPC.
+    proxy: config.apiUrl.startsWith("https://")
+      ? getProxyForUrl(config.apiUrl) || undefined
+      : undefined,
     apiKey: config.apiKey,
     apiUrl: config.apiUrl,
     domain: config.domain,
@@ -295,14 +300,7 @@ export function adapter(
 export async function checkE2B(config: E2BConfig) {
   const { E2B, AuthenticationError } = await import("e2b");
   try {
-    const client = new E2B({
-      apiKey: config.apiKey,
-      apiUrl: config.apiUrl,
-      domain: config.domain,
-      debug: false,
-      requestTimeoutMs: 12000,
-      retries: 0,
-    });
+    const client = new E2B({ ...options(config), requestTimeoutMs: 12000 });
     await client.Sandbox.list({ limit: 1 }).nextItems();
     return "ready";
   } catch (error) {

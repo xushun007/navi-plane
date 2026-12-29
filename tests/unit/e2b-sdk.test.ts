@@ -297,3 +297,38 @@ it("keeps the default egress deny rule and scopes the storage exception to one a
     }
   }, 403);
 });
+
+it("routes the SDK through the host HTTPS proxy unless the API is excluded", async () => {
+  const proxy = createServer();
+  let tunnels = 0;
+  proxy.on("connect", (_req, socket) => {
+    tunnels++;
+    socket.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
+  });
+  proxy.listen(0, "127.0.0.1");
+  await once(proxy, "listening");
+  try {
+    const addr = proxy.address();
+    if (!addr || typeof addr === "string") throw Error();
+    vi.stubEnv("https_proxy", `http://127.0.0.1:${addr.port}`);
+    vi.stubEnv("no_proxy", "unrelated.invalid");
+    vi.stubEnv("E2B_SANDBOX_URL", undefined);
+    const config = {
+      apiUrl: `https://127.0.0.1:${addr.port}`,
+      apiKey: "dummy",
+      domain: "sandbox.test",
+      template: "test",
+      idleSeconds: 300,
+      maxConcurrent: 1,
+      allowInternet: false,
+    };
+    expect(await checkE2B(config)).toBe("unavailable");
+    expect(tunnels).toBe(1);
+    vi.stubEnv("no_proxy", "127.0.0.1");
+    expect(await checkE2B(config)).toBe("unavailable");
+    expect(tunnels).toBe(1);
+  } finally {
+    vi.unstubAllEnvs();
+    proxy.close();
+  }
+});
