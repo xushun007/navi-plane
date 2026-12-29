@@ -306,7 +306,7 @@ export function tickTask(enabled: (actor: Identity) => boolean) {
  FROM tasks t LEFT JOIN runs r ON r.id=t.check_run ${dependencies}
  WHERE (t.due_at<=now() AND deps.waiting IS NOT TRUE) OR (t.check_run IS NOT NULL AND r.status<>'RUNNING')
  ORDER BY t.updated_at,t.id LIMIT 1 FOR UPDATE OF t SKIP LOCKED`);
-    if (!row) return;
+    if (!row) return false;
     const { id, tenantId, ownerId, check_run } = row;
     const actor = { tenantId, ownerId };
     const task = await detail(actor, id, tx);
@@ -314,7 +314,7 @@ export function tickTask(enabled: (actor: Identity) => boolean) {
     if (check_run) {
       if (task.status !== "CHECKING") {
         await tx.execute(sql`UPDATE tasks SET check_run=NULL WHERE id=${id}`);
-        return;
+        return true;
       }
       const intermediate = task.stage < (task.spec.stages?.length ?? 1);
       const expected = intermediate
@@ -327,7 +327,7 @@ export function tickTask(enabled: (actor: Identity) => boolean) {
           WHERE task_id=${id} AND run_id=${check_run}`);
         await tx.execute(sql`UPDATE tasks SET check_run=NULL,revision=revision+1,updated_at=now()
           WHERE id=${id}`);
-        return;
+        return true;
       }
       const [match] = await tx.execute(sql`SELECT 1 FROM runs r
      WHERE r.id=${check_run} AND r."sessionId"=${task.sessionId} AND r.status='SUCCEEDED'
@@ -365,7 +365,7 @@ export function tickTask(enabled: (actor: Identity) => boolean) {
           check_run,
         );
       }
-      return;
+      return true;
     }
     const instruction = task.spec.stages?.[task.stage - 1];
     if (!instruction || !task.sessionId || task.status !== "SCHEDULED")
@@ -386,5 +386,6 @@ export function tickTask(enabled: (actor: Identity) => boolean) {
         sql`UPDATE tasks SET due_at=NULL,dispatch_error=${result ?? "SESSION_UNAVAILABLE"},revision=revision+1,updated_at=now() WHERE id=${id}`,
       );
     }
+    return true;
   });
 }

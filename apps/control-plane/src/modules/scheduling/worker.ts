@@ -5,6 +5,32 @@ import { claim, reconcile, tickTask } from "../../storage.ts";
 import { execute } from "../runs/execute.ts";
 import { sweepSandboxes } from "../sandboxes/lifecycle.ts";
 
+// Each lane holds at most one transaction. A blocked Session cannot stall
+// the other lane or accumulate a backlog of pending promises on later ticks.
+export function taskScheduler(
+  signal: AbortSignal,
+  enabled: (actor: Identity) => boolean,
+  failed: () => void,
+) {
+  const active = new Set<Promise<void>>();
+  async function drain() {
+    for (let i = 0; i < 6 && !signal.aborted; i++) {
+      if (!(await tickTask(enabled))) break;
+    }
+  }
+  return {
+    poll() {
+      while (!signal.aborted && active.size < 2) {
+        const lane = drain()
+          .catch(failed)
+          .finally(() => active.delete(lane));
+        active.add(lane);
+      }
+    },
+    idle: () => Promise.all(active),
+  };
+}
+
 export async function work(
   signal: AbortSignal,
   log: FastifyBaseLogger,
@@ -12,7 +38,7 @@ export async function work(
 ) {
   const active = new Set<Promise<void>>();
   let nextCheck = 0;
-  let transition: Promise<void> | undefined;
+  const tasks = taskScheduler(signal, enabled, () => log.error("tasks.tick_failed"));
   let nextSweep = 0;
   while (!signal.aborted) {
     try {
@@ -31,12 +57,7 @@ export async function work(
         for (const run of await reconcile())
           log.warn(run, run.dispatched ? "run.lease_expired" : "run.queue_expired");
         nextCheck = performance.now() + 1000;
-        // A scheduled admission may wait for a Session lock. Keep claiming unrelated Runs.
-        transition ??= tickTask(enabled)
-          .catch(() => log.error("tasks.tick_failed"))
-          .finally(() => {
-            transition = undefined;
-          });
+        tasks.poll();
       }
       while (!signal.aborted && active.size < 4) {
         const lease = await claim();
@@ -51,5 +72,5 @@ export async function work(
     }
     await wait(200, undefined, { signal }).catch(() => {});
   }
-  await transition;
+  await tasks.idle();
 }
