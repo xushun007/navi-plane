@@ -43,7 +43,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
           stages: ["检查输入", "生成报告"],
           startAt: new Date(0).toISOString(),
           maxRuns: 2,
-          stageChecks: [{ stage: 1, name, sha256: "a".repeat(64) }],
+          ...(i === 0 && { stageChecks: [{ stage: 1, name, sha256: "a".repeat(64) }] }),
         });
         if (!task || typeof task === "string") throw Error("missing task");
         ids.push(task.id);
@@ -78,6 +78,9 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         expect(task?.attempts).toHaveLength(1);
         if (task?.status === "RUNNING") await store.cancelRun(actor, task.attempts[0].id);
       }
+      const pending =
+        await client`SELECT id FROM tasks WHERE tenant_id=${actor.tenantId} AND (check_run IS NOT NULL OR due_at IS NOT NULL)`;
+      expect(pending).toHaveLength(0);
     } finally {
       controller.abort();
       await Promise.all([a.idle(), b.idle()]);
