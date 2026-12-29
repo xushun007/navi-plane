@@ -79,7 +79,7 @@ function ToolBlock({
     <div className="tool-block" data-error={error || undefined}>
       <div className="tool-heading">
         {title}
-        {copyable && <CopyText text={text} label={command ? "复制命令" : `复制${title}`} />}
+        {copyable && <CopyText compact text={text} label={command ? "复制命令" : `复制${title}`} />}
       </div>
       <pre title={title} className={command ? "tool-command" : undefined}>
         {text}
@@ -102,7 +102,7 @@ function ToolDetails({
   const result = state ?? "成功";
   return (
     <div className="tool-panel">
-      {bash && step.command && <ToolBlock title="Shell 命令" text={step.command} command />}
+      {bash && step.command && <ToolBlock title="Shell" text={step.command} command />}
       {!bash && step.name && <ToolBlock title={toolLabels[step.tool]} text={step.name} />}
       {!!fields?.length && <ToolBlock title="参数名" text={fields.join(", ")} />}
       {step.stdout && <ToolBlock title="标准输出" text={step.stdout} />}
