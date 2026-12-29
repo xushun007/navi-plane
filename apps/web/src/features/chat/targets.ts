@@ -2,6 +2,7 @@ import {
   builtinPolicy,
   type Capabilities,
   defaultHarness,
+  externalHarness,
   type Target,
 } from "@navi/protocol/public";
 
@@ -10,7 +11,10 @@ export type Option = NonNullable<Target> & {
 };
 export function targets(config: Capabilities): Option[] {
   const defaults = config.defaults ?? (config.target ? [config.target] : []);
-  return [...defaults, ...(config.agents ?? [])];
+  return [
+    ...defaults,
+    ...(config.agents ?? []).filter((agent) => agent.harness !== externalHarness),
+  ];
 }
 export const role = (t: Option) => t.agent?.id ?? "";
 export const agentName = (t: Option) => t.agent?.name ?? "通用助手";

@@ -6,6 +6,7 @@ import type {
   SessionInput,
 } from "@navi/protocol/public";
 import {
+  externalHarness,
   type FileInfo,
   fileInfo,
   type Run,
@@ -81,6 +82,7 @@ type Submission = {
   correctionOf?: string;
   // Only a locked task may opt into recovery after failure or explicit stop.
   taskRecovery?: boolean;
+  taskRun?: boolean;
   artifact?: ArtifactRef;
   origin?: Run["origin"];
 };
@@ -88,7 +90,17 @@ export async function admit(
   tx: Transaction,
   actor: Principal,
   destination: string | Target,
-  { text, key, files, continueFrom, correctionOf, taskRecovery, artifact, origin }: Submission,
+  {
+    text,
+    key,
+    files,
+    continueFrom,
+    correctionOf,
+    taskRecovery,
+    taskRun,
+    artifact,
+    origin,
+  }: Submission,
 ) {
   let id: string;
   let managingSandbox = false;
@@ -96,12 +108,14 @@ export async function admit(
   if (typeof destination === "string") {
     id = destination;
     const [parent] = await tx.execute(
-      sql`SELECT id,sandbox_writer,sandbox->'pending' AS pending,sandbox_until>clock_timestamp() AS reserved FROM sessions s WHERE id=${id} AND ${visible(actor)} FOR UPDATE`,
+      sql`SELECT id,target->>'harness' AS harness,sandbox_writer,sandbox->'pending' AS pending,sandbox_until>clock_timestamp() AS reserved FROM sessions s WHERE id=${id} AND ${visible(actor)} FOR UPDATE`,
     );
     if (!parent) return null;
+    if (!taskRun && parent.harness === externalHarness) return "TASK_ONLY" as const;
     managingSandbox = !!parent.reserved;
     hasWriter = !!parent.sandbox_writer || !!parent.pending;
   } else {
+    if (!taskRun && destination?.harness === externalHarness) return "TASK_ONLY" as const;
     // The unique key serializes concurrent first messages across control planes.
     const [row] =
       await tx.execute(sql`INSERT INTO sessions(tenant_id,owner_id,title,target,creation_key,personal_skills)

@@ -1,5 +1,5 @@
 import type { Identity as Principal } from "@navi/protocol/public";
-import { type SteerInput, steerInput, steeringItem } from "@navi/protocol/public";
+import { externalHarness, type SteerInput, steerInput, steeringItem } from "@navi/protocol/public";
 import { sql } from "drizzle-orm";
 import { db } from "./database.ts";
 import { type Lease, owned, visible, writable } from "./guards.ts";
@@ -10,7 +10,8 @@ const now = sql`extract(epoch from clock_timestamp())*1000`;
 // A retry may still read its committed receipt after the Run has ended.
 export function enqueueSteering(actor: Principal, runId: string, input: SteerInput) {
   return db.transaction(async (tx) => {
-    const [row] = await tx.execute(sql`SELECT r.status,s.target IS NOT NULL AS supported,
+    const [row] =
+      await tx.execute(sql`SELECT r.status,s.target IS NOT NULL AND s.target->>'harness' IS DISTINCT FROM ${externalHarness} AS supported,
       (SELECT item FROM jsonb_array_elements(r.steering) item WHERE item->>'id'=${input.id}) AS prior
       FROM runs r JOIN sessions s ON s.id=r."sessionId"
       WHERE r.id=${runId} AND ${visible(actor)} FOR UPDATE OF r`);

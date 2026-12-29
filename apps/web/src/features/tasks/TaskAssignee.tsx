@@ -1,4 +1,4 @@
-import type { AgentTarget, TaskDetail } from "@navi/protocol/public";
+import { type AgentTarget, externalHarness, type TaskDetail } from "@navi/protocol/public";
 import { useEffect, useState } from "react";
 import { api } from "../../shared/api/api";
 import { Button } from "../../shared/ui/Button";
@@ -77,6 +77,8 @@ export function TaskAssignee({
       {selected && (
         <small>
           {selected.agent.description}{" "}
+          {selected.harness === externalHarness &&
+            "外部服务将收到本轮任务指令和绑定的文件，不会收到会话历史。"}
           {selected.cloud ? "云沙箱" : selected.sandbox ? "本地沙箱" : ""}
         </small>
       )}

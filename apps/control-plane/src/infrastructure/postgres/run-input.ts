@@ -1,5 +1,5 @@
 import { answerPreview, contextWindow, execution } from "@navi/protocol/internal";
-import { run, session } from "@navi/protocol/public";
+import { externalHarness, run, session } from "@navi/protocol/public";
 import { sql } from "drizzle-orm";
 import { executionSources } from "../../domain/sources.ts";
 import { download, htmlHistory, projectChain } from "./artifact-queries.ts";
@@ -39,7 +39,13 @@ async function contextFor(sessionId: string) {
 
 export async function loadInput(lease: Lease) {
   const [row] = await db.execute(sql`SELECT r.*,
- (SELECT jsonb_build_object('repo',t.spec->>'inputRepository','commit',t.spec->>'inputVersion')
+ CASE WHEN s.target->>'harness'=${externalHarness} THEN (
+ SELECT jsonb_strip_nulls(jsonb_build_object('taskId',t.id,'stage',tr.stage,'inputVersion',t.spec->>'inputVersion',
+ 'resultSchema',CASE WHEN tr.stage=coalesce(jsonb_array_length(coalesce(t.active_plan,t.spec->'stages')),1) THEN t.spec->'resultSchema' END))
+ FROM task_runs tr JOIN tasks t ON t.id=tr.task_id
+ WHERE tr.run_id=r.id AND t.session_id=s.id AND t.tenant_id=s.tenant_id AND t.owner_id=s.owner_id
+ ) END AS external_task,
+ (SELECT jsonb_build_object('repo' ,t.spec->>'inputRepository','commit',t.spec->>'inputVersion')
   FROM task_runs tr JOIN tasks t ON t.id=tr.task_id
   WHERE tr.run_id=r.id AND t.session_id=s.id AND t.tenant_id=s.tenant_id AND t.owner_id=s.owner_id
   AND t.spec ? 'inputRepository') AS pinned_source,(SELECT git FROM workspaces WHERE session_id=s.id) AS workspace_git,
@@ -84,6 +90,7 @@ export async function loadInput(lease: Lease) {
     storageScope: row.storage_scope ?? undefined,
     sandboxScope: row.sandbox_id ? (row.sandbox_scope ?? undefined) : undefined,
     sandboxId: row.sandbox_id ?? undefined,
-    history: row.target ? await contextFor(data.sessionId) : undefined,
+    externalTask: row.external_task ?? undefined,
+    history: row.target && !row.external_task ? await contextFor(data.sessionId) : undefined,
   });
 }

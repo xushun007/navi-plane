@@ -90,3 +90,51 @@ head /repos/nousresearch/hermes-agent/agent/trajectory.py
 首次下载固定默认分支提交，保存到会话快照。成功后可跨轮读取。每个会话限 3 个仓库，每仓选整包或按文件下载一种模式。按文件下载限 32 个路径项（含目录），每文件 2 MiB。归档限 96 MiB、解压后 320 MiB 和 30000 个条目，仅提取不超过 2 MiB 的普通文件，跳过链接。只读挂载在 `/repos`，不含 Git 历史，下载的代码不会自动运行。大型仓库优先使用目录和单文件。受 GitHub 匿名请求配额限制。
 
 网页「执行过程」显示完整工具输入到达后的命令摘要，点击展开输出与错误。命令与标准输出各保留前 2048 个字符，标准错误 1024 个。命中敏感内容规则的字段隐藏，规则无法识别所有凭据。默认不限制模型轮次或工具步骤总数。用户可主动停止，单条命令仍受沙箱资源限制。命令摘要仅对启用记录后的新请求可用。
+
+## 外部任务智能体
+
+适用于已有独立 HTTP 服务、希望从任务中心接单的智能体。服务只需实现一个 POST 接口。Navi 的 Agent Server 负责平台协议和执行租约，外部服务自行管理模型与工具。默认不连接外部服务。
+
+### 注册
+
+在受信任的 Agent Server 进程环境中配置 `NAVI_EXTERNAL_AGENTS` 后重启。也可以沿用本文开头的根目录环境文件选择规则。部署时由密钥管理服务注入完整配置，切勿将真实凭据提交到 Git。示例中的 token 需替换为服务专用的随机密钥。
+
+```dotenv
+NAVI_EXTERNAL_AGENTS='[{"id":"review","name":"独立评审","description":"检查显式提交的变更清单","version":"v1","endpoint":"https://review.example.org/task","token":"<替换为独立随机密钥>"}]'
+```
+
+- 每实例最多 32 个，id 与本实例已有智能体不能重复。仅 HTTPS 或本机回环 HTTP。地址禁止附带凭据、查询串和片段。请求不跟随重定向。
+- 在「任务中心 → 新建任务 → 执行智能体」选择服务，或从 `GET /v1/capabilities` 读取 agents 中的 ref 作为 assigneeRef。版本、公开描述或地址改变时生成新 ref。轮换密钥保留 ref。配置只代表已注册，无法保证外部服务在线。服务不可用时不切换到其他智能体。
+- 注册后所有能使用该执行池的账号均可指派。仅接入可信且允许接收这些数据的服务。先升级全部控制面及相关 Agent Server。此版不支持向外部智能体挂载仓库、工作区、平台工具或传递历史会话。建议通过[输入文件绑定和结构化交付](tasks.md#绑定已发布的输入文件)提供变更清单和评审格式。外部任务的会话仅供查看和停止，下一轮回到任务中心发起。
+
+### 请求与返回
+
+每个 Run 发送一次 JSON POST，带 `Authorization: Bearer <token>`、`Idempotency-Key: <runId>` 和 `Accept: application/x-ndjson`。服务需校验令牌，按 runId 去重。请勿使用 taskId 去重，同一任务可主动执行多轮。
+
+```json
+{
+  "protocol": "navi-task-v1",
+  "agentId": "review",
+  "version": "v1",
+  "runId": "11001100-1111-4111-8111-111111111111",
+  "taskId": "22002200-2222-4222-8222-222222222222",
+  "stage": 1,
+  "inputVersion": "v1",
+  "text": "本轮完整任务说明及执行指令",
+  "files": [],
+  "resultSchema": {"type":"object","properties":{"verdict":{"type":"string"}},"required":["verdict"],"additionalProperties":false}
+}
+```
+
+files 元素为 `{name,data}`，data 是原文件的 Base64。resultSchema 仅在最终阶段且声明了格式时传递。服务返回 HTTP 200，按 UTF-8 每行一个 JSON 对象，进度可省略。示例为两行 NDJSON。
+
+```ndjson
+{"type":"plan","plan":[{"title":"检查变更","status":"in_progress"}]}
+{"type":"result","answer":"{\"verdict\":\"revise\"}"}
+```
+
+- plan 为当前计划全量快照，1 到 50 项。状态支持 pending、in_progress、completed。重复快照不刷新空闲计时。仅在确有进展时上报。
+- result 是终止帧，answer 为非空文本，最多 65536 个 UTF-16 单元。结构化交付须将 JSON 序列化为 answer 字符串，并满足 64 KiB 限制。可选 usage 沿用平台[用量结构](../packages/protocol/src/public.ts)。缺失用量时，配置了费用或 Token 上限的任务可能无法启动下一轮。
+- 总响应最多 512 KiB。不允许下发平台控制事件。异常状态、无结果断流或格式错误会标记执行失败。未确认的请求不会自动重发。停止或超时会关闭 HTTP 连接，服务端需监听断开并终止实际工作。断开无法撤销已发生的副作用。
+
+接入回归见[独立 HTTP 服务联测](../tests/integration/external-agent.test.ts)。本地浏览器验收可指定 NAVI_E2E_URL 和 NAVI_E2E_EXTERNAL_REF 后运行 tests/e2e/external-agent.spec.ts，限专用测试服务。

@@ -6,6 +6,7 @@ import {
   type AgentTarget,
   agentProfile,
   defaultHarness,
+  externalHarness,
   matchesTarget,
   mcpProfile,
   skillProfile,
@@ -103,6 +104,7 @@ function environment(): NodeJS.ProcessEnv {
       MODEL_REASONING_EFFORT: process.env.MODEL_REASONING_EFFORT ?? env.MODEL_REASONING_EFFORT,
       NAVI_DEFAULT_SANDBOX: process.env.NAVI_DEFAULT_SANDBOX ?? env.NAVI_DEFAULT_SANDBOX,
       NAVI_GITHUB_SESSIONS: process.env.NAVI_GITHUB_SESSIONS ?? env.NAVI_GITHUB_SESSIONS,
+      NAVI_EXTERNAL_AGENTS: process.env.NAVI_EXTERNAL_AGENTS ?? env.NAVI_EXTERNAL_AGENTS,
       NAVI_AGENTS: process.env.NAVI_AGENTS ?? env.NAVI_AGENTS,
     };
   } catch (error) {
@@ -202,6 +204,52 @@ function definitions(raw?: string) {
     // Neither raw JSON nor validation details are safe for logs.
     throw new Error("Invalid NAVI_AGENTS configuration");
   }
+}
+
+const remoteDefinition = agentProfile
+  .pick({ id: true, name: true, description: true })
+  .extend({
+    version: z.string().trim().min(1).max(64),
+    endpoint: z
+      .url()
+      .max(2048)
+      .refine((raw) => {
+        const u = new URL(raw);
+        return (
+          !u.username &&
+          !u.password &&
+          !u.search &&
+          !u.hash &&
+          (u.protocol === "https:" ||
+            (u.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname)))
+        );
+      }),
+    token: z.string().regex(/^[!-~]{16,4096}$/),
+  })
+  .strict();
+
+function registerExternal(raw: string | undefined, agents: AgentTarget[]) {
+  const remotes = new Map<string, { endpoint: string; token: string }>();
+  if (!raw?.trim()) return remotes;
+  try {
+    for (const { version, endpoint, token, ...profile } of z
+      .array(remoteDefinition)
+      .max(32)
+      .parse(JSON.parse(raw))) {
+      if (agents.some((a) => a.agent.id === profile.id)) throw Error();
+      const { ref } = binding(["navi-task-v1", endpoint, version, profile]);
+      agents.push({
+        harness: externalHarness,
+        model: version,
+        ref,
+        agent: { ...profile, tools: [] },
+      });
+      remotes.set(ref, { endpoint, token });
+    }
+  } catch {
+    throw Error("Invalid NAVI_EXTERNAL_AGENTS configuration");
+  }
+  return remotes;
 }
 
 export function loadRegistry(env: NodeJS.ProcessEnv = environment()) {
@@ -316,6 +364,7 @@ function buildRegistry(env: NodeJS.ProcessEnv, cloud: E2BConfig | undefined) {
     });
     providers.set(policy.ref, { ...codex, agent });
   }
+  const remotes = registerExternal(env.NAVI_EXTERNAL_AGENTS, agents);
   function resolve(requested: NonNullable<Target>) {
     const active = providers.get(requested.ref);
     const declared = requested.agent
@@ -329,6 +378,12 @@ function buildRegistry(env: NodeJS.ProcessEnv, cloud: E2BConfig | undefined) {
   return {
     capabilities: { target, agents, ...(legacy && { continuations: [legacy] }) },
     resolve,
+    resolveExternal(requested: NonNullable<Target>) {
+      const declared = agents.find((a) => a.ref === requested.ref);
+      return declared && matchesTarget(requested, declared)
+        ? remotes.get(requested.ref)
+        : undefined;
+    },
     sandboxScope: scope,
     storageScope: cloud && storageScope(cloud, env.SANDBOX_STORAGE_ID),
     resolveBound(request: Pick<SandboxRequest, "target" | "sandboxScope">) {

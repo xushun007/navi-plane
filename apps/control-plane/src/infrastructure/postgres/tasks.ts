@@ -336,6 +336,7 @@ async function applyTask(
       key: randomUUID(),
       continueFrom: input.continueFrom,
       correctionOf,
+      taskRun: true,
       taskRecovery: Boolean(input.continueFrom),
       text,
       files,

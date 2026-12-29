@@ -1,10 +1,11 @@
 import type { AgentEvent, Execution } from "@navi/protocol/internal";
-import { defaultHarness, type SteerInput } from "@navi/protocol/public";
+import { defaultHarness, externalHarness, type SteerInput } from "@navi/protocol/public";
 import type { DocumentPart } from "../attachments/extract.ts";
 import { codexHarness, loadRegistry } from "../bootstrap/config.ts";
 import type { ModelObserver } from "../observability/tracing.ts";
 import { claude } from "./claude/claude.ts";
 import { codex } from "./codex/codex.ts";
+import { external } from "./external/http.ts";
 import { fake } from "./fake/fake.ts";
 
 export interface HarnessContext {
@@ -30,6 +31,19 @@ export const resolveHarness: ResolveHarness = (input) => {
     (!input.storageScope || input.storageScope !== registry.storageScope)
   )
     return;
+  if (input.target.harness === externalHarness) {
+    const remote = registry.resolveExternal(input.target);
+    if (
+      !remote ||
+      !input.externalTask ||
+      input.sandboxId ||
+      input.workspaceGit ||
+      input.harnessState ||
+      input.personalSkill
+    )
+      return;
+    return ({ controller }) => external(input, remote, controller.signal);
+  }
   const selected = registry.resolve(input.target);
   if (!selected) return;
   if (

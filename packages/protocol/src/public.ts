@@ -73,6 +73,7 @@ export const agentProfile = z.object({
     .refine((items) => new Set(items).size === items.length),
 });
 // Targets created before harness metadata was introduced all used Claude.
+export const externalHarness = "External HTTP";
 export const defaultHarness = "Claude Agent SDK";
 const modelTarget = z.object({
   extensions: extensions.optional(),

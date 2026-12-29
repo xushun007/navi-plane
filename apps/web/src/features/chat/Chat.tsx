@@ -1,5 +1,11 @@
 import { AssistantRuntimeProvider, ComposerPrimitive, ThreadPrimitive } from "@assistant-ui/react";
-import { type Capabilities, matchesTarget, type Target, totalTokens } from "@navi/protocol/public";
+import {
+  type Capabilities,
+  externalHarness,
+  matchesTarget,
+  type Target,
+  totalTokens,
+} from "@navi/protocol/public";
 import { ArrowDown, ArrowUp, Box, Code2, ListChecks, NotebookPen, Square } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "../../shared/ui/Button";
@@ -85,19 +91,22 @@ export function Chat({
         (options.some((t) => matchesTarget(t, bound)) ||
           (id && configured.continuations?.some((t) => matchesTarget(t, bound)))),
     );
-  const info = !available
-    ? id
-      ? "当前版本不可用，请等待服务恢复或新建会话"
-      : !options.length
-        ? "暂无可用模型，请检查服务连接和模型配置"
-        : "当前版本不可用，请重新选择"
-    : legacy
-      ? "此会话使用原有离线环境"
-      : selected?.cloud && !id
-        ? "执行命令会向云端发送工作区和文本附件，可能产生模型与沙箱费用。"
-        : id
-          ? "AI 生成的内容可能有误，请核实重要信息。"
-          : `发送消息将使用 ${selected?.model} 的 API 额度`;
+  const taskOnly = selected?.harness === externalHarness;
+  const info = taskOnly
+    ? "外部任务记录 · 请在任务中心发起下一轮"
+    : !available
+      ? id
+        ? "当前版本不可用，请等待服务恢复或新建会话"
+        : !options.length
+          ? "暂无可用模型，请检查服务连接和模型配置"
+          : "当前版本不可用，请重新选择"
+      : legacy
+        ? "此会话使用原有离线环境"
+        : selected?.cloud && !id
+          ? "执行命令会向云端发送工作区和文本附件，可能产生模型与沙箱费用。"
+          : id
+            ? "AI 生成的内容可能有误，请核实重要信息。"
+            : `发送消息将使用 ${selected?.model} 的 API 额度`;
   const draft = useArtifactDraft();
   const { recover, rate, runtime, runs, latest, running, pending, error, disconnected } = useChat(
     id,
@@ -128,7 +137,7 @@ export function Chat({
   const steering = useSteering(
     runtime.thread.composer,
     latest,
-    Boolean(selected),
+    Boolean(selected) && !taskOnly,
     available && !disconnected && !pending,
   );
 
@@ -276,7 +285,7 @@ export function Chat({
           {error && <p role="alert">{error}</p>}
           {latest?.status === "RUNNING" && <Approvals run={latest} disconnected={disconnected} />}
           {steering.notice}
-          <ComposerPrimitive.AttachmentDropzone disabled={steering.active}>
+          <ComposerPrimitive.AttachmentDropzone disabled={steering.active || taskOnly}>
             <ComposerPrimitive.Root className="composer">
               <PendingFiles />
               {selected && available && !pending && !steering.active && !running && (
@@ -286,14 +295,16 @@ export function Chat({
                 ref={input}
                 addAttachmentOnPaste={!steering.active}
                 cancelOnEscape={!steering.active}
-                readOnly={steering.busy}
+                readOnly={steering.busy || taskOnly}
                 onKeyDown={steering.keyDown}
                 placeholder={
-                  steering.active
-                    ? "追加指令，调整当前任务…"
-                    : empty
-                      ? "给 Navi 发送消息…"
-                      : "继续对话…"
+                  taskOnly
+                    ? "请在任务中心继续"
+                    : steering.active
+                      ? "追加指令，调整当前任务…"
+                      : empty
+                        ? "给 Navi 发送消息…"
+                        : "继续对话…"
                 }
                 aria-label={steering.active ? "追加指令" : "输入消息"}
                 title="Enter 发送，Shift + Enter 换行"
@@ -305,7 +316,7 @@ export function Chat({
                 autoFocus={window.matchMedia("(pointer:fine)").matches}
               />
               <div className="toolbar">
-                {!steering.active && <FilePicker />}
+                {!taskOnly && !steering.active && <FilePicker />}
                 <Box className="agent-icon" size={16} />
                 {id ? (
                   <span className="agent-name" title={name}>
@@ -331,7 +342,7 @@ export function Chat({
                     <Square size={14} fill="currentColor" />
                   </ComposerPrimitive.Cancel>
                 ) : (
-                  <ComposerPrimitive.Send aria-label="发送" disabled={steering.busy}>
+                  <ComposerPrimitive.Send aria-label="发送" disabled={steering.busy || taskOnly}>
                     <ArrowUp size={20} />
                   </ComposerPrimitive.Send>
                 )}

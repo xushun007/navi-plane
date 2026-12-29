@@ -4,6 +4,7 @@ import {
   approvalDecision,
   bodyLimit,
   executionScope,
+  externalHarness,
   feedback,
   firstPrompt,
   identity,
@@ -98,6 +99,7 @@ app.post("/v1/sessions", async (req, reply) => {
   if (!ref) return createSession(req.principal, null);
   const target = (await agentCapabilities(ref))?.target;
   if (!target || target.ref !== ref) return reply.code(503).send();
+  if (target.harness === externalHarness) return reply.code(409).send({ code: "TASK_ONLY" });
   return createSession(req.principal, target);
 });
 app.get(

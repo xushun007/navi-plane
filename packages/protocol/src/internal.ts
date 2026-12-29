@@ -11,6 +11,7 @@ import {
   previewPort,
   previewRequest,
   prompt,
+  resultSchema,
   sandboxAction,
   sandboxResource,
   serviceAction,
@@ -102,6 +103,14 @@ export const dispatchRejection = z.strictObject({
 
 export const execution = prompt
   .extend({
+    externalTask: z
+      .strictObject({
+        taskId: z.uuid(),
+        inputVersion: z.string().max(120),
+        stage: z.int().positive(),
+        resultSchema: resultSchema.optional(),
+      })
+      .optional(),
     workspaceGit: workspaceGit.optional(),
     pinnedSource: z
       .strictObject({ repo: sourceRepository, commit: z.string().regex(/^[a-f0-9]{40}$/) })
@@ -167,6 +176,7 @@ export const agentEvent = z.discriminatedUnion("type", [
       "turn_limit",
       "environment",
       "environment_unknown",
+      "external_agent",
       "source_unavailable",
       "workspace_missing",
       "workspace_invalid",

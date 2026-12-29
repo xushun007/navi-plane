@@ -1,5 +1,5 @@
 import { agentFailureReason } from "@navi/protocol/internal";
-import { bodyLimit, type ContextReport, type Step } from "@navi/protocol/public";
+import { bodyLimit, type ContextReport, externalHarness, type Step } from "@navi/protocol/public";
 import type { FastifyBaseLogger } from "fastify";
 import {
   append,
@@ -119,7 +119,7 @@ export async function execute(lease: Lease, logger: FastifyBaseLogger) {
       return;
     }
     stage = "stream";
-    if (input.target && !controller.signal.aborted)
+    if (input.target && !input.externalTask && !controller.signal.aborted)
       relaySteering(lease, node, controller.signal, log);
     const steps = new Map<string, Step>();
     let currentItem: string | undefined;
@@ -226,7 +226,11 @@ export async function execute(lease: Lease, logger: FastifyBaseLogger) {
         continue;
       }
       if (event.type === "done") {
-        if (!hasAnswer || Boolean(event.publication) !== Boolean(input.target))
+        if (
+          !hasAnswer ||
+          Boolean(event.publication) !==
+            Boolean(input.target && input.target.harness !== externalHarness)
+        )
           throw new Error("Invalid completion");
         deadlines.stop();
         stage = "commit";
