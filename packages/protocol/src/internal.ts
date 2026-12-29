@@ -15,6 +15,7 @@ import {
   sandboxResource,
   serviceAction,
   skillPreview,
+  sourceRepository,
   step,
   target,
   terminalServer,
@@ -102,6 +103,9 @@ export const dispatchRejection = z.strictObject({
 export const execution = prompt
   .extend({
     workspaceGit: workspaceGit.optional(),
+    pinnedSource: z
+      .strictObject({ repo: sourceRepository, commit: z.string().regex(/^[a-f0-9]{40}$/) })
+      .optional(),
     personalSkill: skillPreview.optional(),
     disabledSkills: capabilities.shape.disabledSkills,
     projectSource: z.array(artifact).min(1).max(5).optional(),
@@ -163,6 +167,7 @@ export const agentEvent = z.discriminatedUnion("type", [
       "turn_limit",
       "environment",
       "environment_unknown",
+      "source_unavailable",
       "workspace_missing",
       "workspace_invalid",
       "workspace_unavailable",
@@ -185,6 +190,7 @@ export function agentFailureReason(event: Extract<AgentEvent, { type: "error" }>
 export const executionProtocol = "workspace-v6-preflight";
 export const runtimeHealth = capabilities.extend({
   storageScope: sandboxScope,
+  pinnedSource: z.literal(true).optional(),
   skillPackages: z.literal(true).optional(),
   sandboxScope,
   skillImport: z.literal(true).optional(),

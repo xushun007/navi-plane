@@ -4,7 +4,7 @@ import { plan } from "@navi/protocol/public";
 import { z } from "zod";
 import type { Provider } from "../../bootstrap/config.ts";
 import { supportsGit } from "../../sandbox/git.ts";
-import { openRuntime, type Runtime } from "../../tools/runtime.ts";
+import { openRuntime, type Runtime, SourceUnavailable } from "../../tools/runtime.ts";
 import { prepareWorkspace, WorkspaceError } from "../../workspace/workspace.ts";
 import { recoverContext } from "../context.ts";
 import type { HarnessContext } from "../registry.ts";
@@ -81,8 +81,12 @@ export async function* codex(
     runtime = await openRuntime(input, provider, attempt, context.documents, signal);
     server = await appServer(attempt.home, attempt.cwd, provider, signal);
     yield* run(runtime, server, input, provider, context, attempt);
-  } catch {
+  } catch (error) {
     signal.throwIfAborted();
+    if (error instanceof SourceUnavailable) {
+      yield { type: "error", reason: "source_unavailable" };
+      return;
+    }
     // Never include provider responses, tool inputs or child stderr in platform logs.
     yield { type: "error", reason: "model" };
   } finally {

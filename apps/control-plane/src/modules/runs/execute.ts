@@ -68,6 +68,7 @@ export async function execute(lease: Lease, logger: FastifyBaseLogger) {
     const loadedAt = performance.now();
     const candidates = (await candidatesFor(input.target)).filter(
       (node) =>
+        (!input.pinnedSource || node.pinnedSource) &&
         (!input.sandboxId || (!!input.sandboxScope && input.sandboxScope === node.sandboxScope)) &&
         (!input.storageScope ||
           input.storageScope === node.storageScope ||

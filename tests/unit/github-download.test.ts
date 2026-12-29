@@ -1,8 +1,11 @@
-import { cp, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
+import { claude } from "../../apps/agent-server/src/harness/claude/claude.ts";
 import { bashSession } from "../../apps/agent-server/src/tools/bash/bash.ts";
+import { mountSource } from "../../apps/agent-server/src/tools/bash/github-download.ts";
 import { transfers } from "../../apps/agent-server/src/tools/tool-progress.ts";
 
 it("only allows explicit public sources unless this session can choose a repository", async () => {
@@ -72,4 +75,52 @@ it("keeps a single SDK read pending while reporting real download progress", asy
   const events = [];
   for await (const event of transfer.observe(model())) events.push(event);
   expect(events).toEqual([null, "complete"]);
+});
+
+it("mounts only the pinned archive and blocks a mismatched commit before model invocation", async () => {
+  const home = await mkdtemp(join(tmpdir(), "navi-pin-"));
+  const cwd = join(home, "workspace");
+  const sha = "b".repeat(40);
+  const dir = `fixture-${sha}`;
+  await mkdir(cwd);
+  await mkdir(join(home, dir));
+  await writeFile(join(home, dir, "README.md"), "revision B");
+  const archive = execFileSync("tar", ["-czf", "-", "-C", home, dir]);
+  const fetch = vi.fn(async () => new Response(new Uint8Array(archive)));
+  vi.stubGlobal("fetch", fetch);
+  vi.stubEnv("NAVI_DATA_DIR", join(home, "sessions"));
+  try {
+    const repo = "example/fixture";
+    const signal = new AbortController().signal;
+    const root = await mountSource(cwd, { repo, commit: sha }, signal);
+    const shell = bashSession(cwd, [], signal, root);
+    expect((await shell("cat /repos/example/fixture/README.md")).stdout).toBe("revision B");
+    expect((await shell("echo overwritten > /repos/example/fixture/README.md")).exitCode).not.toBe(
+      0,
+    );
+    expect(fetch).toHaveBeenCalledWith(
+      `https://codeload.github.com/${repo}/tar.gz/${sha}`,
+      expect.objectContaining({ credentials: "omit", redirect: "error" }),
+    );
+    const events = [];
+    for await (const event of claude(
+      {
+        sessionId: crypto.randomUUID(),
+        text: "check",
+        workspaceVersion: null,
+        harnessState: null,
+        target: { model: "test", ref: "c".repeat(64), sandbox: true },
+        pinnedSource: { repo, commit: "a".repeat(40) },
+      },
+      new AbortController(),
+      { model: "test", key: "fixture-only", baseURL: "http://127.0.0.1:1", sandbox: true },
+    ))
+      events.push(event);
+    expect(events).toEqual([{ type: "error", reason: "source_unavailable" }]);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    await rm(home, { recursive: true, force: true });
+  }
 });

@@ -63,6 +63,38 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         { name: output.name, data: Buffer.from(content).toString("base64") },
       ]);
       await store.cancelRun(owner, next.id);
+      const target = { ref: "b".repeat(64), model: "test", sandbox: true };
+      const pinned = taskSpec.parse({
+        goal: "review",
+        inputVersion: "a".repeat(40),
+        inputRepository: "Example/Fixture",
+        criteria: "inspect",
+        deliverable: "report",
+      });
+      expect(taskSpec.safeParse({ ...pinned, inputVersion: "HEAD" }).success).toBe(false);
+      const review = await store.createTask(owner, randomUUID(), pinned);
+      if (!review || typeof review === "string") throw Error();
+      expect(await store.changeTask(owner, review.id, randomUUID(), action, null)).toBe(
+        "SOURCE_UNSUPPORTED",
+      );
+      expect(
+        await store.changeTask(
+          owner,
+          review.id,
+          randomUUID(),
+          { ...action, ref: target.ref },
+          target,
+        ),
+      ).toEqual(review);
+      const runId = (await store.getTask(owner, review.id))?.attempts[0].id;
+      if (!runId) throw Error();
+      const reviewLease = await store.claim(runId);
+      if (!reviewLease) throw Error();
+      expect((await store.loadInput(reviewLease))?.pinnedSource).toEqual({
+        repo: "example/fixture",
+        commit: pinned.inputVersion,
+      });
+      await store.cancelRun(owner, runId);
       const scheduled = await store.createTask(owner, randomUUID(), {
         ...spec,
         sessionId: detail.sessionId ?? undefined,

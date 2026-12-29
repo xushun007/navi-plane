@@ -172,6 +172,7 @@ app.get("/capabilities", async () => {
     ...registry.capabilities,
     sandboxScope: registry.sandboxScope,
     storageScope: registry.storageScope,
+    pinnedSource: true,
     skillPackages: true,
     skillPolicy: true,
     skillImport: true,

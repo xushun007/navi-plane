@@ -38,8 +38,11 @@ async function contextFor(sessionId: string) {
 }
 
 export async function loadInput(lease: Lease) {
-  const [row] =
-    await db.execute(sql`SELECT r.*,(SELECT git FROM workspaces WHERE session_id=s.id) AS workspace_git,
+  const [row] = await db.execute(sql`SELECT r.*,
+ (SELECT jsonb_build_object('repo',t.spec->>'inputRepository','commit',t.spec->>'inputVersion')
+  FROM task_runs tr JOIN tasks t ON t.id=tr.task_id
+  WHERE tr.run_id=r.id AND t.session_id=s.id AND t.tenant_id=s.tenant_id AND t.owner_id=s.owner_id
+  AND t.spec ? 'inputRepository') AS pinned_source,(SELECT git FROM workspaces WHERE session_id=s.id) AS workspace_git,
  CASE WHEN s.target->'cloud'->>'storage'='agenticfs' THEN
  COALESCE((SELECT storage_scope FROM workspaces WHERE session_id=s.id),s.sandbox->>'sandboxScope') END AS storage_scope,s.target,s.personal_skills,s.workspace_version,s.harness_state,
  CASE WHEN s.target->'cloud'->>'workRoot' IS DISTINCT FROM 'volume' THEN s.work_checkpoint END AS work_checkpoint,
@@ -74,6 +77,7 @@ export async function loadInput(lease: Lease) {
     text: data.text,
     target: row.target,
     workspaceVersion: row.workspace_version,
+    pinnedSource: row.pinned_source ?? undefined,
     workspaceGit: row.workspace_git ?? undefined,
     harnessState: row.harness_state,
     workCheckpoint: row.work_checkpoint ?? undefined,

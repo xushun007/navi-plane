@@ -68,6 +68,10 @@ function useMutation() {
       });
       if (response.status === 409) {
         const code = (await response.json()).code;
+        if (code === "SOURCE_UNSUPPORTED") {
+          fail("固定提交需要支持本地 Bash 的执行目标。");
+          return;
+        }
         if (code === "INVALID_TASK_RESULT") {
           fail("本轮结果未通过格式校验，请退回修改。");
           return;
@@ -850,6 +854,9 @@ export function TaskBoard({ sessions, target, select }: Props) {
                     </pre>
                   </details>
                 )}
+                {item.spec.inputRepository && (
+                  <div>只读源码 · {item.spec.inputRepository} · 执行前核对提交</div>
+                )}
                 {item.spec.inputArtifact && <div>已绑定文件 · 每轮执行前核对 SHA-256</div>}
                 {item.spec.stageChecks?.map((c) => (
                   <div key={c.stage}>
@@ -882,7 +889,9 @@ export function TaskBoard({ sessions, target, select }: Props) {
                       调度已停止 ·{" "}
                       {item.dispatchError === "INVALID_TASK_INPUT"
                         ? "输入文件不可用或版本不匹配"
-                        : item.dispatchError}
+                        : item.dispatchError === "SOURCE_UNSUPPORTED"
+                          ? "固定提交需要支持本地 Bash 的执行目标"
+                          : item.dispatchError}
                       ，请处理后手动执行。
                     </p>
                   )

@@ -175,3 +175,13 @@
 沿用 Zod 的 JSON Schema 转换，只接受上例这类封闭对象。字段可用 string、number、integer、boolean 或一层数组。数组元素允许基本类型或只含基本字段的对象。每个对象都须指定 properties、非空 required 和 additionalProperties 为 false。不支持外部引用、正则或脚本。为保留指令和恢复提示，压缩后的 Schema 与目标、输入版本、交付物、验收标准共计最多 700 个 UTF-16 单元。与最终文件自动验收互斥。
 
 最终阶段提示包含完整格式。任务详情的 `result` 对应最近一次成功完成的最终轮次（出现新轮次时清空），含 runId、status 以及 valid 时的 value 或 invalid 时的 reason。回复须为纯 JSON 对象，最大 64 KiB。过大、语法错误或字段不匹配时，验收返回 409 INVALID_TASK_RESULT，可退回修改。读取已交付数据时应同时核对 DELIVERED、已验收轮次 ID 和 result.runId。格式通过仍需验收，业务结论由上层应用自行判断。
+
+## 按指定提交准备只读源码
+
+创建任务时，可同时传入 `"inputRepository": "owner/repo"` 和 `"inputVersion": "<40 位小写提交 SHA>"`。仅支持公开 GitHub 仓库。可与 `resultSchema` 一起使用。文件绑定和仓库绑定只能选一种。不传任一绑定时，原有输入版本文本不触发下载。
+
+1. 选择已启用本地虚拟 Bash 的模型或智能体。演示执行器、无 Bash 目标及云端可写工作区会返回 `SOURCE_UNSUPPORTED`。所有控制面实例应先升级，调度器只向声明 `pinnedSource` 的 Agent Server 派发此类任务。
+2. 每轮在调用模型前，执行器以匿名 HTTPS 请求从 codeload.github.com 下载指定 SHA 的源码包，核对归档根目录中的提交号。使用独立临时目录，忽略历史下载及分支 HEAD。需要出站代理时为 Agent Server 配置 Node 的环境代理支持。网络失败、版本不符或解包失败时该轮以 `source_unavailable` 结束，不请求模型，不自动重试。
+3. 源码只读挂载到 `/repos/owner/repo`，提交号见同级的 `repo.revision`。沿用现有归档限制，压缩包最多 96 MiB，解压流最多 320 MiB，最多 30000 个条目。只提取路径安全、单文件不超过 2 MiB 的普通文件。源码包不包括完整 Git 历史、子模块内容或本地未提交修改。依赖 GitHub 提供的归档，未重新计算 Git 对象哈希。
+
+固定输入保证指定的源码快照可供执行器读取，不能证明模型逐行审阅了文件。建议为独立评审新建会话。SDLC 仍需在使用结果前比对 PR 当前提交，若版本已变更则重新创建任务。任务详情显示绑定方式和结构化结果，这些约定由调用方通过 API 配置。

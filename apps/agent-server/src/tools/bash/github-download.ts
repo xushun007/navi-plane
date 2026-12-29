@@ -32,7 +32,12 @@ function bounded(limit: number, received?: () => void) {
   });
 }
 
-export async function extractRepo(file: string, destination: string, signal: AbortSignal) {
+export async function extractRepo(
+  file: string,
+  destination: string,
+  signal: AbortSignal,
+  commit?: string,
+) {
   const temp = await mkdtemp(`${destination}-`);
   let count = 0;
   let over = false;
@@ -58,6 +63,10 @@ export async function extractRepo(file: string, destination: string, signal: Abo
           return false;
         }
         const parts = path.split("/");
+        if (commit && !parts[0].endsWith(`-${commit}`)) {
+          over = true;
+          return false;
+        }
         if (
           parts.length < 2 ||
           parts.length > 40 ||
@@ -80,6 +89,36 @@ export async function extractRepo(file: string, destination: string, signal: Abo
 
 const failure = (stderr: string) => ({ exitCode: 1, stdout: "", stderr });
 const validSha = (sha: string) => /^[a-f0-9]{40}$/.test(sha);
+// Never restore a previous session download or fetch a moving branch for a pinned task.
+export async function mountSource(
+  cwd: string,
+  source: { repo: string; commit: string },
+  signal: AbortSignal,
+) {
+  const { repo, commit } = source;
+  if (!slug.test(repo) || repo.includes("..") || !validSha(commit)) throw Error("Invalid source");
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(45000)]);
+  const root = await mkdtemp(join(cwd, "..", "pinned-"));
+  const file = join(root, "archive");
+  const mount = join(root, "repos");
+  const dest = join(mount, repo);
+  const body = await github(
+    `https://codeload.github.com/${repo}/tar.gz/${commit}`,
+    deadline,
+    "*/*",
+  );
+  await pipeline(
+    chunks(body),
+    bounded(96 * MiB),
+    createWriteStream(file, { mode: 0o600, flags: "wx" }),
+    { signal: deadline },
+  );
+  await mkdir(join(dest, ".."), { recursive: true, mode: 0o700 });
+  await extractRepo(file, dest, deadline, commit);
+  await writeFile(`${dest}.revision`, `${commit}\n`, { mode: 0o600 });
+  return mount;
+}
+
 export function repositories(
   cwd: string,
   text: string,

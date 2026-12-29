@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  builtinPolicy,
   canAdvise,
   type Identity,
   readAdvice,
@@ -302,6 +303,11 @@ async function applyTask(
       (target === undefined || (target?.ref ?? null) !== (input.ref ?? null))
     )
       return "TARGET_UNAVAILABLE";
+    if (task.spec.inputRepository) {
+      const executor = sessionId ? task.executor : target;
+      if (!executor || executor.cloud || !builtinPolicy(executor, false, false).bash)
+        return "SOURCE_UNSUPPORTED";
+    }
     const text = taskMessage(task, input);
     if (
       input.continueFrom &&

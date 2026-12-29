@@ -15,7 +15,7 @@ import { stageSkills } from "../../capabilities/skills.ts";
 import type { ModelObserver } from "../../observability/tracing.ts";
 import { supportsGit } from "../../sandbox/git.ts";
 import { safeName } from "../../tools/bash/bash-display.ts";
-import { openRuntime, type Runtime } from "../../tools/runtime.ts";
+import { openRuntime, type Runtime, SourceUnavailable } from "../../tools/runtime.ts";
 import { WorkspaceError } from "../../workspace/workspace.ts";
 import { capabilityOptions } from "./capabilities.ts";
 import { resolveContext } from "./context.ts";
@@ -118,6 +118,9 @@ export async function* claude(
       observer,
       steering,
     );
+  } catch (error) {
+    if (!(error instanceof SourceUnavailable)) throw error;
+    yield { type: "error", reason: "source_unavailable" };
   } finally {
     await Promise.all([runtime?.close(), attempt.discard()]);
   }

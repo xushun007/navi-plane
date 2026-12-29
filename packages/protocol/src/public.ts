@@ -540,12 +540,18 @@ const fileCheck = z.strictObject({
   name: artifact.shape.name,
   sha256: z.hash("sha256").toLowerCase(),
 });
+export const sourceRepository = z
+  .string()
+  .toLowerCase()
+  .regex(/^[a-z0-9][a-z0-9-]{0,38}\/[a-z0-9][a-z0-9_.-]{0,99}$/)
+  .refine((repo) => !repo.includes("..") && !repo.endsWith(".git"));
 export const taskSpec = z
   .strictObject({
     goal: taskText(300),
     assigneeRef: modelTarget.shape.ref.optional(),
     parentId: z.uuid().toLowerCase().optional(),
     inputVersion: taskText(120),
+    inputRepository: sourceRepository.optional(),
     resultSchema: resultSchema.optional(),
     inputArtifact: z
       .strictObject({ sessionId: z.uuid().toLowerCase(), fileId: z.uuid().toLowerCase() })
@@ -593,6 +599,7 @@ export const taskSpec = z
           JSON.stringify(s.resultSchema).length <=
           700),
   )
+  .refine((s) => !s.inputRepository || /^[a-f0-9]{40}$/.test(s.inputVersion))
   .refine((s) => !s.inputArtifact || /^[a-f0-9]{64}$/.test(s.inputVersion))
   .refine((s) => !s.maxCorrections || Boolean(s.stageChecks || s.autoAccept))
   .refine((s) => !(s.assigneeRef && s.sessionId))
