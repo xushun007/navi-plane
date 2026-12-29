@@ -88,17 +88,17 @@
 }
 .tool-panel {
   margin: 4px 6px 10px;
-  border: 1px solid #dedee1;
-  background: #f6f6f7;
-  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   color: #343538;
   font-size: 12px;
 }
 .tool-block {
   padding: 6px 12px 10px;
-}
-.tool-block + .tool-block {
-  border-top: 1px solid #e4e4e7;
+  border: 1px solid #dedee1;
+  background: #f6f6f7;
+  border-radius: 10px;
 }
 .tool-heading,
 .tool-result {
@@ -128,7 +128,7 @@
   transition: opacity 120ms;
 }
 @media (hover: hover) and (pointer: fine) {
-  .tool-block:not(:hover) button:not(:focus-visible) {
+  .tool-panel:not(:hover):not(:has(:focus-visible)) .tool-heading button {
     opacity: 0;
     pointer-events: none;
   }
@@ -163,7 +163,7 @@
 .tool-result {
   justify-content: flex-end;
   gap: 4px;
-  padding: 0 12px 8px;
+  padding: 0 6px;
   font-variant-numeric: tabular-nums;
 }
 .tool-result span {

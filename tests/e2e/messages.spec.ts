@@ -265,10 +265,16 @@ test("shows Bash commands, output and exit status after reload", async ({ page }
   const copy = shell.getByRole("button", { name: "复制命令" });
   await page.mouse.move(0, 0);
   await expect(copy).toHaveCSS("opacity", "0");
+  const outputCopy = shell.getByRole("button", { name: "复制标准输出" });
+  await expect(outputCopy).toHaveCSS("opacity", "0");
   await shell.locator(".tool-command").hover();
+  await expect(copy).toHaveText("复制命令");
+  await expect(outputCopy).toHaveText("复制标准输出");
+  await expect(outputCopy).toHaveCSS("opacity", "1");
   await expect(copy).toHaveCSS("opacity", "1");
   await copy.click();
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("pwd");
+  await expect(outputCopy).toHaveText("复制标准输出");
   await expect(page.getByText("/work", { exact: true })).toBeVisible();
   await expect(page.getByText(/已达到本轮模型调用/)).toBeVisible();
 });
@@ -332,7 +338,12 @@ test("scrolls long tool previews and copies the original streams separately", as
   ]) {
     const stream = first.locator(`pre[title="${label}"]`);
     await stream.hover();
-    await first.getByRole("button", { name: `复制${label}` }).click();
+    const block = first
+      .locator(".tool-block")
+      .filter({ has: page.locator(`pre[title="${label}"]`) });
+    await expect(block.locator("pre")).toHaveCount(1);
+    await block.getByRole("button", { name: `复制${label}` }).click();
+    await expect(block.getByRole("button")).toHaveText("已复制");
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(text);
   }
   await page.setViewportSize({ width: 360, height: 740 });
