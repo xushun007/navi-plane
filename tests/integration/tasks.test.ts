@@ -680,6 +680,48 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       expect(
         (await call(route, { ...resume, revision: 2, continueFrom: secondStop })).json().code,
       ).toBe("STALE_CONTINUATION");
+      // A failed or explicitly stopped task can only resume on a fresh manual confirmation.
+      const recoverable = await create({ sessionId: session, stages: ["检查"] });
+      const recoverPath = `/${recoverable}/actions`;
+      expect((await call(recoverPath, run)).statusCode).toBe(200);
+      const firstId = (await store.getTask(actor, recoverable))?.attempts[0].id;
+      if (!firstId) throw Error();
+      const firstLease = await store.claim(firstId);
+      if (!firstLease) throw Error();
+      await store.finish(firstLease, "FAILED", "model");
+      await tick();
+      expect(await store.getTask(actor, recoverable)).toMatchObject({
+        count: 1,
+        status: "BLOCKED",
+      });
+      const recoverInput = { ...resume, continueFrom: firstId };
+      const recoverKey = randomUUID();
+      const repeats = await Promise.all([
+        call(recoverPath, recoverInput, recoverKey),
+        call(recoverPath, recoverInput, recoverKey),
+      ]);
+      expect(repeats.map((r) => r.statusCode)).toEqual([200, 200]);
+      const recovered = await store.getTask(actor, recoverable);
+      expect(recovered).toMatchObject({ count: 2, status: "RUNNING", stage: 1 });
+      const stoppedId = recovered?.attempts[0].id;
+      if (!stoppedId) throw Error();
+      await store.cancelRun(actor, stoppedId);
+      await tick();
+      expect(await store.getTask(actor, recoverable)).toMatchObject({
+        count: 2,
+        status: "BLOCKED",
+      });
+      expect((await call(recoverPath, { ...recoverInput, revision: 2 })).json().code).toBe(
+        "STALE_CONTINUATION",
+      );
+      expect(
+        (await call(recoverPath, { ...recoverInput, revision: 2, continueFrom: stoppedId }))
+          .statusCode,
+      ).toBe(200);
+      const third = (await store.getTask(actor, recoverable))?.attempts[0];
+      if (!third) throw Error();
+      expect((await store.getRun(actor, third.id))?.text).toContain(resume.instruction);
+      await store.cancelRun(actor, third.id);
       const cloud = await store.createSession(actor, {
         ref: "c".repeat(64),
         model: "cloud",

@@ -240,13 +240,18 @@ async function applyTask(
     );
     if (
       input.continueFrom &&
-      (task.attempts[0]?.id !== input.continueFrom || task.attempts[0].status !== "INTERRUPTED")
+      (scheduled ||
+        task.status !== "BLOCKED" ||
+        task.attempts[0]?.id !== input.continueFrom ||
+        task.attempts[0].stage !== stage ||
+        !["INTERRUPTED", "FAILED", "CANCELLED"].includes(task.attempts[0].status))
     )
       return "STALE_CONTINUATION";
     const result = await admit(tx, actor, sessionId ?? target ?? null, {
       key: randomUUID(),
       continueFrom: input.continueFrom,
       correctionOf,
+      taskRecovery: Boolean(input.continueFrom),
       text,
       files: [],
     });

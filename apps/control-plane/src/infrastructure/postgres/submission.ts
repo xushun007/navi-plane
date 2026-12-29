@@ -77,6 +77,8 @@ type Submission = {
   files: SessionInput[];
   continueFrom?: string;
   correctionOf?: string;
+  // Only a locked task may opt into recovery after failure or explicit stop.
+  taskRecovery?: boolean;
   artifact?: ArtifactRef;
   origin?: Run["origin"];
 };
@@ -84,7 +86,7 @@ export async function admit(
   tx: Transaction,
   actor: Principal,
   destination: string | Target,
-  { text, key, files, continueFrom, correctionOf, artifact, origin }: Submission,
+  { text, key, files, continueFrom, correctionOf, taskRecovery, artifact, origin }: Submission,
 ) {
   let id: string;
   let managingSandbox = false;
@@ -156,9 +158,12 @@ export async function admit(
     const [last] = await tx.execute(
       sql`SELECT id,status FROM runs WHERE "sessionId"=${id} ORDER BY started DESC,id DESC LIMIT 1`,
     );
+    const recoverable =
+      last?.status === "INTERRUPTED" ||
+      (taskRecovery && (last?.status === "FAILED" || last?.status === "CANCELLED"));
     if (
       last?.id !== (correctionOf ?? continueFrom) ||
-      last?.status !== (correctionOf ? "SUCCEEDED" : "INTERRUPTED")
+      (correctionOf ? last?.status !== "SUCCEEDED" : !recoverable)
     )
       return "STALE_CONTINUATION" as const;
   }

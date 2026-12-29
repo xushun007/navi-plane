@@ -30,6 +30,9 @@ const failures = {
   workspace_unavailable: "无法准备工作区，本轮未请求模型。请联系管理员检查存储状态和访问权限。",
   model: "模型请求失败，请检查模型配置及附件支持情况。",
 };
+export function failureMessage(code: string) {
+  return Object.entries(failures).find(([key]) => key === code)?.[1] ?? "执行失败";
+}
 function duration(ms: number) {
   if (ms < 1000) return ms > 0 ? `${ms} ms` : "<1 ms";
   if (ms < 60000) return `${(ms / 1000).toFixed(1)} 秒`;
@@ -185,11 +188,7 @@ export function Execution({ run, disconnected }: { run: Run; disconnected: boole
           </ol>
         </details>
       )}
-      {run.failure && (
-        <p role="alert">
-          {Object.entries(failures).find(([key]) => key === run.failure)?.[1] ?? "执行失败"}
-        </p>
-      )}
+      {run.failure && <p role="alert">{failureMessage(run.failure)}</p>}
     </>
   );
 }

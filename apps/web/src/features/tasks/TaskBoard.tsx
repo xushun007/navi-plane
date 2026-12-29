@@ -14,6 +14,7 @@ import { ArrowLeft, ChevronRight, ListChecks, Plus, RefreshCw, Search } from "lu
 import { useEffect, useRef, useState } from "react";
 import { api } from "../../shared/api/api";
 import { Button } from "../../shared/ui/Button";
+import { failureMessage } from "../runs/Execution";
 import { RunVerification } from "../verification/RunVerification";
 
 import { AdviceRecord, AdviceRequest, EditSuggestion } from "./TaskAdvice";
@@ -72,13 +73,15 @@ function useMutation() {
               ? "顾问材料超过 60000 字符，请减少勾选文件或人工核对。"
               : code === "STALE_CONTINUATION"
                 ? "会话已有更新，请先核对最新记录。"
-                : code === "SESSION_BUSY"
-                  ? "会话正在执行，请稍后再试。"
-                  : code === "WORKSPACE_ARCHIVED"
-                    ? "工作区已归档，请先恢复。"
-                    : code === "TARGET_UNAVAILABLE"
-                      ? "执行目标不可用。"
-                      : "任务状态已变化，请刷新后核对。",
+                : code === "SANDBOX_UNCONFIRMED"
+                  ? "上次沙箱操作尚未确认。请打开会话，在云沙箱面板核对并处理后再恢复。"
+                  : code === "SESSION_BUSY"
+                    ? "会话正在执行，请稍后再试。"
+                    : code === "WORKSPACE_ARCHIVED"
+                      ? "工作区已归档，请先恢复。"
+                      : code === "TARGET_UNAVAILABLE"
+                        ? "执行目标不可用。"
+                        : "任务状态已变化，请刷新后核对。",
         );
         return;
       }
@@ -321,7 +324,15 @@ function Evidence({ id }: { id: string }) {
   if (!run) return <p>读取执行结果…</p>;
   return (
     <div className="task-detail">
-      {run.failure && <p>{run.failure}</p>}
+      {run.failure && <p>{failureMessage(run.failure)}</p>}
+      {run.status !== "SUCCEEDED" && run.status !== "RUNNING" && (
+        <small>
+          步骤记录 · {run.steps.filter((s) => s.status === "success").length} 成功 ·{" "}
+          {run.steps.filter((s) => s.status === "failed").length} 失败 ·{" "}
+          {run.steps.filter((s) => s.status === "running").length} 结果未确认
+          {run.answer && " · 以下为未完成的答复"}
+        </small>
+      )}
       <p>
         {run.answer.slice(0, 2000)}
         {run.answer.length > 2000 ? "…（在会话中查看全文）" : ""}
@@ -348,6 +359,10 @@ function Actions({
   const { id, status, revision, attempts, sessionId } = item;
   const review = status === "REVIEW";
   const current = attempts[0];
+  const recoverable =
+    status === "BLOCKED" &&
+    current?.stage === item.stage &&
+    ["FAILED", "INTERRUPTED", "CANCELLED"].includes(current.status);
   const nextStage = item.stage < (item.spec.stages?.length ?? 1);
   const exhausted =
     item.spec.maxRuns !== undefined && item.count + item.advice.length >= item.spec.maxRuns;
@@ -407,44 +422,68 @@ function Actions({
             : "请核对本轮输出和验收标准。交付后任务关闭，后续会话不会修改验收结果。"}
         </small>
       )}
-      {canRun && status === "BLOCKED" && current && current.stage === item.stage && (
-        <Button
-          variant="outline"
-          disabled={busy || !!note}
-          onClick={() => {
-            setResume(current.status === "INTERRUPTED");
-            const prefix = "先检查工作区已有成果与副作用，避免重复操作。仅继续未完成部分。";
-            write(
-              prefix +
-                (prefix.length + current.instruction.length <= 160
-                  ? current.instruction
-                  : "请核对上一轮指令和验收标准后再操作。"),
-            );
-          }}
-        >
-          起草恢复指令
-        </Button>
+      {canRun && recoverable && (
+        <>
+          <small>
+            第 {item.count} 轮{executionLabels[current.status]}
+            。请先核对文件和外部操作，已执行的操作可能仍然生效。
+          </small>
+          {resume ? (
+            <>
+              <small>
+                将在当前会话新建一轮，计入预算，可能产生费用。请确认只继续未完成的部分。
+              </small>
+              <Button
+                variant="outline"
+                disabled={busy}
+                onClick={() => {
+                  setResume(false);
+                  write("");
+                }}
+              >
+                放弃恢复草稿
+              </Button>
+            </>
+          ) : (
+            <Button
+              variant="outline"
+              disabled={busy || !!note}
+              onClick={() => {
+                setResume(true);
+                write(
+                  "先核对当前工作区和上轮进展，只完成剩余工作。若外部操作结果不明，先停下向我确认。",
+                );
+              }}
+            >
+              起草恢复指令
+            </Button>
+          )}
+        </>
       )}
-      {resume && <small>将从中断轮次发起新执行。请核对已有成果，确认后再继续。</small>}
       {exhausted && <small>执行次数已用完，不能再启动新一轮。</small>}
       <label>
-        {review ? "验收意见与证据" : canRun ? "本轮指令或取消原因" : "取消原因"}
+        {resume
+          ? "恢复指令"
+          : review
+            ? "验收意见与证据"
+            : canRun
+              ? "本轮指令或取消原因"
+              : "取消原因"}
         <textarea
           placeholder={
             review
               ? "说明验收依据，或写下需要修改的内容"
               : canRun
-                ? (planned ?? "说明这次要完成的工作")
+                ? recoverable
+                  ? "起草恢复指令，或填写新的执行指令"
+                  : (planned ?? "说明这次要完成的工作")
                 : "填写取消原因"
           }
           rows={2}
           maxLength={review ? 500 : 160}
           disabled={busy}
           value={note}
-          onChange={(e) => {
-            write(e.target.value);
-            if (!e.target.value) setResume(false);
-          }}
+          onChange={(e) => write(e.target.value)}
         />
       </label>
       {error && <span role="alert">{error}</span>}
@@ -469,7 +508,7 @@ function Actions({
           <>
             {canRun && (
               <Button
-                disabled={busy || (!note.trim() && (resume || !planned))}
+                disabled={busy || (!note.trim() && (recoverable || !planned))}
                 onClick={() =>
                   void act({
                     action: "run",
@@ -480,16 +519,24 @@ function Actions({
                   })
                 }
               >
-                {resume ? "确认恢复执行" : item.count ? "再次执行" : "开始执行"}
+                {resume
+                  ? "确认恢复执行"
+                  : recoverable
+                    ? "按新指令执行"
+                    : item.count
+                      ? "再次执行"
+                      : "开始执行"}
               </Button>
             )}
-            <Button
-              variant="outline"
-              disabled={busy || !note.trim()}
-              onClick={() => void act({ action: "cancel", revision, note })}
-            >
-              取消业务任务
-            </Button>
+            {!resume && (
+              <Button
+                variant="outline"
+                disabled={busy || !note.trim()}
+                onClick={() => void act({ action: "cancel", revision, note })}
+              >
+                取消业务任务
+              </Button>
+            )}
           </>
         )}
       </div>
