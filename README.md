@@ -56,7 +56,7 @@ MODEL_API_KEY=
 docker compose up -d --force-recreate agent agent-b
 ```
 
-新建会话，选择「通用助手」，在「高级设置」核对模型。发送消息会消耗模型额度。请勿提交 `.env`。更多选项见[模型配置与计价](docs/models.md)。
+新建会话，核对输入框附近的模型名称，直接输入消息即可。发送消息会消耗模型额度。请勿提交 `.env`。更多选项见[模型配置与计价](docs/models.md)。
 
 <details>
 <summary><strong>从源码启动</strong></summary>

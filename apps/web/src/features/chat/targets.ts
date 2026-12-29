@@ -31,10 +31,10 @@ export function summary(t: Option) {
     .join(" · ");
 }
 const dimensions = [
-  ["Harness", harness],
+  ["执行引擎", harness],
   ["模型", (t: Option) => t.model],
-  ["沙箱", sandbox],
-  ["网络策略", network],
+  ["运行环境", sandbox],
+  ["联网权限", network],
   ["存储", (t: Option) => (t.cloud?.storage ? "AgenticFS" : "工作区快照")],
 ] as const;
 
@@ -61,7 +61,7 @@ export function fields(options: Option[], current: Option) {
   for (const [label, key] of dimensions) {
     const group = pool;
     const values = [...new Set(group.map(key))];
-    if (label !== "存储" || values.length > 1 || current.cloud?.storage) {
+    if (values.length > 1) {
       fields.push({
         label,
         values,

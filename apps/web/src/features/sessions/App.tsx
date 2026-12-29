@@ -292,15 +292,17 @@ function Workspace({ actor }: { actor: Identity }) {
           <div className={online ? "online" : ""}>
             {online ? "服务在线" : online === false ? "连接失败" : "连接中"}
           </div>
-          <Button
-            variant="ghost"
-            aria-controls="execution-info"
-            aria-expanded={details}
-            onClick={() => toggle(!details)}
-          >
-            <Activity size={17} />
-            执行详情
-          </Button>
+          {active && (
+            <Button
+              variant="ghost"
+              aria-controls="execution-info"
+              aria-expanded={details}
+              onClick={() => toggle(!details)}
+            >
+              <Activity size={17} />
+              执行详情
+            </Button>
+          )}
         </header>
         <Chat
           key={active}

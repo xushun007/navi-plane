@@ -87,7 +87,7 @@ export function Chat({ id, pendingId, details, onSent, target, configured, pinne
         ? "执行命令会向云端发送工作区和文本附件，可能产生模型与沙箱费用。"
         : id
           ? "AI 生成的内容可能有误，请核实重要信息。"
-          : "发送消息将使用已配置的模型 API 额度";
+          : `发送消息将使用 ${selected?.model} 的 API 额度`;
   const draft = useArtifactDraft();
   const { recover, rate, runtime, runs, latest, running, pending, error, disconnected } = useChat(
     id,
@@ -140,7 +140,7 @@ export function Chat({ id, pendingId, details, onSent, target, configured, pinne
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <ThreadPrimitive.Root className={empty ? "thread empty" : "thread"}>
-        {details && (
+        {id && details && (
           <section id="execution-info" className="details">
             <strong>执行详情</strong>
             {selected && (
@@ -252,17 +252,15 @@ export function Chat({ id, pendingId, details, onSent, target, configured, pinne
           </div>
         )}
         <div className="column dock">
-          {selected && (!id || selected.agent || selected.extensions || selected.sandbox) && (
-            <div className="agent-info">
-              {selected.agent?.description && !id && !selected.cloud && (
-                <span>{selected.agent.description}</span>
-              )}
-              <div>
-                {summary(selected)}
-                {capabilitySummary(selected, project)}
+          {selected &&
+            (id ? selected.agent || selected.extensions || selected.sandbox : selected.cloud) && (
+              <div className="agent-info">
+                <span>
+                  {summary(selected)}
+                  {id && capabilitySummary(selected, project)}
+                </span>
               </div>
-            </div>
-          )}
+            )}
           {id && <ArtifactInput draft={draft} busy={pending || Boolean(running) || !available} />}
           {error && <p role="alert">{error}</p>}
           {latest?.status === "RUNNING" && <Approvals run={latest} disconnected={disconnected} />}
@@ -304,9 +302,7 @@ export function Chat({ id, pendingId, details, onSent, target, configured, pinne
                   </span>
                 ) : (
                   <AgentPicker
-                    options={options.map((t) =>
-                      effectiveTarget(t, configured.disabledSkills, configured.personalSkills),
-                    )}
+                    options={options}
                     selected={selected ?? undefined}
                     disabled={pending}
                     choose={choose}

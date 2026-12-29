@@ -29,11 +29,11 @@ it("chooses a registered configuration and applies dependent settings in order",
     fields(all, current)
       .find((f) => f.label === label)
       ?.select(value);
-  expect(choose(base, "沙箱", "云端 Linux")).toEqual(cloud);
-  expect(choose(base, "网络策略", "限定联网")).toBeUndefined();
-  expect(choose(cloud, "网络策略", "限定联网")).toEqual(limited);
+  expect(choose(base, "运行环境", "云端 Linux")).toEqual(cloud);
+  expect(choose(base, "联网权限", "限定联网")).toBeUndefined();
+  expect(choose(cloud, "联网权限", "限定联网")).toEqual(limited);
   expect(choose(limited, "模型", "second")).toEqual(second);
-  expect(choose(second, "Harness", "test-engine")).toEqual(another);
+  expect(choose(second, "执行引擎", "test-engine")).toEqual(another);
   expect(matchesTarget(base, { ...base, harness: "Claude Agent SDK" })).toBe(true);
   expect(matchesTarget(base, { ...base, harness: "test-engine" })).toBe(false);
 });

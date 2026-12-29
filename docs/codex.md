@@ -63,7 +63,7 @@ uv run --no-project --python .local/lite/bin/python --env-file .local/litellm.en
 }
 ```
 
-在另一个节点使用相同 ID、工具和扩展，修改 `harness` 为 `claude` 并填写该服务的模型名。新建会话选择「智能工作台 → 高级设置」即可选择 Harness。每个节点内同一 ID 只能注册一次。启用云沙箱的节点会将 Bash 绑定到云端 Linux，普通节点使用 just-bash。同时注册两类节点后，可在高级设置里选择沙箱。已有会话固定在原绑定。
+在另一个节点使用相同 ID、工具和扩展，修改 `harness` 为 `claude` 并填写该服务的模型名。新建会话选择「智能工作台 → 高级设置」即可选择执行引擎。每个节点内同一 ID 只能注册一次。启用云沙箱的节点会将 Bash 绑定到云端 Linux，普通节点使用 just-bash。同时注册两类节点后，可在高级设置里选择运行环境。已有会话固定在原绑定。
 
 - Bash 复用平台的命令策略、检查点、变更记录与 Session 级云资源。不会调用 Codex 宿主 Shell。云端首次执行命令时才创建或连接实例。
 - 外部 MCP 的连接和单次授权由平台管理。Codex 直接收到授权范围内的动态工具定义，使用 `ext__` 别名避开原生保留前缀，审批与审计仍使用服务名和工具名。Claude 可按配置使用 ToolSearch。

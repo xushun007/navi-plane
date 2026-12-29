@@ -5,7 +5,8 @@
   margin-left: 0;
   width: auto;
   padding: 0 8px;
-  flex-shrink: 0;
+  min-width: 0;
+  max-width: 60%;
   color: #526482;
   background: transparent;
   border-radius: 8px;
@@ -17,9 +18,31 @@
   background: #eef3ff;
   color: var(--blue);
 }
-.toolbar select[aria-label="选择 Agent"] {
-  min-width: 0;
-  text-overflow: ellipsis;
+
+.agent-dialog .assistant-choice {
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  padding: 10px;
+  border-radius: 10px;
+  margin: 2px 0;
+  cursor: pointer;
+}
+.assistant-choice:hover,
+.assistant-choice:has(:checked) {
+  background: #eef3ff;
+}
+.assistant-choice input {
+  accent-color: var(--blue);
+}
+.assistant-choice small {
+  display: block;
+  color: #526482;
+  margin-top: 3px;
+}
+.picker-settings summary {
+  cursor: pointer;
+  color: #526482;
+  font-size: 14px;
 }
 .agent-dialog {
   width: min(420px, calc(100vw - 32px));
@@ -66,11 +89,6 @@
   border-radius: 9px;
   background: white;
   text-overflow: ellipsis;
-}
-.agent-dialog select:disabled {
-  background: #f6f8fc;
-  color: #526482;
-  opacity: 1;
 }
 .cloud-notice {
   margin-top: 16px;

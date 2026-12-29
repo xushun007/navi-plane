@@ -48,33 +48,38 @@ test("selects an agent by version, preserves the binding and blocks unavailable 
     return route.abort();
   });
   await page.goto("/");
-  const picker = page.getByRole("combobox", { name: "选择 Agent" });
-  await expect(picker.locator("option")).toHaveText(["通用助手", agent.name]);
-  await expect(page.getByText("default · 无沙箱")).toBeVisible();
+  const picker = page.getByRole("button", { name: "通用助手" });
+  await expect(picker).toBeVisible();
+  await expect(page.getByText("无沙箱", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "执行详情" })).toHaveCount(0);
   await page.getByRole("button", { name: "整理思路" }).click();
   await expect(page.getByRole("textbox", { name: "输入消息" })).toHaveValue(/三个简短的问题/);
   expect(posts).toHaveLength(0);
-  const settings = page.getByRole("button", { name: "高级设置", exact: true });
-  await settings.click();
+  await picker.click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog.getByLabel("Harness")).toHaveValue("Claude Agent SDK");
-  await expect(dialog.getByLabel("模型")).toBeDisabled();
-  await dialog.getByLabel("沙箱").selectOption("虚拟 Bash");
-  await expect(dialog.getByLabel("网络策略")).toBeDisabled();
-  await dialog.getByLabel("沙箱").selectOption("云端 Linux");
-  await expect(dialog.getByLabel("网络策略")).toHaveValue("禁止公网");
-  await dialog.getByLabel("网络策略").selectOption("限定联网");
+  await expect(dialog.getByRole("radio")).toHaveCount(2);
+  await expect(dialog.getByText(agent.description)).toBeVisible();
+  await expect(dialog.getByRole("combobox")).toHaveCount(0);
+  await dialog.getByText("高级设置").click();
+  await expect(dialog.getByRole("combobox")).toHaveCount(1);
+  await dialog.getByLabel("运行环境").selectOption("虚拟 Bash");
+  await expect(dialog.getByLabel("联网权限")).toHaveCount(0);
+  await dialog.getByLabel("运行环境").selectOption("云端 Linux");
+  await expect(dialog.getByLabel("联网权限")).toHaveValue("禁止公网");
+  await dialog.getByLabel("联网权限").selectOption("限定联网");
   await expect(dialog.getByText(/pypi.org/)).toBeVisible();
   await dialog.getByRole("button", { name: "应用" }).click();
   await expect(page.getByText(/default · 云端 Linux · 限定联网/)).toBeVisible();
   await expect(page.locator("footer")).toContainText("会向云端发送工作区");
-  await picker.selectOption(agent.id);
-  await settings.click();
+  await picker.click();
+  await dialog.getByRole("radio", { name: /文案助手/ }).check();
+  await dialog.getByRole("button", { name: "应用" }).click();
+  await page.getByRole("button", { name: agent.name }).click();
+  await dialog.getByText("高级设置").click();
   await dialog.getByLabel("配置版本").selectOption(next.ref);
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
-  await expect(page.getByText(agent.description)).toBeVisible();
-  await expect(page.getByText(/model-b · 无沙箱 · 仅文本回复/)).toBeVisible();
+  await expect(page.getByRole("button", { name: agent.name })).toBeVisible();
   await page.getByRole("textbox", { name: "输入消息" }).fill(run.text);
   await page.getByRole("button", { name: "发送", exact: true }).click();
   await expect(page.getByText(run.answer, { exact: true })).toBeVisible();
@@ -118,15 +123,12 @@ test("selects a named-only cloud agent on mobile and sends its exact network bin
   );
   await page.route("**/v1/runs", (route) => route.fulfill({ status: 503 }));
   await page.goto("/");
-  await expect(page.getByRole("combobox", { name: "选择 Agent" }).locator("option")).toHaveText([
-    agent.name,
-  ]);
-  await expect(page.getByText("deepseek · 虚拟 Bash")).toBeVisible();
-  const settings = page.getByRole("button", { name: "高级设置", exact: true });
-  await settings.click();
+  await page.getByRole("button", { name: agent.name }).click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByLabel("沙箱").selectOption("云端 Linux");
-  await dialog.getByLabel("网络策略").selectOption("限定联网");
+  await expect(dialog.getByRole("radio")).toHaveCount(0);
+  await dialog.getByText("高级设置").click();
+  await dialog.getByLabel("运行环境").selectOption("云端 Linux");
+  await dialog.getByLabel("联网权限").selectOption("限定联网");
   await expect(dialog.getByText(/registry.npmjs.org/)).toBeVisible();
   expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   await dialog.getByRole("button", { name: "应用" }).click();
@@ -138,7 +140,7 @@ test("selects a named-only cloud agent on mobile and sends its exact network bin
   await expect(page.getByRole("textbox", { name: "输入消息" })).toHaveValue("test");
 });
 
-test("shows version-bound skills and MCP tools before sending and in saved sessions", async ({
+test("keeps capability details out of drafts and preserves the chosen version in saved sessions", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 360, height: 740 });
@@ -194,25 +196,16 @@ test("shows version-bound skills and MCP tools before sending and in saved sessi
     return route.abort();
   });
   await page.goto("/");
-  await page.getByRole("button", { name: "高级设置", exact: true }).click();
+  await page.getByRole("button", { name: agent.name }).click();
   const settings = page.getByRole("dialog");
   const capabilities = page.getByRole("region", { name: "绑定能力" });
-  await expect(capabilities).toHaveText(/仅文本回复/);
+  await expect(settings.getByText("绑定能力")).toHaveCount(0);
+  await settings.getByText("高级设置").click();
   await settings.getByLabel("配置版本").selectOption(bound.ref);
-  await expect(capabilities).toContainText(skill.description);
-  await expect(capabilities).toContainText(server.name);
-  await expect(capabilities).toContainText("ToolSearch");
-  await expect(capabilities.locator(".bound-tools").filter({ hasText: "lookup" })).toContainText(
-    "逐次确认",
-  );
-  await expect(capabilities.locator(".bound-tools").filter({ hasText: "list" })).toContainText(
-    "直接调用",
-  );
-  await expect(capabilities.locator("code")).toHaveText([`/${skill.name}`, ...server.tools]);
+  await expect(settings.getByText(skill.description)).toHaveCount(0);
   expect(await settings.evaluate((el) => el.clientWidth >= el.scrollWidth)).toBe(true);
   await settings.getByRole("button", { name: "应用" }).click();
-  await expect(page.locator(".agent-info")).toContainText("1 个技能 · 1 个 MCP 服务");
-  await expect(page.locator(".agent-info")).not.toContainText("仅文本回复");
+  await expect(page.locator(".agent-info")).toHaveCount(0);
   await page.getByRole("textbox", { name: "输入消息" }).fill(current.text);
   const submitted = page.waitForRequest("**/v1/runs");
   await page.getByRole("button", { name: "发送", exact: true }).click();
@@ -269,12 +262,11 @@ test("offers the default assistant's slash skills without switching roles", asyn
     return route.abort();
   });
   await page.goto("/");
-  await page.getByRole("button", { name: "高级设置", exact: true }).click();
-  const panel = page.getByRole("region", { name: "绑定能力" });
-  await expect(panel).toContainText("选中后可用 read_asset");
-  await expect(panel).toContainText("通过 Skill 加载");
-  await page.getByRole("button", { name: "取消", exact: true }).click();
+  await expect(page.locator(".agent-name")).toHaveText("通用助手");
+  await expect(page.getByRole("button", { name: "通用助手" })).toHaveCount(0);
   const input = page.getByRole("textbox", { name: "输入消息" });
+  await input.fill("/sample");
+  await expect(page.getByRole("button", { name: /sample-kit/ })).toBeVisible();
   await input.fill("/rev");
   await page.getByRole("button", { name: /review-guide/ }).click();
   await expect(input).toHaveValue("/review-guide ");
@@ -282,4 +274,29 @@ test("offers the default assistant's slash skills without switching roles", asyn
   await expect(page.getByRole("group", { name: "可用技能" })).toHaveCount(0);
   await input.fill("/other");
   await expect(page.getByText("当前会话没有匹配的技能")).toBeVisible();
+});
+
+test("explains six assistants without exposing technical settings on mobile", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 640 });
+  const target = { model: "default", ref: "a".repeat(64) };
+  const agents = Array.from({ length: 5 }, (_, i) => ({
+    model: "default",
+    ref: String(i).repeat(64),
+    agent: {
+      id: `agent-${i}`,
+      name: `助手 ${i}`,
+      description: `整理第 ${i} 类材料`,
+      tools: [],
+    },
+  }));
+  await page.route("**/v1/capabilities", (route) => route.fulfill({ json: { target, agents } }));
+  await page.goto("/");
+  await page.getByRole("button", { name: "通用助手" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("radio")).toHaveCount(6);
+  await expect(dialog.getByText("高级设置")).toHaveCount(0);
+  await dialog.getByText("整理第 4 类材料").click();
+  expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await dialog.getByRole("button", { name: "应用" }).click();
+  await expect(page.getByRole("button", { name: "助手 4" })).toBeVisible();
 });
