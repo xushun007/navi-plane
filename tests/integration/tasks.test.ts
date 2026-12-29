@@ -311,6 +311,49 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
           reason,
         );
       }
+      for (const [cap, reason] of [
+        [{ maxTokens: 100 }, "USAGE_UNKNOWN"],
+        [{ maxCost: { currency: "USD", amount: 10 } }, "COST_UNKNOWN"],
+      ] as const) {
+        const id = await create({ ...policy, ...cap, stageChecks: [{ stage: 1, ...autoAccept }] });
+        await tick();
+        const runId = (await store.getTask(actor, id))?.attempts[0].id;
+        if (!runId) throw Error("missing attempt");
+        const lease = await store.claim(runId);
+        if (!lease) throw Error("missing lease");
+        expect(
+          await store.dispatch(lease, [
+            {
+              runtimeId: randomUUID(),
+              active: 0,
+              capacity: 1,
+              target: null,
+              endpoint: "http://localhost",
+            },
+          ]),
+        ).toBeDefined();
+        await store.updateContext(lease, {
+          source: "new",
+          priorTurns: 0,
+          missingTurns: 0,
+          recoveredTurns: 0,
+          omittedTurns: 0,
+          truncatedAnswers: 0,
+          transcriptMissing: false,
+          modelProgress: { calls: 1, limitHits: 0, input: 1, output: 1, read: 4, write: 4 },
+        });
+        expect(await store.succeed(lease, null, measured, [{ name, content: "verified" }])).toBe(
+          true,
+        );
+        await tick();
+        await tick();
+        expect(await store.getTask(actor, id)).toMatchObject({
+          count: 1,
+          status: "BLOCKED",
+          dispatchError: reason,
+          budget: { tokens: 10, reason },
+        });
+      }
       const cumulative = await create({
         ...policy,
         maxCost: { currency: "USD", amount: 0.3 },

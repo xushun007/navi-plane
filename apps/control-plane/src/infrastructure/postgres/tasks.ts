@@ -36,12 +36,13 @@ const dependencies = sql`LEFT JOIN LATERAL (
 const budget = sql`(SELECT jsonb_build_object('tokens',tokens,'amount',amount,'reason',
  CASE WHEN t.spec ? 'maxTokens' AND missing THEN 'USAGE_UNKNOWN'
  WHEN tokens >= (t.spec->>'maxTokens')::numeric THEN 'TOKEN_LIMIT'
- WHEN t.spec ? 'maxCost' AND unpriced THEN 'COST_UNKNOWN'
+ WHEN t.spec ? 'maxCost' AND (missing OR unpriced) THEN 'COST_UNKNOWN'
  WHEN amount >= (t.spec#>>'{maxCost,amount}')::numeric THEN 'COST_LIMIT' END)
  FROM (SELECT
  coalesce(sum((usage->>'input')::numeric+(usage->>'output')::numeric+(usage->>'read')::numeric+(usage->>'write')::numeric),0) tokens,
  coalesce(sum((usage#>>'{cost,amount}')::numeric) FILTER(WHERE usage#>>'{cost,currency}'=t.spec#>>'{maxCost,currency}'),0) amount,
- bool_or(usage->>'input' IS NULL) missing,
+ bool_or(EXISTS (SELECT 1 FROM unnest(ARRAY['input','output','read','write']) AS field(k)
+   WHERE usage->>k IS NULL OR (usage->>k)::numeric < (x.context->'modelProgress'->>k)::numeric)) missing,
  bool_or(usage#>>'{cost,amount}' IS NULL OR usage#>>'{cost,currency}' IS DISTINCT FROM t.spec#>>'{maxCost,currency}') unpriced
  FROM (SELECT run_id FROM task_runs WHERE task_id=t.id UNION ALL SELECT run_id FROM task_advice WHERE task_id=t.id) a JOIN runs x ON x.id=a.run_id WHERE x.status<>'RUNNING'
  AND (x.dispatched OR x.status='SUCCEEDED' OR x.usage IS NOT NULL)) totals) AS budget`;

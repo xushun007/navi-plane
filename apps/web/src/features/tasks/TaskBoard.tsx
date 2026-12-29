@@ -716,8 +716,8 @@ export function TaskBoard({ sessions, target, select }: Props) {
                       {
                         TOKEN_LIMIT: "Token 已达阈值",
                         COST_LIMIT: "费用已达阈值",
-                        USAGE_UNKNOWN: "用量缺失",
-                        COST_UNKNOWN: "费用缺失或币种不符",
+                        USAGE_UNKNOWN: "用量缺失或统计不一致",
+                        COST_UNKNOWN: "费用缺失、币种不符或用量统计不一致",
                       }[item.budget.reason]
                     }
                     ，不再启动新一轮。
