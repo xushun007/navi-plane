@@ -1,20 +1,28 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
   type E2BConfig,
   parseSandbox,
   sandboxScope,
 } from "../apps/agent-server/src/sandbox/config.ts";
-import { createE2B, manageE2B } from "../apps/agent-server/src/sandbox/e2b.ts";
+import { checkE2B, createE2B, manageE2B } from "../apps/agent-server/src/sandbox/e2b.ts";
 import { SandboxFailure } from "../apps/agent-server/src/sandbox/failure.ts";
 import { prepareGit } from "../apps/agent-server/src/sandbox/git.ts";
 import { cloudSession, type Guest } from "../apps/agent-server/src/sandbox/session.ts";
 import { bashSession } from "../apps/agent-server/src/tools/bash/bash.ts";
 import { readWorkFile } from "../apps/agent-server/src/workspace/work-file.ts";
-import { prepareWorkspace } from "../apps/agent-server/src/workspace/workspace.ts";
+import { checkedEntry, prepareWorkspace } from "../apps/agent-server/src/workspace/workspace.ts";
+import {
+  checkpointBinding,
+  checkpointMatches,
+  claimCheckpoint,
+  isForeignCheckpoint,
+  proveTranscript,
+  publishCheckpoint,
+} from "./workspace-checkpoint.ts";
 import {
   claimHandoff,
   fingerprint,
@@ -24,16 +32,20 @@ import {
 } from "./workspace-handoff.ts";
 
 const args = process.argv.slice(2);
-const handoff = args[0] === "--handoff";
-const resume = args[0] === "--resume";
-const marker = resume ? args[1] : randomUUID();
+const checkpoint = ["--handoff-checkpoint", "--resume-checkpoint", "--reject-foreign"].includes(
+  args[0],
+);
+const rejectForeign = args[0] === "--reject-foreign";
+const handoff = args[0] === "--handoff" || args[0] === "--handoff-checkpoint";
+const resume = args[0] === "--resume" || args[0] === "--resume-checkpoint";
+const marker = resume || rejectForeign ? args[1] : randomUUID();
 const git = {
   repo: "https://github.com/octocat/Hello-World.git",
   branch: `verify/${marker}`,
   baseCommit: "7fd1a60b01f91b314f59955a4e4d4e80d8edf11d",
 };
 const actor = { tenantId: "workspace-check", ownerId: marker };
-const partial = process.argv.includes("--checkpoint-only");
+const partial = checkpoint || process.argv.includes("--checkpoint-only");
 const probeGit = process.argv.includes("--probe-git");
 class CheckFailure extends Error {}
 function check(value: unknown, message: string): asserts value {
@@ -57,10 +69,22 @@ async function verify(
   config: E2BConfig,
   store: typeof import("../apps/control-plane/src/storage.ts"),
 ) {
+  const { client } = await import("../apps/control-plane/src/infrastructure/postgres/database.ts");
+  const binding = checkpoint ? checkpointBinding(config, marker) : undefined;
+  if (rejectForeign) {
+    check(binding && (await checkE2B(config)) === "ready", "无法确认第二套凭据有效");
+    check(
+      await isForeignCheckpoint(client, marker, binding, hostname()),
+      "无法证明异凭据拒绝，请核对配置、主机与待领取记录",
+    );
+    console.log("同策略异凭据不能领取，未创建实例或读取工作目录");
+    return;
+  }
   const target = {
     model: "workspace-check",
-    ref:
-      handoff || resume
+    ref: binding
+      ? binding.ref
+      : handoff || resume
         ? handoffRef(config, marker, process.env.SANDBOX_STORAGE_ID)
         : fingerprint(marker),
     sandbox: true,
@@ -71,7 +95,6 @@ async function verify(
       storage: config.agenticFS ? ("agenticfs" as const) : undefined,
     },
   };
-  const { client } = await import("../apps/control-plane/src/infrastructure/postgres/database.ts");
   let previous: string | undefined;
 
   const workspace = resume
@@ -89,7 +112,31 @@ async function verify(
   }
   check(sessionId, "找不到已有会话");
   if (resume) {
-    previous = await claimHandoff(client, marker, target.ref, hostname(), sessionId);
+    if (binding) {
+      const saved = await store.getWorkspace(actor, sessionId);
+      check(
+        saved?.workspace?.id === workspace.id && !saved.running && saved.ref.workCheckpoint,
+        "原检查点或空闲工作区不可用",
+      );
+      check(
+        await checkpointMatches(sessionId, saved.ref.workCheckpoint, marker),
+        "共享目录缺失或检查点内容不符，未领取",
+      );
+      check((await checkE2B(config)) === "ready", "无法确认原凭据有效，未领取");
+      const proof = await claimCheckpoint(client, {
+        marker,
+        binding,
+        host: hostname(),
+        sessionId,
+        checkpoint: saved.ref.workCheckpoint,
+      });
+      check(proof, "检查点不匹配、主机相同或已领取");
+      previous = proof.instance;
+      await proveTranscript(sessionId, marker, proof.sdk).catch(() => {
+        throw new CheckFailure("已领取，SDK 原生历史恢复失败");
+      });
+      console.log("已核验共享检查点和 Claude SDK 原生续接请求（本机模拟上游）");
+    } else previous = await claimHandoff(client, marker, target.ref, hostname(), sessionId);
     check(previous, "交接记录缺失、已领取、主机相同或存储与环境不匹配");
   }
   console.log("验收 Workspace", workspace.id);
@@ -206,6 +253,19 @@ ${partial ? "" : verifyGit("/work", first, marker, git)}`;
   }
   if (handoff) {
     check(lastGuest, "缺少实例释放记录");
+    if (binding) {
+      const saved = await store.getWorkspace(actor, sessionId);
+      check(saved?.ref.workCheckpoint, "检查点未持久化");
+      const sdk = await proveTranscript(sessionId, marker);
+      await publishCheckpoint(
+        client,
+        { marker, binding, host: hostname(), sessionId, checkpoint: saved.ref.workCheckpoint },
+        lastGuest,
+        sdk,
+      );
+      console.log("请在另一台主机执行 pnpm workspace:check --resume-checkpoint", marker);
+      return;
+    }
     await publishHandoff(client, marker, target.ref, hostname(), lastGuest, sessionId);
     console.log("请在另一台主机执行 pnpm workspace:check --resume", marker);
     return;
@@ -224,7 +284,7 @@ ${partial ? "" : verifyGit("/work", first, marker, git)}`;
 async function main() {
   check(
     (handoff && args.length === 1) ||
-      (resume &&
+      ((resume || rejectForeign) &&
         args.length === 2 &&
         /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(marker)) ||
       (args.every((arg) => ["--checkpoint-only", "--probe-git"].includes(arg)) &&
@@ -242,7 +302,15 @@ async function main() {
     "Git 验收需要已获准的 github.com 出网策略",
   );
   process.env.DATABASE_URL = database;
-  const dir = await mkdtemp(join(tmpdir(), "navi-workspace-live-"));
+  const shared = process.env.NAVI_TEST_SHARED_DATA_DIR;
+  if (checkpoint && !rejectForeign) {
+    check(
+      shared && isAbsolute(shared) && (await checkedEntry(shared)).isDirectory(),
+      "请配置独立的共享测试目录 NAVI_TEST_SHARED_DATA_DIR",
+    );
+  }
+  const dir =
+    checkpoint && !rejectForeign ? shared : await mkdtemp(join(tmpdir(), "navi-workspace-live-"));
   process.env.NAVI_DATA_DIR = dir;
   try {
     const store = await import("../apps/control-plane/src/storage.ts");
@@ -252,7 +320,7 @@ async function main() {
       await store.closeStore();
     }
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    if (dir && (!checkpoint || rejectForeign)) await rm(dir, { recursive: true, force: true });
   }
 }
 main().catch((error) => {
