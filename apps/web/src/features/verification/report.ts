@@ -3,13 +3,15 @@ import type { Run, Step } from "@navi/protocol/public";
 // A Bash step captures one exit code. Never assign that code to an individual
 // command in a pipeline, a general script, or a command with a fallback.
 const checks = {
-  test: /^(?:(?:pnpm|yarn|npm|bun)(?: run)? test|(?:pnpm exec |npx )?vitest run|node --test|pytest|python3? -m pytest|go test \.\/\.\.\.|cargo test|make test)$/,
+  test: /^(?:(?:pnpm|yarn|npm|bun)(?: run)? test|(?:pnpm exec |npx )?vitest run|node --test|go test \.\/\.\.\.|cargo test|make test)$/,
   build:
     /^(?:(?:pnpm|yarn|bun)(?: run)? build|npm run build|(?:pnpm exec |npx )?vite build|go build \.\/\.\.\.|cargo build|make build)$/,
 };
 
 function checkKind(command: string) {
   const script = command.replace(/^cd (?:repo|\/work\/repo|\/mnt\/data\/repo) && /, "");
+  if (/^(?:python3? -m )?pytest(?: -q)?(?: (?:[\w-]+\/)*[\w][\w.-]*\.py)?$/.test(script))
+    return "test";
   if (checks.test.test(script)) return "test";
   if (checks.build.test(script)) return "build";
 }

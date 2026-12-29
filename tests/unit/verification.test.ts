@@ -40,6 +40,14 @@ it("keeps every attempt independent from run status and model output", () => {
   expect(report([bash("pnpm build")], "CANCELLED").attempts[0].outcome).toBe("passed");
 });
 
+it("recognizes quiet pytest runs against one explicit Python file", () => {
+  const result = report([
+    bash("python3 -m pytest -q test_clamp.py"),
+    bash("pytest tests/test_clamp.py", { status: "failed", exitCode: 1 }),
+  ]);
+  expect(result.attempts.map((a) => a.outcome)).toEqual(["passed", "failed"]);
+});
+
 it("never attributes a combined, hidden, or arbitrary command to a specific check", () => {
   const commands = [
     "echo pnpm test",
@@ -48,6 +56,10 @@ it("never attributes a combined, hidden, or arbitrary command to a specific chec
     "pytest\necho ok",
     "pnpm build && pnpm test",
     "[已隐藏可能包含凭据的内容]",
+    "pytest -q test_clamp.py || true",
+    "pytest -q --help",
+    "pytest -q $(echo test).py",
+    "pytest -q test.py;echo ok",
     "pytest … [已截断]",
     "npm test -- --help",
     "cd /work/repo; npm test",
