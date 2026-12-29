@@ -71,9 +71,9 @@ test("lists owned executions, reconciles a lost cancellation and opens a verifie
   await dialog.getByRole("button", { name: "刷新执行记录" }).click();
   await expect(dialog.getByText("排队中")).toBeVisible();
   await dialog.getByText("取消执行").click();
-  await expect(dialog.getByText("已取消")).toBeVisible();
+  await expect(dialog.getByRole("article").getByText("已取消")).toBeVisible();
   expect(cancellations).toBe(1);
-  await dialog.getByText("进行中").click();
+  await dialog.getByRole("button", { name: "进行中", exact: true }).click();
   await expect(dialog.getByText("暂无符合条件的执行记录")).toBeVisible();
   await dialog.getByText("已结束").click();
   await page.setViewportSize({ width: 375, height: 800 });
@@ -112,6 +112,9 @@ test("creates an independent task, rejects the first attempt and accepts the sec
   await button("保存任务").click();
   await expect(dialog.getByText("待执行 · 0 次执行")).toBeVisible();
   await dialog.getByLabel("本轮指令或取消原因").fill("开始检查");
+  await button("执行记录").click();
+  await button("业务任务").click();
+  await expect(dialog.getByLabel("本轮指令或取消原因")).toHaveValue("开始检查");
   await button("开始执行").click();
   await expect(dialog.getByText("待验收 · 1 次执行")).toBeVisible({ timeout: 18000 });
   await dialog.getByLabel("验收意见与证据").fill("请补充说明");
@@ -122,7 +125,7 @@ test("creates an independent task, rejects the first attempt and accepts the sec
   await expect(dialog.getByText("待验收 · 2 次执行")).toBeVisible({ timeout: 18000 });
   await page.reload();
   await page.getByRole("button", { name: "任务中心" }).click();
-  await dialog.getByRole("article").filter({ hasText: goal }).getByText("查看任务").click();
+  await dialog.getByRole("article").filter({ hasText: goal }).getByRole("button").click();
   await expect(dialog.getByText(/退回修改 · 请补充说明/)).toBeVisible();
   await dialog.getByLabel("验收意见与证据").fill("验收第二轮输出");
   await button("验收通过并交付").click();
@@ -194,6 +197,7 @@ test("builds a staged plan and gates admission on another business task", async 
   await expect(dialog.getByText("已报告费用 · 0 / 0.5 USD")).toBeVisible();
   await expect(button("开始执行")).toHaveCount(0);
   await button("前置 · 前置审批 · 等待交付").click();
+  await dialog.getByText("任务标识").click();
   await expect(dialog.getByText(`任务 ID · ${id}`)).toBeVisible();
 });
 
@@ -303,7 +307,11 @@ test("shows a skipped automatic check separately from manual acceptance", async 
   await page.goto("/");
   await page.getByRole("button", { name: "任务中心" }).click();
   const dialog = page.getByRole("dialog", { name: "任务中心" });
-  await dialog.getByText("查看任务").click();
+  await dialog.getByLabel("筛选任务状态").selectOption("REVIEW");
+  await expect(dialog.getByText("本页没有匹配的任务")).toBeVisible();
+  await dialog.getByText("清除筛选").click();
+  await dialog.getByLabel("搜索任务").fill("审核");
+  await dialog.getByRole("button", { name: /审核报告/ }).click();
   await expect(dialog.getByText(/自动验收已跳过 · 当时账号已停用/)).toBeVisible();
   await expect(dialog.getByText(/验收通过 · 已人工核对/)).toBeVisible();
   await expect(dialog.getByText(/自动验收未匹配/)).toHaveCount(0);

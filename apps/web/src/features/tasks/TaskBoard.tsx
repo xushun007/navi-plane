@@ -10,6 +10,7 @@ import {
   taskSpec,
   taskSummary,
 } from "@navi/protocol/public";
+import { ArrowLeft, ChevronRight, ListChecks, Plus, RefreshCw, Search } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../../shared/api/api";
 import { Button } from "../../shared/ui/Button";
@@ -23,7 +24,7 @@ const labels = {
   SCHEDULED: "等待调度",
   CHECKING: "核验交付物中",
   DRAFT: "待执行",
-  RUNNING: "执行中或排队中",
+  RUNNING: "进行中",
   REVIEW: "待验收",
   CHANGES: "已退回",
   BLOCKED: "待处理",
@@ -36,6 +37,12 @@ const fields = [
   ["deliverable", "预期交付物", 150],
   ["criteria", "验收标准", 200],
 ] as const;
+const examples = {
+  goal: "例如，核对本月订单与退款记录",
+  inputVersion: "例如，12 月订单表 v2",
+  deliverable: "例如，差异明细表和核对摘要",
+  criteria: "例如，每笔差异都标明订单号、金额和原因",
+};
 type Props = { sessions: Session[]; target: Target; select: (id: string) => void };
 
 function useMutation() {
@@ -139,7 +146,14 @@ function Create({ sessions, created }: { sessions: Session[]; created: (id: stri
       {fields.map(([name, title, max]) => (
         <label key={name}>
           {title}
-          <input required name={name} maxLength={max} pattern={".*\\S.*"} disabled={busy} />
+          <input
+            required
+            name={name}
+            placeholder={examples[name]}
+            maxLength={max}
+            pattern={".*\\S.*"}
+            disabled={busy}
+          />
         </label>
       ))}
       <label>
@@ -372,7 +386,7 @@ function Actions({
       {!sessionId && (
         <small>
           首次执行将创建新会话 · {target?.model ?? "本地模拟执行"}
-          。使用真实模型或云沙箱可能产生费用。
+          {target && "。使用模型或云沙箱可能产生费用。"}
         </small>
       )}
       {review && (
@@ -405,7 +419,13 @@ function Actions({
       <label>
         {review ? "验收意见与证据" : canRun ? "本轮指令或取消原因" : "取消原因"}
         <textarea
-          placeholder={!review && canRun ? planned : undefined}
+          placeholder={
+            review
+              ? "说明验收依据，或写下需要修改的内容"
+              : canRun
+                ? (planned ?? "说明这次要完成的工作")
+                : "填写取消原因"
+          }
           rows={2}
           maxLength={review ? 500 : 160}
           disabled={busy}
@@ -468,9 +488,18 @@ function Actions({
 
 export function TaskBoard({ sessions, target, select }: Props) {
   const [id, open] = useState("");
+  const [query, search] = useState("");
+  const [status, filter] = useState("");
   const [pages, move] = useState<string[]>([]);
   const cursor = pages.at(-1);
   const [page, show] = useState<ReturnType<typeof taskPage.parse>>();
+  const shown = page?.items.filter(
+    (task) =>
+      (!status || task.status === status) &&
+      [task.spec.goal, task.spec.deliverable].some((text) =>
+        text.toLowerCase().includes(query.trim().toLowerCase()),
+      ),
+  );
   const [item, set] = useState<TaskDetail>();
   const [error, fail] = useState(false);
   const [version, bump] = useState(0);
@@ -524,44 +553,85 @@ export function TaskBoard({ sessions, target, select }: Props) {
   }, [id, cursor, version]);
   return (
     <>
-      <div className="task-nav">
+      <div className="task-nav task-controls">
         {id ? (
           <Button variant="ghost" onClick={() => navigate("")}>
+            <ArrowLeft size={15} />
             返回任务列表
           </Button>
         ) : (
-          <Button
-            onClick={() => {
-              move([]);
-              navigate("new");
-            }}
-          >
-            新建任务
-          </Button>
+          <>
+            <label className="task-search">
+              <Search size={15} />
+              <input
+                type="search"
+                aria-label="搜索任务"
+                placeholder={pages.length || page?.more ? "搜索本页任务" : "搜索任务或交付物"}
+                value={query}
+                onChange={(e) => search(e.target.value)}
+              />
+            </label>
+            <select
+              aria-label="筛选任务状态"
+              value={status}
+              onChange={(e) => filter(e.target.value)}
+            >
+              <option value="">全部状态</option>
+              {Object.entries(labels).map(([key, label]) => (
+                <option key={key} value={key}>
+                  {label}
+                </option>
+              ))}
+            </select>
+            <Button
+              className="task-create"
+              onClick={() => {
+                search("");
+                filter("");
+                move([]);
+                navigate("new");
+              }}
+            >
+              <Plus size={16} />
+              新建任务
+            </Button>
+          </>
         )}
         {id !== "new" && (
-          <Button variant="outline" onClick={refresh}>
-            刷新任务
+          <Button variant="ghost" aria-label="刷新任务" title="刷新任务" onClick={refresh}>
+            <RefreshCw size={16} />
           </Button>
         )}
       </div>
       {error && <span role="alert">读取任务失败，当前内容可能已过期。</span>}
-      <div className="task-list">
+      {!id && (pages.length > 0 || page?.more) && (
+        <small>第 {pages.length + 1} 页 · 搜索和筛选仅限本页</small>
+      )}
+      <div className="task-list" key={id || cursor || "list"}>
         {id === "new" ? (
           <Create sessions={sessions} created={navigate} />
         ) : id ? (
           item && (
             <>
               <article>
-                <strong>
+                <h3 className="task-goal">{item.spec.goal}</h3>
+                <strong className="task-state" data-state={item.status}>
                   {labels[item.status]} · {item.count} 次执行
                 </strong>
-                {fields.map(([name, title]) => (
-                  <div key={name}>
+                {fields.slice(1).map(([name, title]) => (
+                  <div className="task-spec" key={name}>
                     <small>{title}</small> <span>{item.spec[name]}</span>
                   </div>
                 ))}
-                <small>任务 ID · {item.id}</small>
+                <details className="task-ids">
+                  <summary>任务标识</summary>
+                  <small>任务 ID · {item.id}</small>
+                  {item.workspaceId && (
+                    <div>
+                      <small>工作区 {item.workspaceId}</small>
+                    </div>
+                  )}
+                </details>
                 {item.prerequisites.map((p) => (
                   <div key={p.id}>
                     <Button variant="ghost" onClick={() => navigate(p.id)}>
@@ -630,7 +700,7 @@ export function TaskBoard({ sessions, target, select }: Props) {
                     <p role="alert">调度已停止 · {item.dispatchError}，请处理后手动执行。</p>
                   )
                 )}
-                {item.workspaceId && <small>工作区 {item.workspaceId}</small>}
+
                 {item.sessionId && (
                   <Button variant="ghost" onClick={() => select(item.sessionId as string)}>
                     打开会话
@@ -661,7 +731,10 @@ export function TaskBoard({ sessions, target, select }: Props) {
                     <p role="alert">自动验收未匹配，请人工核对交付物。</p>
                   )}
                   <div>{attempt.instruction}</div>
-                  <small>{attempt.id}</small>
+                  <details className="task-ids">
+                    <summary>执行标识</summary>
+                    <small>{attempt.id}</small>
+                  </details>
                   {index === 0 && attempt.status !== "RUNNING" ? (
                     <Evidence key={attempt.status} id={attempt.id} />
                   ) : (
@@ -683,18 +756,44 @@ export function TaskBoard({ sessions, target, select }: Props) {
         ) : (
           page && (
             <>
-              {!page.items.length && <p>还没有业务任务。普通对话可在「执行记录」中查看。</p>}
-              {page.items.map((task) => (
-                <article key={task.id}>
-                  <div className="task-nav">
-                    <strong>{labels[task.status]}</strong>
+              {!shown?.length && (
+                <div className="task-empty">
+                  <ListChecks size={28} />
+                  {query || status ? (
+                    <>
+                      <strong>本页没有匹配的任务</strong>
+                      <Button
+                        variant="outline"
+                        onClick={() => {
+                          search("");
+                          filter("");
+                        }}
+                      >
+                        清除筛选
+                      </Button>
+                    </>
+                  ) : (
+                    <>
+                      <strong>还没有业务任务</strong>
+                      <span>新建任务来跟踪目标、交付物和验收进度。</span>
+                    </>
+                  )}
+                </div>
+              )}
+              {shown?.map((task) => (
+                <article className="task-row" key={task.id}>
+                  <button type="button" title={task.spec.goal} onClick={() => navigate(task.id)}>
+                    <span className="task-name">
+                      <strong>{task.spec.goal}</strong>
+                      <small>{task.spec.deliverable}</small>
+                    </span>
+                    <span className="task-state" data-state={task.status}>
+                      {labels[task.status]}
+                    </span>
                     <small>{task.count} 次执行</small>
-                  </div>
-                  <p className="task-prompt">{task.spec.goal}</p>
-                  <div>{task.spec.deliverable}</div>
-                  <Button variant="outline" onClick={() => navigate(task.id)}>
-                    查看任务
-                  </Button>
+
+                    <ChevronRight size={16} aria-hidden />
+                  </button>
                 </article>
               ))}
               <div className="task-nav">

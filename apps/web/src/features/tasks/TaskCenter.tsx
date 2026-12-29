@@ -226,7 +226,7 @@ export function TaskCenter({
           <X size={18} />
         </Button>
       </div>
-      <div className="task-buttons">
+      <div className="center-tabs">
         <Button variant="ghost" aria-pressed={!runs} onClick={() => setRuns(false)}>
           业务任务
         </Button>
@@ -234,7 +234,7 @@ export function TaskCenter({
           执行记录
         </Button>
       </div>
-      {!runs ? (
+      <div className="task-pane" hidden={runs}>
         <TaskBoard
           sessions={sessions}
           target={target}
@@ -243,7 +243,8 @@ export function TaskCenter({
             select(id);
           }}
         />
-      ) : (
+      </div>
+      {runs && (
         <>
           <div className="task-buttons">
             {(["all", "active", "history"] as const).map((key) => (
