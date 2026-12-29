@@ -10,7 +10,7 @@ import {
 import { useState } from "react";
 import { CopyText } from "../../shared/ui/CopyText";
 import { Elapsed } from "./RunProgress";
-import { toolTitle } from "./runActivity";
+import { toolLabels, toolTitle } from "./runActivity";
 import "./execution.css";
 
 const failures = {
@@ -63,6 +63,72 @@ function label(step: Step, status: Run["status"], disconnected: boolean) {
   return step.characters != null ? `${step.characters.toLocaleString()} 字符` : null;
 }
 
+function ToolBlock({
+  title,
+  text,
+  command = false,
+  error = false,
+}: {
+  title: string;
+  text: string;
+  command?: boolean;
+  error?: boolean;
+}) {
+  const copyable = !text.includes("[已隐藏") && !(command && text.endsWith("[已截断]"));
+  return (
+    <div className="tool-block" data-error={error || undefined}>
+      <div className="tool-heading">
+        {title}
+        {copyable && <CopyText compact text={text} label={command ? "复制命令" : `复制${title}`} />}
+      </div>
+      <pre title={title} className={command ? "tool-command" : undefined}>
+        {text}
+      </pre>
+    </div>
+  );
+}
+
+function ToolDetails({
+  step,
+  state,
+  active,
+}: {
+  step: Step;
+  state: string | null;
+  active: boolean;
+}) {
+  const bash = step.tool === "bash";
+  const fields = step.approval?.fields;
+  const result = state ?? "成功";
+  return (
+    <div className="tool-panel">
+      {bash && step.command && <ToolBlock title="Shell" text={step.command} command />}
+      {!bash && step.name && <ToolBlock title={toolLabels[step.tool]} text={step.name} />}
+      {!!fields?.length && <ToolBlock title="参数名" text={fields.join(", ")} />}
+      {step.stdout && <ToolBlock title="标准输出" text={step.stdout} />}
+      {step.stderr && <ToolBlock title="标准错误" text={step.stderr} error />}
+      {bash && !step.stdout && !step.stderr && (
+        <div className="tool-empty">
+          {active
+            ? step.phase === "preparing"
+              ? "正在准备命令…"
+              : "等待命令结束…"
+            : step.exitCode != null
+              ? "无输出"
+              : "未记录输出"}
+        </div>
+      )}
+      {(!bash || step.exitCode != null || step.status !== "running") && (
+        <div className="tool-result">
+          {step.exitCode != null && <span>退出码 {step.exitCode}</span>}
+          {step.status === "success" && !state && <Check size={14} aria-hidden />}
+          {result}
+        </div>
+      )}
+    </div>
+  );
+}
+
 const changeLabels = { created: "新增", modified: "修改", deleted: "删除" };
 
 function Entry({
@@ -74,6 +140,7 @@ function Entry({
   status: Run["status"];
   disconnected: boolean;
 }) {
+  const [expanded, setExpanded] = useState(false);
   const active = step.status === "running" && status === "RUNNING" && !disconnected;
   const failed = step.status === "failed";
   const bash = step.tool === "bash";
@@ -98,7 +165,10 @@ function Entry({
   const Title = bash ? "code" : "span";
   return (
     <li data-state={active ? "active" : step.status}>
-      <details className={bash ? "bash-step" : undefined}>
+      <details
+        className={bash ? "bash-step" : undefined}
+        onToggle={(event) => setExpanded(event.currentTarget.open)}
+      >
         <summary>
           <Icon size={15} className={active ? "spin" : undefined} aria-hidden />
           {bash && step.command && step.status === "success" && (
@@ -106,8 +176,10 @@ function Entry({
           )}
           <Title className="step-title">{name}</Title>
           <span className="step-meta">
-            {step.exitCode != null && step.exitCode !== 0 && <span>退出码 {step.exitCode}</span>}
-            {state && <span>{state}</span>}
+            {!expanded && step.exitCode != null && step.exitCode !== 0 && (
+              <span>退出码 {step.exitCode}</span>
+            )}
+            {state && (!expanded || (bash && step.status === "running")) && <span>{state}</span>}
             {step.started != null &&
               (active ? (
                 <Elapsed compact started={step.started} />
@@ -120,25 +192,8 @@ function Entry({
           </span>
           <ChevronRight size={14} aria-hidden />
         </summary>
-        {step.exitCode === 0 && <div className="step-note">退出码 0</div>}
         {step.planItem && <div className="step-note">计划 · {step.planItem}</div>}
-        {bash && (
-          <>
-            {step.command &&
-              !step.command.includes("[已隐藏") &&
-              !step.command.endsWith("[已截断]") && (
-                <CopyText text={step.command} label="复制命令" />
-              )}
-            {step.stdout && <pre title="标准输出">{step.stdout}</pre>}
-            {step.stderr && <pre title="标准错误">{step.stderr}</pre>}
-            {!step.stdout && !step.stderr && (
-              <div className="step-note">
-                {active ? "等待命令结束…" : step.exitCode != null ? "无输出" : "未记录输出"}
-              </div>
-            )}
-          </>
-        )}
-        {!bash && failed && step.stderr && <div className="step-note">{step.stderr}</div>}
+        {expanded && <ToolDetails step={step} state={state} active={active} />}
         {!!step.changes?.length && (
           <section className="step-changes" aria-label="沙箱文件变化">
             {step.changes.map((change) => (

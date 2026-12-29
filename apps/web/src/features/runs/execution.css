@@ -73,32 +73,101 @@
 }
 .steps code {
   font-size: 12px;
-  white-space: pre-wrap;
   min-width: 0;
 }
 .step-title {
   min-width: 0;
-  white-space: pre-wrap;
-}
-.steps details:not([open]) .step-title {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .step-note,
-.step-changes,
-.bash-step pre {
+.step-changes {
   margin: 0 0 5px 23px;
   font-size: 12px;
 }
-.bash-step pre {
-  white-space: pre-wrap;
-  max-height: 220px;
-  overflow: auto;
-  color: #33363b;
+.tool-panel {
+  margin: 4px 6px 10px;
+  border: 1px solid #dedee1;
   background: #f6f6f7;
-  padding: 9px 12px;
-  border-radius: 8px;
+  border-radius: 10px;
+  color: #343538;
+  font-size: 12px;
+}
+.tool-block {
+  padding: 6px 12px 10px;
+}
+.tool-block + .tool-block {
+  border-top: 1px solid #e4e4e7;
+}
+.tool-heading,
+.tool-result {
+  display: flex;
+  align-items: center;
+  color: #686b72;
+}
+.tool-heading {
+  justify-content: space-between;
+  min-height: 28px;
+  font-weight: 500;
+  margin-bottom: 2px;
+}
+.tool-heading button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 28px;
+  height: 28px;
+  border: none;
+  background: transparent;
+  border-radius: 6px;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  transition: opacity 120ms;
+}
+@media (hover: hover) and (pointer: fine) {
+  .tool-block:not(:hover) button:not(:focus-visible) {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+.tool-heading button:is(:hover, :focus-visible) {
+  background: #e6e6e9;
+  color: #252629;
+}
+.tool-block pre {
+  margin: 0;
+  font:
+    13px / 1.6 ui-monospace,
+    SFMono-Regular,
+    Consolas,
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 2;
+  max-height: min(32dvh, 280px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.tool-command::before {
+  content: "$ ";
+  color: #83858a;
+}
+.tool-empty {
+  padding: 6px 12px;
+  color: #686b72;
+}
+.tool-result {
+  justify-content: flex-end;
+  gap: 4px;
+  padding: 0 12px 8px;
+  font-variant-numeric: tabular-nums;
+}
+.tool-result span {
+  margin-right: auto;
 }
 .step-changes {
   display: flex;
@@ -113,22 +182,14 @@
 .step-changes [data-change="created"] {
   color: #126c55;
 }
-.bash-step > button {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 12px;
-  color: #44669e;
-  margin: 0 0 5px 23px;
-  padding: 3px 0;
-}
 .message-actions small {
   flex-wrap: wrap;
 }
-.steps li[data-state="failed"] svg:first-child,
+.steps li[data-state="failed"] summary > svg:first-child,
+.steps li[data-state="failed"] .tool-result,
 .steps li[data-state="failed"] .step-meta,
 .steps > summary span,
-.bash-step pre[title="标准错误"],
+.tool-block[data-error] pre,
 .step-changes [data-change="deleted"] {
   color: #ac3725;
 }

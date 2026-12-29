@@ -261,14 +261,96 @@ test("shows Bash commands, output and exit status after reload", async ({ page }
   await page.getByText("git status").click();
   await expect(page.getByText("git: command not found")).toBeVisible();
   await page.getByText("pwd", { exact: true }).click();
-  await page
-    .locator(".bash-step")
-    .filter({ hasText: "pwd" })
-    .getByRole("button", { name: "复制命令" })
-    .click();
+  const shell = page.locator(".bash-step").filter({ hasText: "pwd" });
+  const copy = shell.getByRole("button", { name: "复制命令" });
+  await page.mouse.move(0, 0);
+  await expect(copy).toHaveCSS("opacity", "0");
+  await shell.locator(".tool-command").hover();
+  await expect(copy).toHaveCSS("opacity", "1");
+  await copy.click();
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("pwd");
   await expect(page.getByText("/work", { exact: true })).toBeVisible();
   await expect(page.getByText(/已达到本轮模型调用/)).toBeVisible();
+});
+
+test("scrolls long tool previews and copies the original streams separately", async ({ page }) => {
+  const sessionId = crypto.randomUUID();
+  const command = `printf 'hello'\n${"echo test ".repeat(20)}`;
+  const stdout = Array.from({ length: 80 }, (_, i) => `row ${i}    result`).join("\n");
+  const stderr = "warning: example";
+  const result = {
+    id: crypto.randomUUID(),
+    sessionId,
+    started: 1,
+    finished: 2,
+    status: "SUCCEEDED",
+    sequence: 3,
+    text: "检查输出",
+    answer: "检查完成",
+    steps: [
+      {
+        id: crypto.randomUUID(),
+        tool: "bash",
+        status: "success",
+        exitCode: 0,
+        command,
+        stdout,
+        stderr,
+      },
+      ...["[已隐藏可能包含凭据的内容]", "echo … [已截断]"].map((command) => ({
+        id: crypto.randomUUID(),
+        tool: "bash",
+        status: "success",
+        command,
+        exitCode: 0,
+      })),
+    ],
+  };
+  await page.route("**/v1/sessions", (route) =>
+    route.fulfill({ json: [{ id: sessionId, title: "输出", target: null }] }),
+  );
+  await page.route(`**/v1/sessions/${sessionId}/runs`, (route) =>
+    route.fulfill({ json: [result] }),
+  );
+  await page.goto(`/#${sessionId}`);
+  const steps = page.locator(".bash-step");
+  const first = steps.first();
+  const summary = first.locator("summary");
+  await summary.click();
+  await expect(first.locator(".tool-command")).toHaveText(command);
+  await page.mouse.move(0, 0);
+  await summary.focus();
+  await page.keyboard.press("Tab");
+  const copy = first.getByRole("button", { name: "复制命令" });
+  await expect(copy).toBeFocused();
+  await expect(copy).toHaveCSS("opacity", "1");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(command);
+  for (const [label, text] of [
+    ["标准输出", stdout],
+    ["标准错误", stderr],
+  ]) {
+    const stream = first.locator(`pre[title="${label}"]`);
+    await stream.hover();
+    await first.getByRole("button", { name: `复制${label}` }).click();
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(text);
+  }
+  await page.setViewportSize({ width: 360, height: 740 });
+  expect(await summary.evaluate((el) => el.clientHeight <= 36)).toBe(true);
+  expect(await first.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  expect(
+    await first.locator('pre[title="标准输出"]').evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+      return el.scrollTop > 0;
+    }),
+  ).toBe(true);
+  await summary.click();
+  for (const i of [1, 2]) {
+    const step = steps.nth(i);
+    await step.locator("summary").click();
+    await expect(step.getByText("无输出")).toBeVisible();
+    await expect(step.getByRole("button", { name: "复制命令" })).toHaveCount(0);
+  }
 });
 
 test("reports staged saves separately from publication and preserves recovery guidance", async ({

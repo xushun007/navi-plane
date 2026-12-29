@@ -1,7 +1,15 @@
 import { Check, Copy } from "lucide-react";
 import { useEffect, useState } from "react";
 
-export function CopyText({ text, label }: { text: string; label: string }) {
+export function CopyText({
+  text,
+  label,
+  compact = false,
+}: {
+  text: string;
+  label: string;
+  compact?: boolean;
+}) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
   useEffect(() => {
     if (state === "idle") return;
@@ -16,10 +24,17 @@ export function CopyText({ text, label }: { text: string; label: string }) {
       setState("failed");
     }
   }
+  const feedback = state === "failed" ? "复制失败" : state === "copied" ? "已复制" : "";
   return (
-    <button type="button" onClick={copy}>
+    <button
+      type="button"
+      onClick={copy}
+      title={compact ? label : undefined}
+      aria-label={compact ? feedback || label : undefined}
+      aria-live="polite"
+    >
       {state === "copied" ? <Check size={14} /> : <Copy size={14} />}
-      {state === "failed" ? "复制失败" : state === "copied" ? "已复制" : label}
+      {feedback || (!compact && label)}
     </button>
   );
 }
