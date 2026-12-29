@@ -32,6 +32,10 @@
 
 本轮在隔离 PostgreSQL 上通过[任务生命周期](../tests/integration/tasks.test.ts)与[智能体指派](../tests/integration/agents.test.ts)回归，[消息组装](../tests/unit/task-message.test.ts)单测通过。指派测试使用真实 SDK 与模拟模型上游。本轮未执行上述真实模型验收。
 
+### 2026-12-29 · 后续验证
+
+真实模型 API 验收确认首轮指令没有新增信息，第二轮重复输入了退回意见。仅调整[任务表单](../apps/web/src/features/tasks/TaskBoard.tsx)，沿用现有执行协议。随后用 Chromium 和真实模型复验，首轮留空直接开始，退回后原样复用意见，手动启动第二轮。下载两轮 summary.json 并复算，净额从 255 元变为 232 元，最终交付第二轮。[浏览器回归](../tests/e2e/tasks.spec.ts)另覆盖编辑、清空和超长指令。输入版本与其他能力维持现状。
+
 ## ARCH-019
 
 ### 2026-12-29 · Task 核心与模型故障处理 · `cb88071`

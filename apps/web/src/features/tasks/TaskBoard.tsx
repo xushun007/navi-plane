@@ -377,7 +377,7 @@ function Actions({
   const { busy, error, send } = useMutation();
   const [pendingRevision, setPendingRevision] = useState<number>();
   const assigning = pendingRevision === item.revision;
-  const [note, write] = useState("");
+  const [draft, write] = useState<string>();
   const [resume, setResume] = useState(false);
   const [stopping, stop] = useState(false);
   const [unknown, warn] = useState(false);
@@ -398,6 +398,15 @@ function Actions({
     !exhausted &&
     !item.budget.reason &&
     item.prerequisites.every((p) => p.state === "delivered");
+  const feedback = canRun && status === "CHANGES" ? current?.note : null;
+  const note = draft ?? feedback ?? "";
+  const first = status === "DRAFT" && item.count === 0;
+  const fallback =
+    recoverable || status === "CHANGES"
+      ? undefined
+      : (planned ?? (first ? "按任务说明执行。" : undefined));
+  const instruction = note.trim() || fallback || "";
+  const tooLong = canRun && !review && note.trim().length > 160;
   if (status === "CHECKING") return null;
   if (status === "DELIVERED" || status === "CANCELLED") return null;
   if (status === "RUNNING" || status === "ADVISING")
@@ -511,17 +520,24 @@ function Actions({
               : canRun
                 ? recoverable
                   ? "起草恢复指令，或填写新的执行指令"
-                  : (planned ?? "说明这次要完成的工作")
+                  : fallback
+                    ? `留空时执行「${fallback}」`
+                    : "说明这次要完成的工作"
                 : "填写取消原因"
           }
           rows={2}
-          maxLength={review ? 500 : 160}
+          maxLength={review || feedback ? 500 : 160}
           disabled={busy}
           value={note}
           onChange={(e) => write(e.target.value)}
         />
       </label>
       {error && <span role="alert">{error}</span>}
+      {tooLong ? (
+        <small role="alert">本轮指令最多 160 字，请精简后再执行。原意见保留在历史中。</small>
+      ) : feedback && draft === undefined ? (
+        <small>已填入退回意见，可编辑后再次执行。</small>
+      ) : null}
       <div className="task-buttons">
         {review ? (
           <>
@@ -543,13 +559,13 @@ function Actions({
           <>
             {canRun && (
               <Button
-                disabled={busy || assigning || (!note.trim() && (recoverable || !planned))}
+                disabled={busy || assigning || !instruction || tooLong}
                 onClick={() =>
                   void act({
                     action: "run",
                     revision,
                     continueFrom: resume ? current.id : undefined,
-                    instruction: note.trim() || planned || "",
+                    instruction,
                     ref: sessionId || item.executor ? null : (target?.ref ?? null),
                   })
                 }
@@ -566,7 +582,7 @@ function Actions({
             {!resume && (
               <Button
                 variant="outline"
-                disabled={busy || !note.trim()}
+                disabled={busy || !draft?.trim()}
                 onClick={() => void act({ action: "cancel", revision, note })}
               >
                 取消业务任务
