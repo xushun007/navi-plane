@@ -144,3 +144,34 @@
 每次准入都核对来源、长度和摘要。文件不可用时手动执行返回 409 `INVALID_TASK_INPUT`，定时执行转为阻塞，不创建 Run 或扣减执行次数。相同请求键重放已成功的提交仍返回原回执。执行器取输入时再次核对副本。新版本应新建任务。
 
 例如把某次提交的变更清单保存为 review.txt 并绑定其摘要。该校验保证输入文件字节一致，无法证明 Git HEAD、未提交改动或清单内容与远端 PR 一致。
+
+## 结构化交付
+
+上层应用在创建 Task 时可选传入 `resultSchema`。例如以下任务要求报告评审结论和问题行号。
+
+```json
+{
+  "goal": "检查变更清单",
+  "inputVersion": "v1",
+  "deliverable": "评审结果",
+  "criteria": "逐条引用行号",
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "verdict": {"type": "string", "enum": ["pass", "revise"]},
+      "findings": {"type": "array", "items": {
+        "type": "object",
+        "properties": {"line": {"type": "integer"}, "note": {"type": "string"}},
+        "required": ["line", "note"],
+        "additionalProperties": false
+      }}
+    },
+    "required": ["verdict", "findings"],
+    "additionalProperties": false
+  }
+}
+```
+
+沿用 Zod 的 JSON Schema 转换，只接受上例这类封闭对象。字段可用 string、number、integer、boolean 或一层数组。数组元素允许基本类型或只含基本字段的对象。每个对象都须指定 properties、非空 required 和 additionalProperties 为 false。不支持外部引用、正则或脚本。为保留指令和恢复提示，压缩后的 Schema 与目标、输入版本、交付物、验收标准共计最多 700 个 UTF-16 单元。与最终文件自动验收互斥。
+
+最终阶段提示包含完整格式。任务详情的 `result` 对应最近一次成功完成的最终轮次（出现新轮次时清空），含 runId、status 以及 valid 时的 value 或 invalid 时的 reason。回复须为纯 JSON 对象，最大 64 KiB。过大、语法错误或字段不匹配时，验收返回 409 INVALID_TASK_RESULT，可退回修改。读取已交付数据时应同时核对 DELIVERED、已验收轮次 ID 和 result.runId。格式通过仍需验收，业务结论由上层应用自行判断。

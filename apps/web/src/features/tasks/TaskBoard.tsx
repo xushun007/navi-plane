@@ -68,6 +68,10 @@ function useMutation() {
       });
       if (response.status === 409) {
         const code = (await response.json()).code;
+        if (code === "INVALID_TASK_RESULT") {
+          fail("本轮结果未通过格式校验，请退回修改。");
+          return;
+        }
         if (code === "INVALID_TASK_INPUT") {
           fail("输入文件不可用或版本不匹配，未启动执行。请核对原文件和 SHA-256。");
           return;
@@ -556,7 +560,7 @@ function Actions({
         {review ? (
           <>
             <Button
-              disabled={busy || !note.trim()}
+              disabled={busy || !note.trim() || item.result?.status === "invalid"}
               onClick={() => void act({ action: "accept", revision, runId: current.id, note })}
             >
               {nextStage ? "通过并启动下一阶段" : "验收通过并交付"}
@@ -824,6 +828,27 @@ export function TaskBoard({ sessions, target, select }: Props) {
                     }
                     ，不再启动新一轮。
                   </p>
+                )}
+                {item.result?.status === "invalid" && (
+                  <p role="alert">
+                    本轮结果格式不符 ·{" "}
+                    {
+                      {
+                        TOO_LARGE: "回复超过 64 KiB",
+                        INVALID_JSON: "回复不是有效的 JSON",
+                        SCHEMA_MISMATCH: "字段或类型与约定不符",
+                      }[item.result.reason]
+                    }
+                    {item.status === "REVIEW" && "，请退回修改。"}
+                  </p>
+                )}
+                {item.result?.status === "valid" && (
+                  <details>
+                    <summary>结构化结果 · 格式已通过</summary>
+                    <pre style={{ maxHeight: 240, overflow: "auto" }}>
+                      {JSON.stringify(item.result.value, null, 2)}
+                    </pre>
+                  </details>
                 )}
                 {item.spec.inputArtifact && <div>已绑定文件 · 每轮执行前核对 SHA-256</div>}
                 {item.spec.stageChecks?.map((c) => (

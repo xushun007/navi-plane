@@ -1,3 +1,7 @@
+import { resultSchema, taskResult } from "./task-result.ts";
+
+export * from "./task-result.ts";
+
 import { count, timing } from "./common.ts";
 import {
   artifact,
@@ -542,6 +546,7 @@ export const taskSpec = z
     assigneeRef: modelTarget.shape.ref.optional(),
     parentId: z.uuid().toLowerCase().optional(),
     inputVersion: taskText(120),
+    resultSchema: resultSchema.optional(),
     inputArtifact: z
       .strictObject({ sessionId: z.uuid().toLowerCase(), fileId: z.uuid().toLowerCase() })
       .optional(),
@@ -575,6 +580,18 @@ export const taskSpec = z
       !s.stageChecks ||
       (s.stageChecks.every((c) => c.stage < (s.stages?.length ?? 1)) &&
         new Set(s.stageChecks.map((c) => c.stage)).size === s.stageChecks.length),
+  )
+  // Reserve space in the 1000-character prompt for the full instruction and stage guidance.
+  .refine(
+    (s) =>
+      !s.resultSchema ||
+      (!s.autoAccept &&
+        s.goal.length +
+          s.inputVersion.length +
+          s.deliverable.length +
+          s.criteria.length +
+          JSON.stringify(s.resultSchema).length <=
+          700),
   )
   .refine((s) => !s.inputArtifact || /^[a-f0-9]{64}$/.test(s.inputVersion))
   .refine((s) => !s.maxCorrections || Boolean(s.stageChecks || s.autoAccept))
@@ -682,6 +699,7 @@ export const taskPage = z.object({ items: taskSummary.array(), more: z.boolean()
 const taskOutput = fileInfo.extend({ kind: z.literal("output") });
 const taskLink = z.object({ id: z.uuid(), goal: z.string() });
 export const taskDetail = taskSummary.extend({
+  result: taskResult.optional(),
   parent: taskLink.nullish(),
   children: taskLink
     .extend({ state: z.enum(["open", "delivered", "cancelled"]) })

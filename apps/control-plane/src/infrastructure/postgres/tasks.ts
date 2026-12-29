@@ -11,6 +11,7 @@ import {
   type Upload,
 } from "@navi/protocol/public";
 import { sql } from "drizzle-orm";
+import { checkResult } from "../../domain/task-result.ts";
 import { taskInput } from "./artifact-queries.ts";
 import { db, type Transaction } from "./database.ts";
 import { ownedBy, visible } from "./guards.ts";
@@ -78,6 +79,8 @@ export async function tasks(actor: Identity, before?: string) {
 
 async function detail(actor: Identity, id: string, tx: Transaction | typeof db) {
   const [row] = await tx.execute(sql`SELECT ${projection},${budget},
+ CASE WHEN t.spec ? 'resultSchema' AND r.status='SUCCEEDED' AND r."sessionId"=t.session_id
+ AND octet_length(r.answer)<=65536 THEN r.answer END AS result_answer,
  (SELECT jsonb_build_object('id',p.id,'goal',p.spec->>'goal') FROM tasks p
  WHERE p.id=t.parent_id AND p.tenant_id=t.tenant_id AND p.owner_id=t.owner_id) AS parent,
  (SELECT coalesce(jsonb_agg(jsonb_build_object('id',c.id,'goal',c.spec->>'goal','state',
@@ -103,7 +106,21 @@ async function detail(actor: Identity, id: string, tx: Transaction | typeof db) 
  ORDER BY a.ordinal DESC),'[]'::jsonb)
  FROM task_runs a JOIN runs x ON x.id=a.run_id AND x."sessionId"=t.session_id
  WHERE a.task_id=t.id) AS attempts ${source} WHERE t.id=${id} AND ${ownedBy(actor, "t")}`);
-  return row ? taskDetail.parse(row) : undefined;
+  if (!row) return;
+  const task = taskDetail.parse(row);
+  const latest = task.attempts[0];
+  if (
+    task.spec.resultSchema &&
+    latest?.status === "SUCCEEDED" &&
+    latest.stage === (task.spec.stages?.length ?? 1)
+  ) {
+    task.result = checkResult(
+      latest.id,
+      task.spec.resultSchema,
+      typeof row.result_answer === "string" ? row.result_answer : null,
+    );
+  }
+  return task;
 }
 export const getTask = (actor: Identity, id: string) => detail(actor, id, db);
 
@@ -326,6 +343,13 @@ async function applyTask(
     );
   } else if (input.action !== "cancel") {
     if (task.status !== "REVIEW" || task.attempts[0]?.id !== input.runId) return "STALE_DELIVERY";
+    if (
+      input.action === "accept" &&
+      final &&
+      task.spec.resultSchema &&
+      (task.result?.status !== "valid" || task.result.runId !== input.runId)
+    )
+      return "INVALID_TASK_RESULT";
     if (input.action === "accept" && !final) {
       stage++;
       advance = true;
