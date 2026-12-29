@@ -76,6 +76,7 @@ type Submission = {
   key: string;
   files: SessionInput[];
   continueFrom?: string;
+  correctionOf?: string;
   artifact?: ArtifactRef;
   origin?: Run["origin"];
 };
@@ -83,7 +84,7 @@ export async function admit(
   tx: Transaction,
   actor: Principal,
   destination: string | Target,
-  { text, key, files, continueFrom, artifact, origin }: Submission,
+  { text, key, files, continueFrom, correctionOf, artifact, origin }: Submission,
 ) {
   let id: string;
   let managingSandbox = false;
@@ -151,11 +152,14 @@ export async function admit(
   }
   // The session lock serializes new prompts. A replay above must still return
   // its original receipt even though the accepted continuation is now newer.
-  if (continueFrom) {
+  if (continueFrom || correctionOf) {
     const [last] = await tx.execute(
       sql`SELECT id,status FROM runs WHERE "sessionId"=${id} ORDER BY started DESC,id DESC LIMIT 1`,
     );
-    if (last?.id !== continueFrom || last.status !== "INTERRUPTED")
+    if (
+      last?.id !== (correctionOf ?? continueFrom) ||
+      last?.status !== (correctionOf ? "SUCCEEDED" : "INTERRUPTED")
+    )
       return "STALE_CONTINUATION" as const;
   }
   if (artifact?.projectVersion) {

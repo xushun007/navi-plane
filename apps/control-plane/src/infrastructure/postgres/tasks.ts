@@ -85,7 +85,7 @@ async function detail(actor: Identity, id: string, tx: Transaction | typeof db) 
  'outputs',CASE WHEN x.status='SUCCEEDED' THEN jsonb_path_query_array(x.files,'$[*] ? (@.kind == "output")') ELSE '[]'::jsonb END,
  'verificationSkipped',CASE WHEN a.verification_owner_disabled_at IS NOT NULL THEN
  jsonb_build_object('reason','OWNER_DISABLED','at',a.verification_owner_disabled_at) END,
- 'stage',a.stage,'scheduled',a.scheduled,'verification',a.verification,'instruction',a.instruction,'decision',a.decision,'note',a.note,'reviewedAt',a.reviewed_at)
+ 'stage',a.stage,'scheduled',a.scheduled,'correctionOf',a.correction_of,'verification',a.verification,'instruction',a.instruction,'decision',a.decision,'note',a.note,'reviewedAt',a.reviewed_at)
  ORDER BY a.ordinal DESC),'[]'::jsonb)
  FROM task_runs a JOIN runs x ON x.id=a.run_id AND x."sessionId"=t.session_id
  WHERE a.task_id=t.id) AS attempts ${source} WHERE t.id=${id} AND ${owned(actor)}`);
@@ -137,6 +137,7 @@ async function applyTask(
   input: TaskAction,
   target: Target | undefined,
   scheduled = false,
+  correctionOf?: string,
 ) {
   // Lock the task before reading the version. Ordinary submissions never lock tasks.
   const [lock] = await tx.execute(
@@ -217,7 +218,19 @@ async function applyTask(
     if (task.budget.reason) return task.budget.reason;
     if (task.status === "SCHEDULED" && !scheduled) return "TASK_SCHEDULED";
     if (remaining <= 0) return "BUDGET_EXHAUSTED";
-    if (task.status === "REVIEW") return "REVIEW_REQUIRED";
+    if (correctionOf) {
+      const previous = task.attempts[0];
+      if (
+        !scheduled ||
+        task.status !== "REVIEW" ||
+        previous?.id !== correctionOf ||
+        previous.verification !== "mismatch" ||
+        previous.stage !== stage ||
+        !sessionId ||
+        input.continueFrom
+      )
+        return "STALE_DELIVERY";
+    } else if (task.status === "REVIEW") return "REVIEW_REQUIRED";
     if (sessionId && input.ref) return "SESSION_BOUND";
     if (!sessionId && (target === undefined || (target?.ref ?? null) !== (input.ref ?? null)))
       return "TARGET_UNAVAILABLE";
@@ -233,6 +246,7 @@ async function applyTask(
     const result = await admit(tx, actor, sessionId ?? target ?? null, {
       key: randomUUID(),
       continueFrom: input.continueFrom,
+      correctionOf,
       text,
       files: [],
     });
@@ -241,7 +255,7 @@ async function applyTask(
     if (final ? task.spec.autoAccept : task.spec.stageChecks?.some((c) => c.stage === stage))
       checkRun = result.data.id;
     await tx.execute(
-      sql`INSERT INTO task_runs(task_id,ordinal,run_id,instruction,stage,scheduled) VALUES(${id},${task.count + 1},${result.data.id},${input.instruction},${stage},${scheduled})`,
+      sql`INSERT INTO task_runs(task_id,ordinal,run_id,instruction,stage,scheduled,correction_of) VALUES(${id},${task.count + 1},${result.data.id},${input.instruction},${stage},${scheduled},${correctionOf ?? null})`,
     );
   } else if (input.action !== "cancel") {
     if (task.status !== "REVIEW" || task.attempts[0]?.id !== input.runId) return "STALE_DELIVERY";
@@ -260,6 +274,21 @@ async function applyTask(
     sql`INSERT INTO task_receipts(task_id,request_key,request) VALUES (${id},${key},${body}::jsonb)`,
   );
   return { id };
+}
+
+function correctionInstruction(
+  outputs: { name: string }[],
+  expected: { name: string; sha256: string },
+) {
+  const issue =
+    outputs.length !== 1
+      ? "输出数量不符"
+      : outputs[0].name !== expected.name
+        ? "文件名不符"
+        : "内容摘要不符";
+  const base = `${issue}。仅修正上轮交付，勿重复外部操作。唯一文件：${expected.name}`;
+  const digest = `，预期 SHA-256：${expected.sha256}`;
+  return base.length + digest.length <= 160 ? base + digest : base;
 }
 
 // Select one transition. Its lock, Run admission and removal from the queue commit together.
@@ -310,6 +339,30 @@ export function tickTask(enabled: (actor: Identity) => boolean) {
         sql`UPDATE tasks SET check_run=NULL,stage=stage+${match && intermediate ? 1 : 0}::int,
           due_at=CASE WHEN ${Boolean(match && intermediate)} THEN now() END,revision=revision+1,updated_at=now() WHERE id=${id}`,
       );
+      // Keep the mismatch reviewable if the correction cannot be admitted.
+      // Reserve one run per subsequent stage. Only committed corrections consume the cap.
+      if (
+        !match &&
+        task.spec.maxCorrections &&
+        task.attempts.filter((a) => a.correctionOf).length < task.spec.maxCorrections &&
+        (task.spec.maxRuns ?? Infinity) - task.count - task.advice.length >
+          (task.spec.stages?.length ?? 1) - task.stage
+      ) {
+        await applyTask(
+          tx,
+          actor,
+          id,
+          randomUUID(),
+          {
+            action: "run",
+            revision: task.revision + 1,
+            instruction: correctionInstruction(task.outputs, expected),
+          },
+          null,
+          true,
+          check_run,
+        );
+      }
       return;
     }
     const instruction = task.spec.stages?.[task.stage - 1];
