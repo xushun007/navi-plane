@@ -1,6 +1,5 @@
 import {
   type ArtifactRef,
-  activity,
   capabilities,
   executionPage,
   identity,
@@ -80,7 +79,6 @@ export const api = {
   installSkill: async (input: object) => skillRecord.parse(await skillRequest("install", input)),
   activateSkill: async (id: string, previous: string) =>
     skillRecord.parse(await skillRequest("activate", { id, previous })),
-  activity: async () => activity.parse(await request("capabilities/activity")),
   checkMcp: async (ref: string, version: string) =>
     mcpResult.parse(
       await request("capabilities/check", {

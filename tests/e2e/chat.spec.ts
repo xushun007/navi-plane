@@ -55,3 +55,40 @@ test("rejects inbound automation in anonymous local mode", async ({ request }) =
   expect(response.status()).toBe(403);
   expect(await response.json()).toEqual({ code: "AUTH_REQUIRED" });
 });
+
+test("opens session search from a hidden sidebar and follows the selected session's configuration", async ({
+  page,
+}) => {
+  const target = { model: "default", ref: "a".repeat(64) };
+  const other = { model: "review", ref: "b".repeat(64) };
+  const id = crypto.randomUUID();
+  await page.route("**/v1/**", (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/v1/me") return route.fulfill({ json: { tenantId: "local", ownerId: "local" } });
+    if (path === "/v1/capabilities")
+      return route.fulfill({ json: { target, defaults: [target, other] } });
+    if (path === "/v1/sessions")
+      return route.fulfill({
+        json: [
+          { id: crypto.randomUUID(), title: "周报", target },
+          { id, title: "审阅文档", target: other },
+        ],
+      });
+    return route.fulfill({ json: [] });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "切换侧栏" }).click();
+  await page.keyboard.press("Control+k");
+  const search = page.getByRole("searchbox", { name: "搜索会话" });
+  await expect(search).toBeFocused();
+  await search.fill("不存在");
+  await expect(page.getByText("没有匹配的会话")).toBeVisible();
+  await search.press("Escape");
+  await expect(search).toHaveValue("");
+  await search.fill("REVIEW");
+  await expect(page.getByRole("navigation").getByRole("button")).toHaveCount(1);
+  await search.press("Enter");
+  await expect(page).toHaveURL(new RegExp(`${id}$`));
+  await page.getByRole("button", { name: "能力中心" }).click();
+  await expect(page.getByLabel("查看能力配置")).toHaveValue(other.ref);
+});

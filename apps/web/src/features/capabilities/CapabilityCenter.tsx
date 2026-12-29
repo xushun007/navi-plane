@@ -13,13 +13,12 @@ import {
   summary,
   targets,
 } from "../chat/targets";
-import { Activity } from "./Activity";
 import { McpService } from "./McpService";
 import { PersonalSkills } from "./PersonalSkills";
 import { RegistrySearch } from "./RegistrySearch";
 import "./center.css";
 
-const tabs = ["技能", "MCP 服务", "内置工具", "运行记录"];
+const tabs = ["技能", "MCP 服务", "内置工具"];
 const tools: Record<string, string> = {
   TodoWrite: "记录与更新本轮任务计划。",
   ToolSearch: "按需查找 MCP 工具。调用时仍按各工具的确认策略执行。",
@@ -59,16 +58,17 @@ function Catalog({
       setPending("");
     }
   }
-  if (tab === 0)
+  if (tab === 0) {
+    const skills = [
+      ...(profile?.skills ?? []),
+      ...(target.agent ? [] : (config.personalSkills ?? [])).map((r) => r.profile),
+    ];
     return (
       <>
         {!target.agent && <PersonalSkills config={config} refresh={refresh} />}
-        <p>开关仅影响你使用此版本的会话，从下一次任务生效。已加载的历史内容会保留。</p>
+        {skills.length > 0 && <p>下次执行生效，使用同一版本的助手共享此设置。</p>}
         {error && <p role="alert">{error}</p>}
-        {[
-          ...(profile?.skills ?? []),
-          ...(target.agent ? [] : (config.personalSkills ?? [])).map((r) => r.profile),
-        ].map((s) => {
+        {skills.map((s) => {
           const enabled = !config.disabledSkills?.includes(s.version);
           return (
             <article key={s.version}>
@@ -93,24 +93,27 @@ function Catalog({
             </article>
           );
         })}
-        {!profile?.skills?.length && (target.agent || !config.personalSkills?.length) && (
-          <p>当前配置没有绑定技能</p>
-        )}
+        {!skills.length && <p>该助手还没有可用技能。</p>}
       </>
     );
+  }
   if (tab === 1)
     return (
       <>
         {config.registrySearch && <RegistrySearch />}
-        <p>手动测试一个匹配节点的连接和工具清单。测试不会调用业务工具。</p>
-        {profile?.mcp?.map((s) => (
-          <McpService
-            key={target.ref + s.version}
-            service={s}
-            targetRef={target.ref}
-            search={!!profile.mcp?.some((binding) => binding.toolSearch)}
-          />
-        )) ?? <p>当前配置没有绑定 MCP 服务</p>}
+        {!!profile?.mcp?.length && <p>只检查连接和工具清单，不执行业务操作。</p>}
+        {profile?.mcp?.length ? (
+          profile.mcp.map((s) => (
+            <McpService
+              key={target.ref + s.version}
+              service={s}
+              targetRef={target.ref}
+              search={!!profile.mcp?.some((binding) => binding.toolSearch)}
+            />
+          ))
+        ) : (
+          <p>该助手还没有绑定 MCP 服务。</p>
+        )}
       </>
     );
   const names = new Set([...boundTools(target, true, false), ...boundTools(target, true, true)]);
@@ -131,7 +134,7 @@ function Catalog({
       </p>
       {names.size ? (
         [...names].map((name) => (
-          <article key={name}>
+          <article className="builtin" key={name}>
             <strong>{name}</strong>
             <p>{tools[name]}</p>
           </article>
@@ -144,9 +147,11 @@ function Catalog({
 }
 
 export function CapabilityCenter({
+  sessionRef,
   config,
   refresh,
 }: {
+  sessionRef?: string;
   config: Capabilities;
   refresh: () => Promise<void>;
 }) {
@@ -162,7 +167,7 @@ export function CapabilityCenter({
         className="cap-open"
         variant="ghost"
         onClick={() => {
-          select(options[0]?.ref ?? "");
+          select(options.find((t) => t.ref === sessionRef)?.ref ?? options[0]?.ref ?? "");
           setTab(0);
           setOpen(true);
           dialog.current?.showModal();
@@ -189,39 +194,50 @@ export function CapabilityCenter({
               <X size={18} />
             </Button>
           </div>
-          <div className="cap-tabs">
+          <div className="center-tabs">
             {tabs.map((t, i) => (
               <button type="button" key={t} aria-pressed={i === tab} onClick={() => setTab(i)}>
                 {t}
               </button>
             ))}
           </div>
-          {open &&
-            (tab === 3 ? (
-              <Activity />
-            ) : (
-              <>
-                <div className="cap-line">
-                  <select
-                    aria-label="查看能力配置"
-                    value={current?.ref ?? ""}
-                    onChange={(e) => select(e.target.value)}
-                  >
-                    {!current && (
-                      <option value="" disabled>
-                        配置不可用
-                      </option>
-                    )}
-                    {options.map((t) => (
-                      <option key={t.ref} value={t.ref}>
-                        {agentName(t)} · {summary(t)} · {t.ref.slice(0, 8)}
-                      </option>
-                    ))}
-                  </select>
-                  <Button aria-label="刷新能力配置" variant="ghost" onClick={refresh}>
-                    <RefreshCw size={16} />
-                  </Button>
-                </div>
+          {open && (
+            <>
+              <div className="cap-line cap-config">
+                <select
+                  aria-label="查看能力配置"
+                  value={current?.ref ?? ""}
+                  onChange={(e) => select(e.target.value)}
+                >
+                  {!current && (
+                    <option value="" disabled>
+                      配置不可用
+                    </option>
+                  )}
+                  {options.map((t) => (
+                    <option key={t.ref} value={t.ref}>
+                      {agentName(t)} · {summary(t)}
+                      {options.some(
+                        (other) =>
+                          other.ref !== t.ref &&
+                          agentName(other) === agentName(t) &&
+                          summary(other) === summary(t),
+                      )
+                        ? ` · ${t.ref.slice(0, 8)}`
+                        : ""}
+                    </option>
+                  ))}
+                </select>
+                <Button
+                  aria-label="刷新能力配置"
+                  title="刷新能力配置"
+                  variant="ghost"
+                  onClick={refresh}
+                >
+                  <RefreshCw size={16} />
+                </Button>
+              </div>
+              <div className="cap-content" key={tab}>
                 {current ? (
                   <Catalog
                     key={current.ref}
@@ -233,8 +249,9 @@ export function CapabilityCenter({
                 ) : (
                   <p>暂无可用配置，请检查服务或选择其他配置。</p>
                 )}
-              </>
-            ))}
+              </div>
+            </>
+          )}
         </dialog>,
         document.body,
       )}

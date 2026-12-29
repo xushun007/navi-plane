@@ -57,7 +57,7 @@ nav,
 aside {
   width: 254px;
   flex: none;
-  background: #f7f9fc;
+  background: #f8f9fb;
   border-right: 1px solid var(--line);
   padding: 0 16px;
 }
@@ -81,7 +81,7 @@ header,
   font-size: 19px;
   letter-spacing: -0.7px;
   font-weight: 680;
-  height: 76px;
+  min-height: 60px;
   padding-left: 9px;
 }
 .byline > svg {
@@ -103,16 +103,27 @@ header,
   background: var(--blue);
 }
 
-.new {
-  height: 41px;
-  box-shadow: 0 2px 4px #2447bb14;
+aside > .button {
+  justify-content: flex-start;
+  min-height: 38px;
   font-weight: 500;
+  color: #28354b;
+}
+.search kbd {
+  flex: none;
+  font: 11px system-ui;
+  color: #657086;
+}
+@media (pointer: coarse) {
+  .search kbd {
+    display: none;
+  }
 }
 aside h2 {
   font-size: 12px;
   color: var(--muted);
   font-weight: 500;
-  margin: 22px 10px 12px;
+  margin: 20px 10px 8px;
 }
 nav {
   overflow: auto;
@@ -220,21 +231,17 @@ header .online:before {
   margin: -5vh auto 31px;
 }
 .hero {
-  width: 325px;
+  width: 230px;
   max-width: 100%;
   margin: 0 auto;
   position: relative;
 }
 
 .intro h1 {
-  font-size: 32px;
+  font-size: 27px;
   letter-spacing: -0.7px;
   margin: 8px 0 12px;
   font-weight: 600;
-}
-.intro b {
-  color: var(--blue);
-  font-size: 35px;
 }
 .intro p {
   color: var(--muted);
@@ -492,8 +499,7 @@ small.FAILED {
   .intro {
     margin-top: 0;
   }
-  .intro h1,
-  .intro b {
+  .intro h1 {
     font-size: 27px;
   }
   .examples {
@@ -572,9 +578,10 @@ small.FAILED {
   display: flex;
   align-items: center;
   gap: 9px;
-  margin: 12px 0 0;
+  margin: 14px 0 0;
   padding: 9px 11px;
-  background: #edf0f6;
+  background: white;
+  border: 1px solid var(--line);
   color: #70819b;
   border-radius: 10px;
 }

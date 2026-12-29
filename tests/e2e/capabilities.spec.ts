@@ -4,7 +4,7 @@ import { strFromU8, unzipSync } from "fflate";
 
 test.use({ channel: "chrome", baseURL: process.env.NAVI_E2E_URL ?? "http://127.0.0.1:4173" });
 
-test("manages versioned skills, checks MCP on demand and summarizes private activity on mobile", async ({
+test("manages versioned skills, checks MCP on demand without loading activity on mobile", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 360, height: 740 });
@@ -22,6 +22,7 @@ test("manages versioned skills, checks MCP on demand and summarizes private acti
   };
   let enabled = true;
   let checks = 0;
+  let activityRequests = 0;
   await page.route("**/v1/**", (route) => {
     const req = route.request();
     switch (new URL(req.url()).pathname) {
@@ -50,17 +51,8 @@ test("manages versioned skills, checks MCP on demand and summarizes private acti
               : { durationMs: 10, connected: false, failure: "auth" },
         });
       case "/v1/capabilities/activity":
-        return route.fulfill({
-          json: ["success", "failed", "interrupted"].map((status, i) => ({
-            id: crypto.randomUUID(),
-            tool: "bash",
-            name: null,
-            status,
-            exitCode: i === 1 ? 2 : null,
-            time: Date.now(),
-            durationMs: i === 2 ? null : 12,
-          })),
-        });
+        activityRequests++;
+        return route.abort();
       default:
         return route.abort();
     }
@@ -75,11 +67,11 @@ test("manages versioned skills, checks MCP on demand and summarizes private acti
   await center.getByRole("button", { name: "MCP 服务" }).click();
   await expect(center.getByText("lookup")).toBeVisible();
   expect(checks).toBe(0);
-  await center.getByText("测试连接").click();
+  await center.getByRole("button", { name: "测试连接" }).click();
   await expect(center.getByRole("status")).toContainText("服务拒绝访问");
   await expect(center.getByText("逐次确认")).toBeVisible();
   await expect(center.getByText("直接调用")).toBeVisible();
-  await center.getByText("测试连接").click();
+  await center.getByRole("button", { name: "测试连接" }).click();
   await expect(center.getByRole("status")).toContainText("32 ms");
   await center.getByText("参数（1）").click();
   await expect(center.getByText("term")).toBeVisible();
@@ -88,9 +80,8 @@ test("manages versioned skills, checks MCP on demand and summarizes private acti
   await expect(center.getByText("save_file")).toBeVisible();
   await expect(center.getByText("TodoWrite", { exact: true })).toBeVisible();
   await expect(center.getByText("Skill", { exact: true })).toHaveCount(0);
-  await center.getByText("运行记录").click();
-  await expect(center.getByText("50%")).toBeVisible();
-  await expect(center.getByText(/退出码 2/)).toBeVisible();
+  await expect(center.getByText("运行记录")).toHaveCount(0);
+  expect(activityRequests).toBe(0);
   expect(await center.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "关闭侧栏" }).click({ position: { x: 340, y: 100 } });

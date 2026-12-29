@@ -1,31 +1,5 @@
-.button.cap-open {
-  justify-content: flex-start;
-  margin: 8px 0;
-  padding: 10px;
-}
-.cap-center {
-  width: min(640px, calc(100vw - 24px));
-  max-height: min(720px, 88dvh);
-  min-height: min(400px, 80dvh);
-  padding: 22px;
-  color: #1d273b;
-  border: 1px solid var(--line);
-  border-radius: 20px;
-  box-shadow: 0 20px 80px #11274530;
-  overflow-wrap: anywhere;
-}
-.cap-center::backdrop {
-  background: #14234455;
-}
-.cap-center h2 {
-  margin: 0;
-  font-size: 20px;
-  letter-spacing: -0.4px;
-}
 .cap-line,
-.cap-tabs,
-.cap-tools,
-.cap-metrics {
+.cap-tools {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -35,23 +9,6 @@
 }
 .cap-line .button {
   flex-shrink: 0;
-}
-.cap-tabs {
-  margin: 16px 0;
-  border-bottom: 1px solid var(--line);
-  justify-content: space-between;
-}
-.cap-tabs button {
-  padding: 10px 0;
-  border-bottom: 2px solid transparent;
-  color: #556580;
-  flex: auto;
-  white-space: nowrap;
-}
-.cap-tabs button[aria-pressed="true"] {
-  border-color: var(--blue);
-  color: var(--blue);
-  font-weight: 600;
 }
 .cap-center select {
   min-width: 0;
@@ -65,10 +22,8 @@
   padding: 9px;
 }
 .cap-center article {
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  padding: 16px;
-  margin-top: 12px;
+  border-top: 1px solid var(--line);
+  padding: 14px 2px;
 }
 .cap-center p,
 .cap-center small,
@@ -99,25 +54,11 @@
 .cap-tools {
   flex-wrap: wrap;
 }
-.cap-tools code,
-.cap-metrics {
+.cap-tools code {
   color: #334e83;
   background: #f1f5fc;
   border-radius: 8px;
   padding: 6px 10px;
-}
-.cap-metrics {
-  padding: 16px;
-  font-size: 12px;
-  align-items: flex-start;
-}
-.cap-metrics div {
-  flex: 1;
-}
-.cap-metrics strong {
-  display: block;
-  font-size: 18px;
-  margin-top: 6px;
 }
 .cap-center [data-status="failed"],
 .cap-center [role="alert"] {
@@ -125,17 +66,6 @@
 }
 .cap-center [data-status="success"] {
   color: #056c53;
-}
-@media (max-width: 520px) {
-  .cap-center {
-    padding: 14px;
-  }
-  .cap-tabs {
-    font-size: 13px;
-  }
-  .cap-metrics strong {
-    font-size: 15px;
-  }
 }
 .personal-skills {
   margin: 16px 0;
@@ -218,4 +148,35 @@
 }
 .registry-search > .button {
   margin-top: 10px;
+}
+.cap-content {
+  min-height: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
+}
+.cap-center .builtin {
+  display: grid;
+  grid-template-columns: minmax(105px, 25%) 1fr;
+  gap: 12px;
+  align-items: baseline;
+}
+.cap-center .builtin strong {
+  font:
+    13px ui-monospace,
+    monospace;
+}
+.cap-center .builtin p {
+  margin: 0;
+}
+.cap-content > .personal-skills {
+  margin: 0 0 12px;
+}
+.personal-skills .cap-line > strong {
+  margin-right: auto;
+}
+.cap-config select {
+  font-size: 13px;
+}
+.cap-content > article > details {
+  margin-bottom: 0;
 }

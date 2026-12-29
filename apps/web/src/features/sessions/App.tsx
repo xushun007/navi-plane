@@ -5,14 +5,15 @@ import {
   ListChecks,
   MessageSquare,
   PanelLeft,
-  Plus,
   Search,
+  SquarePen,
   UserRound,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../shared/api/api";
 import { Button } from "../../shared/ui/Button";
 import { Plane } from "../../shared/ui/Plane";
+import "../../shared/ui/centers.css";
 import { ArtifactWorkspace, useArtifactPanel } from "../artifacts/ArtifactWorkspace";
 import { CapabilityCenter } from "../capabilities/CapabilityCenter";
 import { Chat } from "../chat/Chat";
@@ -71,6 +72,29 @@ function Workspace({ actor }: { actor: Identity }) {
     compact.addEventListener("change", update);
     return () => compact.removeEventListener("change", update);
   }, []);
+  const search = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    function shortcut(event: KeyboardEvent) {
+      if (
+        !(event.ctrlKey || event.metaKey) ||
+        event.key.toLowerCase() !== "k" ||
+        event.altKey ||
+        event.shiftKey ||
+        event.isComposing ||
+        document.querySelector("dialog:modal")
+      )
+        return;
+      event.preventDefault();
+      if (panel.visible) setOverlay(true);
+      else showSidebar(true);
+      requestAnimationFrame(() => {
+        search.current?.focus();
+        search.current?.select();
+      });
+    }
+    document.addEventListener("keydown", shortcut);
+    return () => document.removeEventListener("keydown", shortcut);
+  }, [panel.visible]);
   const [filter, setFilter] = useState("");
   const [details, toggle] = useState(false);
   const [online, setOnline] = useState<boolean>();
@@ -140,7 +164,9 @@ function Workspace({ actor }: { actor: Identity }) {
     if (innerWidth <= 760) showSidebar(false);
   }
   const visible = sessions.filter((session) =>
-    session.title.toLowerCase().includes(filter.trim().toLowerCase()),
+    [session.title, session.target?.agent?.name, session.target?.model].some((value) =>
+      value?.toLowerCase().includes(filter.trim().toLowerCase()),
+    ),
   );
   const current = sessions.find((item) => item.id === active);
   const title = current?.title || "新会话";
@@ -159,21 +185,44 @@ function Workspace({ actor }: { actor: Identity }) {
               <Plane />
               Navi Plane
             </div>
-            <Button className="new" onClick={() => select("")}>
-              <Plus size={18} />
+            <Button variant="ghost" className="new" onClick={() => select("")}>
+              <SquarePen size={17} />
               新建会话
             </Button>
+            <Button variant="ghost" className="task-open" onClick={() => showTasks(true)}>
+              <ListChecks size={17} />
+              任务中心
+            </Button>
+            <CapabilityCenter
+              sessionRef={current?.target?.ref}
+              config={configured}
+              refresh={refreshCapabilities}
+            />
             <label className="search">
               <Search size={16} />
               <input
+                ref={search}
                 type="search"
+                aria-keyshortcuts="Control+k Meta+k"
+                onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing) return;
+                  if (event.key === "Enter" && filter.trim() && visible[0]) select(visible[0].id);
+                  if (event.key === "Escape") {
+                    event.preventDefault();
+                    if (filter) setFilter("");
+                    else search.current?.blur();
+                  }
+                }}
                 aria-label="搜索会话"
                 placeholder="搜索会话"
                 value={filter}
                 onChange={(event) => setFilter(event.target.value)}
               />
+              {!filter && (
+                <kbd aria-hidden>{/Mac/.test(navigator.platform) ? "⌘ K" : "Ctrl K"}</kbd>
+              )}
             </label>
-            <h2>历史会话</h2>
+            <h2>{filter.trim() ? `搜索结果 · ${visible.length}` : "最近会话"}</h2>
             <nav>
               {visible.length === 0 && <small>{filter ? "没有匹配的会话" : "暂无历史会话"}</small>}
               {visible.map((item) => (
@@ -190,11 +239,6 @@ function Workspace({ actor }: { actor: Identity }) {
                 </Button>
               ))}
             </nav>
-            <Button variant="ghost" className="task-open" onClick={() => showTasks(true)}>
-              <ListChecks size={17} />
-              任务中心
-            </Button>
-            <CapabilityCenter config={configured} refresh={refreshCapabilities} />
             <div className="profile">
               <UserRound size={17} />
               <span className="owner" title={actor.ownerId}>

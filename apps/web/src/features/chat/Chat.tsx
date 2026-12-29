@@ -1,6 +1,6 @@
 import { AssistantRuntimeProvider, ComposerPrimitive, ThreadPrimitive } from "@assistant-ui/react";
 import { type Capabilities, matchesTarget, type Target, totalTokens } from "@navi/protocol/public";
-import { ArrowDown, ArrowUp, Box, Code2, Map as MapIcon, NotebookPen, Square } from "lucide-react";
+import { ArrowDown, ArrowUp, Box, Code2, ListChecks, NotebookPen, Square } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "../../shared/ui/Button";
 import { Hero } from "../../shared/ui/Plane";
@@ -29,9 +29,9 @@ import { labels, useChat } from "./useChat";
 
 const prompts = [
   {
-    icon: MapIcon,
-    label: "规划行程",
-    text: "帮我规划一份两天一夜的南京旅行路线，按时间段列出交通和景点。",
+    icon: ListChecks,
+    label: "拆解任务",
+    text: "请先问清我的目标和限制，再把任务拆成可执行的步骤，为每一步列出验收标准。",
   },
   {
     icon: NotebookPen,
@@ -206,10 +206,8 @@ export function Chat({ id, pendingId, details, onSent, target, configured, pinne
         {empty ? (
           <div className="intro">
             <Hero />
-            <h1>
-              你好，我是 <b>Navi</b>
-            </h1>
-            <p>{available ? "发送一条消息，或选择示例填入输入框" : info}</p>
+            <h1>今天想完成什么？</h1>
+            {!available && <p>{info}</p>}
           </div>
         ) : (
           <div className="history">
