@@ -3,6 +3,7 @@ import type { CanUseTool, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk"
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import type { AgentEvent, Execution } from "@navi/protocol/internal";
 import type { SteerInput, Step } from "@navi/protocol/public";
+import { getProxyForUrl } from "proxy-from-env";
 import type { DocumentPart } from "../../attachments/extract.ts";
 import type { Provider } from "../../bootstrap/config.ts";
 import { reviewPackage } from "../../capabilities/skill-package.ts";
@@ -173,6 +174,7 @@ async function* runAttempt(
   const available = [...names.keys()];
   const allowed = available.filter((id) => !external.guarded.has(names.get(id) ?? ""));
   const live = steering ? liveInput(steering) : undefined;
+  const proxy = provider.baseURL.startsWith("https://") ? getProxyForUrl(provider.baseURL) : "";
   const stream = query({
     prompt: live
       ? live.prompts(withAttachments(prompt, documents, input.artifactSource))
@@ -184,6 +186,7 @@ async function* runAttempt(
       cwd,
       env: {
         PATH: process.env.PATH,
+        ...(proxy && { HTTPS_PROXY: proxy }),
         ...(external.search && { ENABLE_TOOL_SEARCH: "true" }),
         HOME: home,
         CLAUDE_CONFIG_DIR: config,

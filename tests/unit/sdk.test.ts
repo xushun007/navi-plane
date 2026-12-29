@@ -1,4 +1,5 @@
 import { mkdtemp, rm } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
@@ -120,3 +121,50 @@ it("streams through the installed SDK and resumes its transcript against a local
     await rm(dir, { recursive: true, force: true });
   }
 }, 45000);
+
+it("routes SDK requests for an HTTPS model through the host proxy", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "navi-sdk-proxy-"));
+  vi.stubEnv("NAVI_DATA_DIR", dir);
+  const server = createServer();
+  const controller = new AbortController();
+  const destinations: string[] = [];
+  server.on("connect", (request, socket) => {
+    destinations.push(request.url ?? "");
+    socket.destroy();
+    controller.abort();
+  });
+  const timer = setTimeout(() => controller.abort(), 12000);
+  try {
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("No proxy");
+    vi.stubEnv("https_proxy", `http://127.0.0.1:${address.port}`);
+    vi.stubEnv("no_proxy", "localhost");
+    const provider = { model: "fixture", key: "fixture-only", baseURL: "https://model.invalid" };
+    const stream = claude(
+      {
+        sessionId: crypto.randomUUID(),
+        text: "test",
+        workspaceVersion: null,
+        harnessState: null,
+        target: { model: provider.model, ref: "a".repeat(64) },
+      },
+      controller,
+      provider,
+    );
+    try {
+      for await (const event of stream) {
+        expect(event.type).not.toBe("done");
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) throw error;
+    }
+    expect(destinations).toContain("model.invalid:443");
+  } finally {
+    clearTimeout(timer);
+    server.closeAllConnections();
+    server.close();
+    vi.unstubAllEnvs();
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 20000);

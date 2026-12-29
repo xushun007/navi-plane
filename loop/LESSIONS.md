@@ -315,3 +315,7 @@
 ## E2B 服务端代理与沙箱网络分开验证
 
 杭州环境的沙箱列表检查报不可达。主机直连返回 ECONNREFUSED，使用代理的匿名请求返回 401，给 SDK 显式传入代理后认证成功。已确认 E2B 自建连接不沿用 Node 全局 fetch 的代理设置。检查和执行共用 SDK 连接选项，按 API URL 解析 HTTPS_PROXY 和 NO_PROXY，禁止向来宾注入代理凭据。回归见 tests/unit/e2b-sdk.test.ts 中的本地 CONNECT 和直连排除测试。
+
+## Claude Agent SDK 的模型连接要单独验证
+
+Task V2 实测中，已绑定模型的执行持续等待，没有工具调用或沙箱实例。主机经代理可达模型端点，SDK 子进程的环境白名单遗漏代理，补入后同一模型探测成功，同一任务重试完成三次 Bash 和一次保存。代理遗漏已确认，原请求在超时前手动取消，未取得上游错误码。按 HTTPS 模型地址选择主机代理，保留 NO_PROXY 规则，不复制全部环境。tests/unit/sdk.test.ts 用回环代理检查真实 SDK 的 CONNECT 目标。

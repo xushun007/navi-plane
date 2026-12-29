@@ -11,6 +11,8 @@ MODEL_REASONING_EFFORT=low
 MODEL_API_KEY=
 ```
 
+使用 Claude Agent SDK 连接 HTTPS 模型服务时，Agent Server 按主机进程的 `HTTPS_PROXY` 和 `NO_PROXY` 选择代理，小写变量优先。只向 SDK 子进程传入选中的 HTTPS 代理，不传入沙箱。修改后重启 Agent Server。
+
 ## 控制推理强度
 
 `MODEL_REASONING_EFFORT` 对默认模型和自定义 Agent 生效，可选 `low`、`medium`、`high`、`xhigh` 或 `max`，留空沿用 SDK 默认行为。首次部署此功能需重启 Agent Server。之后本地源码模式按新任务加载配置，已开始的任务沿用原值。切换强度不改变会话归属。实际支持范围取决于模型。
