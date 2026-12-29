@@ -122,6 +122,7 @@ it("bridges Codex to Anthropic through LiteLLM with scoped tools, history, steer
         .join(""),
     ).toBe("hello world");
     expect(done?.usage).toMatchObject({ input: 20, output: 10 });
+    expect(events.findLast((e) => e.type === "context")?.context.lastInputTokens).toBe(10);
     expect(events).toContainEqual({ type: "steering", status: "accepted", id: correction.id });
     expect(requests[1]).toContain(correction.text);
     expect(events).toContainEqual({ type: "steering", status: "applied", id: correction.id });
@@ -137,29 +138,49 @@ it("bridges Codex to Anthropic through LiteLLM with scoped tools, history, steer
       ...done.publication,
       text: "continue",
       history: {
-        total: 1,
+        total: 21,
         gaps: 0,
-        turns: [
-          {
-            turn: 1,
+        turns: Array.from({ length: 16 }, (_, index) => {
+          const turn = index === 0 ? 1 : index + 6;
+          return {
+            turn,
             status: "SUCCEEDED" as const,
-            text: "marker-42",
-            answer: "hello world",
+            text: `question-${turn}-${"问".repeat(870)}`,
+            answer: `reply-${turn}-${"答".repeat(1460)}`,
             truncated: false,
             gap: false,
-            appliedSteering: [correction.text],
-          },
-        ],
+            appliedSteering: turn === 21 ? [correction.text] : undefined,
+          };
+        }),
       },
     };
     const history: AgentEvent[] = [];
     for await (const event of execute(resumed, controller)) history.push(agentEvent.parse(event));
     expect(history[0]).toMatchObject({
       type: "context",
-      context: { source: "postgres", recoveredTurns: 1 },
+      context: {
+        source: "postgres",
+        priorTurns: 21,
+        recoveredTurns: 16,
+        omittedTurns: 5,
+        truncatedAnswers: 15,
+      },
     });
     expect(history.at(-1)?.type).toBe("done");
-    expect(requests[initial]).toContain("marker-42");
+    expect(history.findLast((e) => e.type === "context")?.context).toMatchObject({
+      recoveredTurns: 16,
+      omittedTurns: 5,
+      truncatedAnswers: 15,
+      lastInputTokens: 10,
+    });
+    const report = history[0];
+    if (report.type !== "context") throw Error("Missing recovery report");
+    const prompt = JSON.stringify(JSON.parse(requests[initial]).messages);
+    for (const turn of resumed.history.turns) expect(prompt).toContain(turn.text);
+    const omitted = resumed.history.turns.filter((t) => !prompt.includes(t.answer));
+    expect(prompt).toContain("reply-21-");
+    expect(report.context.truncatedAnswers).toBe(omitted.length);
+
     expect(requests[initial]).toContain(correction.text);
     const baseline = requests.length;
     expect(baseline).toBe(initial + 1);
@@ -264,7 +285,7 @@ it("bridges Codex to Anthropic through LiteLLM with scoped tools, history, steer
     await closed;
     clearTimeout(timer);
     mcp.closeAllConnections();
-    await mcp[Symbol.asyncDispose]();
+    if (mcp.listening) await mcp[Symbol.asyncDispose]();
     server.closeAllConnections();
     await server[Symbol.asyncDispose]();
     await rm(root, { recursive: true, force: true });

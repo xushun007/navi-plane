@@ -514,3 +514,55 @@ test("keeps a timing-only reasoning event visible without inventing a duration",
   await expect(page.locator(".phase")).toHaveText("已思考（用时未知）");
   await expect(page.locator(".assistant")).toContainText("首段正文 6.1 秒");
 });
+
+test("keeps long-session recovery limits visible after reload", async ({ page }) => {
+  const sessionId = crypto.randomUUID();
+  const run = {
+    id: crypto.randomUUID(),
+    sessionId,
+    status: "SUCCEEDED",
+    started: 1,
+    finished: 2,
+    text: "继续",
+    answer: "已恢复",
+    sequence: 2,
+    context: {
+      source: "postgres",
+      priorTurns: 21,
+      missingTurns: 0,
+      recoveredTurns: 16,
+      omittedTurns: 5,
+      omittedSteering: 2,
+      truncatedAnswers: 15,
+      transcriptMissing: false,
+      lastInputTokens: 349,
+    },
+  };
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.route("**/v1/**", (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/v1/me") return route.fulfill({ json: { tenantId: "local", ownerId: "local" } });
+    if (path === "/v1/capabilities") return route.fulfill({ json: { target: null, agents: [] } });
+    if (path === "/v1/sessions")
+      return route.fulfill({ json: [{ id: sessionId, title: "长会话", target: null }] });
+    if (path === `/v1/sessions/${sessionId}/runs`) return route.fulfill({ json: [run] });
+    return route.abort();
+  });
+  await page.goto(`/#${sessionId}`);
+  await expect(page.getByText(run.answer, { exact: true })).toBeVisible();
+  await page.reload();
+  await page.locator('[aria-controls="execution-info"]').click();
+  const context = page.getByRole("region", { name: "本轮上下文" });
+  for (const label of [
+    "从已保存的消息恢复",
+    "历史 21 轮 · 补入 16 轮",
+    "未补入 5 轮",
+    "未补入 2 条追加指令",
+    "15 条历史回复未完整补入",
+    "最近一次调用输入 349 tokens",
+  ]) {
+    await expect(context.getByText(label)).toBeVisible();
+  }
+  await expect(context).not.toContainText("压缩前");
+  expect(await context.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+});
