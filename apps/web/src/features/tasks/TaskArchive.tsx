@@ -7,10 +7,12 @@ export function TaskArchive({
   files,
   sessionId,
   round,
+  verdict,
 }: {
   files: FileInfo[];
   sessionId: string;
   round: number;
+  verdict: string;
 }) {
   const active = useRef<AbortController | null>(null);
   const [state, set] = useState<"ready" | "loading" | "error">("ready");
@@ -65,7 +67,9 @@ export function TaskArchive({
   return (
     <>
       <Button variant="outline" disabled={state === "loading"} onClick={download}>
-        {state === "loading" ? "正在校验文件…" : `下载第 ${round} 轮 ZIP`}
+        {state === "loading"
+          ? "正在校验文件…"
+          : `下载第 ${round} 轮 ZIP${verdict ? ` · ${verdict}` : ""}`}
       </Button>
       {state === "error" && (
         <p role="alert">无法打包，请检查文件名冲突、文件完整性或网络连接后重试。</p>

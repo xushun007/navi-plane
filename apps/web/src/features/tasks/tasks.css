@@ -326,3 +326,6 @@
   flex: 1;
   overflow-wrap: anywhere;
 }
+.version-file .final-file {
+  color: #087459;
+}

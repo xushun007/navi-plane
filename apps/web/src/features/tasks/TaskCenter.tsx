@@ -49,7 +49,7 @@ function Detail({ execution }: { execution: ExecutionSummary }) {
   );
 }
 
-type Select = (id: string) => void;
+type Select = (id: string, runId?: string) => void;
 
 function Feed({ scope, select }: { scope: ExecutionScope; select: Select }) {
   const [pages, move] = useState<string[]>([]);
@@ -238,9 +238,9 @@ export function TaskCenter({
         <TaskBoard
           sessions={sessions}
           target={target}
-          select={(id) => {
+          select={(id, runId) => {
             dialog.current?.close();
-            select(id);
+            select(id, runId);
           }}
         />
       </div>

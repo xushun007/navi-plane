@@ -45,6 +45,7 @@ const prompts = [
   },
 ];
 interface Props {
+  delivery?: { runId: string };
   target?: Target;
   configured: Capabilities;
   pinned?: Capabilities["personalSkills"];
@@ -53,7 +54,16 @@ interface Props {
   details: boolean;
   onSent: (id: string) => void;
 }
-export function Chat({ id, pendingId, details, onSent, target, configured, pinned }: Props) {
+export function Chat({
+  delivery,
+  id,
+  pendingId,
+  details,
+  onSent,
+  target,
+  configured,
+  pinned,
+}: Props) {
   const options = useMemo(() => targets(configured), [configured]);
   const [choice, choose] = useState<string>();
   const defaults = options.filter((t) => !role(t));
@@ -224,6 +234,7 @@ export function Chat({ id, pendingId, details, onSent, target, configured, pinne
                   {({ message }) => (
                     <Message
                       run={byId.get(message.id)}
+                      delivery={delivery?.runId === message.id ? delivery : undefined}
                       disconnected={disconnected && running === message.id}
                       userRun={
                         message.role === "user" ? byId.get(message.id.slice(0, -5)) : undefined

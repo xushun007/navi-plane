@@ -52,7 +52,16 @@ function Comparison({ before, after }: { before: Version; after: Version }) {
   );
 }
 
-export function TaskVersions({ item }: { item: TaskDetail }) {
+type Attempt = TaskDetail["attempts"][number];
+
+function verdict(attempt: Attempt, deliveryId?: string) {
+  if (attempt.id === deliveryId) return "最终交付";
+  if (attempt.decision === "reject") return "已退回";
+  if (attempt.decision === "accept") return "阶段通过";
+  return "";
+}
+
+export function TaskVersions({ item, delivery }: { item: TaskDetail; delivery?: Attempt }) {
   const [open, toggle] = useState(false);
   const [left, selectLeft] = useState("");
   const [right, selectRight] = useState("");
@@ -62,10 +71,12 @@ export function TaskVersions({ item }: { item: TaskDetail }) {
         attempt.outputs.map((file) => ({
           ...file,
           label: `第 ${item.count - i} 轮 · ${file.name}`,
+          verdict: verdict(attempt, delivery?.id),
+          final: attempt.id === delivery?.id,
           url: `/v1/sessions/${item.sessionId}/files/${file.id}`,
         })),
       ),
-    [item.attempts, item.count, item.sessionId],
+    [item.attempts, item.count, item.sessionId, delivery?.id],
   );
   const sessionId = item.sessionId;
   if (!sessionId || !versions.length) return null;
@@ -77,11 +88,13 @@ export function TaskVersions({ item }: { item: TaskDetail }) {
   const options = versions.map((v) => (
     <option key={v.id} value={v.id}>
       {v.label}
+      {v.verdict && ` · ${v.verdict}`}
     </option>
   ));
   return (
     <article className="task-versions">
-      <strong>交付物 · {versions.length} 份</strong>
+      <strong>各轮文件 · {versions.length} 份</strong>
+      {delivery && !delivery.outputs.length && <p>最终交付无附件，以下文件来自历史轮次。</p>}
       {item.attempts.map(
         (attempt, index) =>
           attempt.outputs.length > 1 && (
@@ -90,18 +103,22 @@ export function TaskVersions({ item }: { item: TaskDetail }) {
               files={attempt.outputs}
               sessionId={sessionId}
               round={item.count - index}
+              verdict={verdict(attempt, delivery?.id)}
             />
           ),
       )}
       {versions.map((v) => (
         <div className="version-file" key={v.id}>
           <span>
+            {v.verdict && (
+              <strong className={v.final ? "final-file" : undefined}>{v.verdict} · </strong>
+            )}
             {v.label}{" "}
             <small title={v.sha256}>
               {v.bytes} 字节 · {v.sha256.slice(0, 10)}
             </small>
           </span>
-          <a href={v.url} download={v.name} aria-label={`下载${v.label}`}>
+          <a href={v.url} download={v.name} aria-label={`下载${v.label} ${v.verdict}`}>
             下载
           </a>
         </div>

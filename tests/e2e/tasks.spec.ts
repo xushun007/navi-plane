@@ -395,7 +395,28 @@ test("compares verified task versions only on demand and keeps historical downlo
     const path = new URL(route.request().url()).pathname;
     if (path === "/v1/me") return route.fulfill({ json: { tenantId: "local", ownerId: "local" } });
     if (path === "/v1/capabilities") return route.fulfill({ json: { target: null } });
-    if (path === "/v1/sessions") return route.fulfill({ json: [] });
+    if (path === "/v1/sessions")
+      return route.fulfill({ json: [{ id: sessionId, title: "汇总", target: null }] });
+    if (path === `/v1/sessions/${sessionId}/runs`) {
+      const history = [...attempts]
+        .reverse()
+        .map((a) => a.id)
+        .concat(crypto.randomUUID());
+      return route.fulfill({
+        json: history.map((id, i) => ({
+          id,
+          sessionId,
+          text: `第 ${i + 1} 条消息`,
+          status: "SUCCEEDED",
+          started: Date.now() + i,
+          finished: Date.now() + i,
+          steps: [],
+          sequence: 1,
+          dispatched: true,
+          answer: i === 2 ? "验收结果 232 元" : "其他轮次内容\n\n".repeat(25),
+        })),
+      });
+    }
     if (path === "/v1/tasks") return route.fulfill({ json: { items: [task], more: false } });
     if (path === `/v1/tasks/${task.id}`) return route.fulfill({ json: task });
     const index = files.findIndex((f) => path === `/v1/sessions/${sessionId}/files/${f.id}`);
@@ -413,6 +434,10 @@ test("compares verified task versions only on demand and keeps historical downlo
     "href",
     `/v1/sessions/${sessionId}/files/${files[2].id}`,
   );
+  await expect(
+    dialog.getByRole("link", { name: /下载第 3 轮 · report.md 最终交付/ }),
+  ).toHaveAttribute("href", `/v1/sessions/${sessionId}/files/${files[0].id}`);
+  await expect(dialog.getByRole("link", { name: /下载第 2 轮 · report.md 已退回/ })).toBeVisible();
   expect(requests).toHaveLength(0);
   await dialog.getByText("对比版本").click();
   const diff = dialog.getByRole("region", { name: "逐行差异" });
@@ -435,6 +460,28 @@ test("compares verified task versions only on demand and keeps historical downlo
   corrupt = true;
   await dialog.getByRole("button", { name: "下载第 3 轮 ZIP" }).click();
   await expect(dialog.getByText(/无法打包/)).toBeVisible();
+  await dialog.getByRole("button", { name: "打开会话" }).click();
+  await expect(page.getByText("验收结果 232 元")).toBeInViewport();
+  await expect(page.getByText("最终交付", { exact: true })).toBeInViewport();
+  await expect(page.getByText("第 4 条消息")).toBeVisible();
+
+  // A previous stage's accepted file must never stand in for a text-only final answer.
+  Object.assign(task.spec, { stages: ["整理", "交付"] });
+  task.stage = attempts[0].stage = 2;
+  attempts[0].outputs.length = 0;
+  attempts[1].decision = "accept";
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("button", { name: "切换侧栏" }).click();
+  await page.getByRole("button", { name: "任务中心" }).click();
+  await dialog.getByText("比较三轮", { exact: true }).click();
+  await expect(dialog.getByText(/最终交付无附件/)).toBeVisible();
+  await expect(dialog.getByRole("link", { name: /阶段通过/ })).toHaveCount(1);
+  await expect(dialog.getByRole("link", { name: /最终交付/ })).toHaveCount(0);
+  await page.locator(".viewport").evaluate((el) => {
+    el.scrollTop = 0;
+  });
+  await dialog.getByRole("button", { name: "打开会话" }).click();
+  await expect(page.getByText("验收结果 232 元")).toBeInViewport();
 });
 
 test("requires explicit file verification and stops after the authorized correction", async ({

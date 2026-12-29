@@ -1,7 +1,7 @@
 import { MessagePrimitive } from "@assistant-ui/react";
 import type { Run } from "@navi/protocol/public";
 import { CheckCircle2, FileCode2 } from "lucide-react";
-import { memo } from "react";
+import { memo, useEffect, useRef } from "react";
 import { Markdown } from "../../shared/ui/Markdown";
 import { Plane } from "../../shared/ui/Plane";
 import { Files } from "../attachments/Files";
@@ -16,17 +16,25 @@ import { labels } from "./useChat";
 
 export const Message = memo(function Message({
   run,
+  delivery,
   userRun,
   disconnected,
   rate,
   onRecover,
 }: {
   run?: Run;
+  delivery?: { runId: string };
   userRun?: Run;
   disconnected: boolean;
   rate: Rate;
   onRecover?: () => void;
 }) {
+  const byline = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!delivery || !run?.id) return;
+    const frame = requestAnimationFrame(() => byline.current?.scrollIntoView({ block: "start" }));
+    return () => cancelAnimationFrame(frame);
+  }, [delivery, run?.id]);
   if (!run)
     return (
       <MessagePrimitive.Root className="user">
@@ -58,9 +66,10 @@ export const Message = memo(function Message({
     );
   return (
     <MessagePrimitive.Root className="assistant" data-disconnected={disconnected || undefined}>
-      <div className="byline">
+      <div className="byline" ref={byline}>
         <Plane />
         <strong>Navi</strong>
+        {delivery && <small>最终交付</small>}
         {disconnected && <small>上次连接时的记录</small>}
       </div>
       {run.plan.length > 0 && (

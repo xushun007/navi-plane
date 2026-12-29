@@ -60,6 +60,7 @@ function Workspace({ actor }: { actor: Identity }) {
   const [overlay, setOverlay] = useState(false);
   const local = actor.tenantId === "local";
   const [sessions, setSessions] = useState<Session[]>([]);
+  const [delivery, focusDelivery] = useState<{ runId: string }>();
   const [active, setActive] = useState(activeSession());
   const [tasks, showTasks] = useState(false);
   const [sidebar, showSidebar] = useState(innerWidth > 760);
@@ -128,6 +129,7 @@ function Workspace({ actor }: { actor: Identity }) {
         history.replaceState(null, "", active ? `#${active}` : location.pathname);
         return;
       }
+      focusDelivery(undefined);
       setActive(next);
     }
     window.addEventListener("hashchange", change);
@@ -154,11 +156,12 @@ function Workspace({ actor }: { actor: Identity }) {
       document.removeEventListener("pointerdown", outside);
     };
   }, [details]);
-  function select(id: string) {
+  function select(id: string, runId?: string) {
     if (id !== active && !closePanel()) return;
     setOverlay(false);
     toggle(false);
     setFilter("");
+    focusDelivery(runId ? { runId } : undefined);
     location.hash = id;
     setActive(id);
     if (innerWidth <= 760) showSidebar(false);
@@ -253,9 +256,9 @@ function Workspace({ actor }: { actor: Identity }) {
         <TaskCenter
           sessions={sessions}
           target={configured.target}
-          select={(id) => {
+          select={(id, runId) => {
             refresh();
-            select(id);
+            select(id, runId);
           }}
           close={() => showTasks(false)}
         />
@@ -305,6 +308,7 @@ function Workspace({ actor }: { actor: Identity }) {
           )}
         </header>
         <Chat
+          delivery={delivery}
           key={active}
           pendingId={local ? active : JSON.stringify([actor.tenantId, actor.ownerId, active])}
           pinned={current?.personalSkills ?? undefined}

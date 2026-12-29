@@ -47,7 +47,7 @@ const examples = {
   deliverable: "例如，差异明细表和核对摘要",
   criteria: "例如，每笔差异都标明订单号、金额和原因",
 };
-type Props = { sessions: Session[]; target: Target; select: (id: string) => void };
+type Props = { sessions: Session[]; target: Target; select: (id: string, runId?: string) => void };
 
 function useMutation() {
   const [busy, setBusy] = useState(false);
@@ -611,6 +611,11 @@ export function TaskBoard({ sessions, target, select }: Props) {
       ),
   );
   const [item, set] = useState<TaskDetail>();
+  // Attempts are ordered by descending task ordinal, independently of session messages.
+  const delivery =
+    item?.status === "DELIVERED" && item.attempts[0]?.decision === "accept"
+      ? item.attempts[0]
+      : undefined;
   const [error, fail] = useState(false);
   const [version, bump] = useState(0);
   const refresh = () => bump((n) => n + 1);
@@ -861,13 +866,16 @@ export function TaskBoard({ sessions, target, select }: Props) {
                   </Button>
                 )}
                 {item.sessionId && (
-                  <Button variant="ghost" onClick={() => select(item.sessionId as string)}>
+                  <Button
+                    variant="ghost"
+                    onClick={() => select(item.sessionId as string, delivery?.id)}
+                  >
                     打开会话
                   </Button>
                 )}
                 {item.cancellation && <p>取消原因 · {item.cancellation}</p>}
               </article>
-              <TaskVersions key={item.id + item.count} item={item} />
+              <TaskVersions key={item.id + item.count} item={item} delivery={delivery} />
               {item.advice.map((row) => (
                 <AdviceRecord key={row.id} row={row} select={select} />
               ))}
