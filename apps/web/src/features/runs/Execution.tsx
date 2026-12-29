@@ -66,9 +66,7 @@ function Entry({
   step,
   status,
   disconnected,
-  group,
 }: {
-  group?: string;
   step: Step;
   status: Run["status"];
   disconnected: boolean;
@@ -83,69 +81,67 @@ function Entry({
         ? Check
         : CircleDashed;
   const bash = step.tool === "bash";
-  const title = (
-    <>
-      <Icon size={15} className={active ? "spin" : undefined} aria-hidden />
-      {bash && step.command ? (
-        <code>$ {step.command}</code>
-      ) : (
-        <span>
-          {toolTitle(
-            step.approval?.status === "pending" && status !== "RUNNING"
-              ? { ...step, approval: undefined }
-              : step,
-          )}
-        </span>
-      )}
-      <span className="step-meta">
-        {step.exitCode != null && <span>退出码 {step.exitCode}</span>}
-        <span>{label(step, status, disconnected)}</span>
-        {step.started != null &&
-          (active ? (
-            <Elapsed compact started={step.started} />
-          ) : (
-            step.finished != null &&
-            step.finished >= step.started && <span>{duration(step.finished - step.started)}</span>
-          ))}
-      </span>
-    </>
-  );
+  const name =
+    bash && step.command
+      ? `$ ${step.command}`
+      : toolTitle(
+          step.approval?.status === "pending" && status !== "RUNNING"
+            ? { ...step, approval: undefined }
+            : step,
+        );
+  const Title = bash ? "code" : "span";
   return (
     <li data-state={active ? "active" : step.status}>
-      {group && <div className="step-group">计划 · {group}</div>}
-      {bash ? (
-        <details className="bash-step" open={failed}>
-          <summary>
-            {title}
-            <ChevronRight size={14} aria-hidden />
-          </summary>
-          {step.command &&
-            !step.command.includes("[已隐藏") &&
-            !step.command.endsWith("[已截断]") && <CopyText text={step.command} label="复制命令" />}
-          {step.stdout && <pre title="标准输出">{step.stdout}</pre>}
-          {step.stderr && <pre title="标准错误">{step.stderr}</pre>}
-          {!step.stdout && !step.stderr && (
-            <div className="step-note">
-              {active ? "等待命令结束…" : step.exitCode != null ? "无输出" : "未记录输出"}
-            </div>
-          )}
-        </details>
-      ) : (
-        <div className="step-line">{title}</div>
-      )}
-      {!bash && failed && step.stderr && <div className="step-note">{step.stderr}</div>}
-      {!!step.changes?.length && (
-        <section className="step-changes" aria-label="沙箱文件变化">
-          {step.changes.map((change) => (
-            <span key={change.name} data-change={change.kind}>
-              {changeLabels[change.kind]} <code>{change.name}</code>
-            </span>
-          ))}
-          {step.changesTotal != null && step.changesTotal > step.changes.length && (
-            <span>共 {step.changesTotal} 项变更</span>
-          )}
-        </section>
-      )}
+      <details className={bash ? "bash-step" : undefined}>
+        <summary>
+          <Icon size={15} className={active ? "spin" : undefined} aria-hidden />
+          <Title className="step-title">{name}</Title>
+          <span className="step-meta">
+            {step.exitCode != null && <span>退出码 {step.exitCode}</span>}
+            <span>{label(step, status, disconnected)}</span>
+            {step.started != null &&
+              (active ? (
+                <Elapsed compact started={step.started} />
+              ) : (
+                step.finished != null &&
+                step.finished >= step.started && (
+                  <span>{duration(step.finished - step.started)}</span>
+                )
+              ))}
+          </span>
+          <ChevronRight size={14} aria-hidden />
+        </summary>
+        {step.planItem && <div className="step-note">计划 · {step.planItem}</div>}
+        {bash && (
+          <>
+            {step.command &&
+              !step.command.includes("[已隐藏") &&
+              !step.command.endsWith("[已截断]") && (
+                <CopyText text={step.command} label="复制命令" />
+              )}
+            {step.stdout && <pre title="标准输出">{step.stdout}</pre>}
+            {step.stderr && <pre title="标准错误">{step.stderr}</pre>}
+            {!step.stdout && !step.stderr && (
+              <div className="step-note">
+                {active ? "等待命令结束…" : step.exitCode != null ? "无输出" : "未记录输出"}
+              </div>
+            )}
+          </>
+        )}
+        {!bash && failed && step.stderr && <div className="step-note">{step.stderr}</div>}
+        {!!step.changes?.length && (
+          <section className="step-changes" aria-label="沙箱文件变化">
+            {step.changes.map((change) => (
+              <span key={change.name} data-change={change.kind}>
+                {changeLabels[change.kind]} <code>{change.name}</code>
+              </span>
+            ))}
+            {step.changesTotal != null && step.changesTotal > step.changes.length && (
+              <span>共 {step.changesTotal} 项变更</span>
+            )}
+          </section>
+        )}
+      </details>
     </li>
   );
 }
@@ -177,14 +173,8 @@ export function Execution({ run, disconnected }: { run: Run; disconnected: boole
             </button>
           )}
           <ol>
-            {visible.map((step, index) => (
-              <Entry
-                group={step.planItem !== visible[index - 1]?.planItem ? step.planItem : undefined}
-                key={step.id}
-                step={step}
-                status={run.status}
-                disconnected={disconnected}
-              />
+            {visible.map((step) => (
+              <Entry key={step.id} step={step} status={run.status} disconnected={disconnected} />
             ))}
           </ol>
         </details>

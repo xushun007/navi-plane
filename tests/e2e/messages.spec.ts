@@ -256,6 +256,7 @@ test("shows Bash commands, output and exit status after reload", async ({ page }
   await page.reload();
   await expect(page.getByText("$ git status")).toBeVisible();
   await expect(page.getByText("退出码 127")).toBeVisible();
+  await page.getByText("$ git status").click();
   await expect(page.getByText("git: command not found")).toBeVisible();
   await page.getByText("$ pwd").click();
   await page
@@ -433,7 +434,7 @@ test("keeps live work and failures in view and restores recorded step timings", 
   const panel = page.locator(".steps");
   try {
     await expect(panel).toContainText("准备参数");
-    await expect(panel.getByText("missing: No such file")).toBeVisible();
+    await expect(panel.getByText("missing: No such file")).toBeHidden();
     await expect(panel.getByText("1.2 秒")).toBeVisible();
     await expect(panel).toContainText("修改 src/App.tsx");
     await expect(page.locator(".run-progress")).toContainText("1,600 tokens");
@@ -444,6 +445,19 @@ test("keeps live work and failures in view and restores recorded step timings", 
     await page.setViewportSize({ width: 360, height: 760 });
     expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
     release();
+    await expect(panel.getByText(`$ ${command}`)).toBeVisible();
+    for (const width of [1280, 360]) {
+      await page.setViewportSize({ width, height: 760 });
+      expect(
+        await panel
+          .locator("li")
+          .evaluateAll((rows) =>
+            rows.every((row) => row.clientHeight <= 36 && row.scrollWidth <= row.clientWidth),
+          ),
+      ).toBe(true);
+    }
+    await panel.getByText("$ ls missing").click();
+    await expect(panel.getByText("missing: No such file")).toBeVisible();
     await panel.getByText(`$ ${command}`).click();
     await expect(panel.getByText("状态待确认")).toBeVisible();
     await expect(panel.locator("li")).toHaveCount(7);

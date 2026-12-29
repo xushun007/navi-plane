@@ -89,6 +89,7 @@ for (const width of [1280, 375]) {
       await expect(panel).toHaveCount(1);
       await expect(panel).toContainText("已完成 1/4");
       await expect(panel.getByText("进行中")).toBeVisible();
+      await page.locator(".bash-step summary").click();
       await expect(page.getByText("计划 · 校验金额和日期")).toBeVisible();
       await page
         .locator(".assistant")
@@ -106,6 +107,7 @@ for (const width of [1280, 375]) {
     await page.reload();
     await expect(panel.getByText("未完成", { exact: true })).toBeVisible();
     await expect(panel.locator(".spin")).toHaveCount(0);
+    await page.locator(".bash-step summary").click();
     await expect(page.getByText("计划 · 校验金额和日期")).toBeVisible();
   });
 }
