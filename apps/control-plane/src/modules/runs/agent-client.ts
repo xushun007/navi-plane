@@ -14,11 +14,45 @@ import { headers } from "../scheduling/registry.ts";
 
 // A transport failure or a replaced process cannot attest to storage loss.
 // Such nodes are skipped this round, never treated as a positive probe.
-export async function checkWorkspaces(nodes: NodeInfo[], input: Execution, signal: AbortSignal) {
-  if (!input.workspaceVersion && !input.workCheckpoint) return nodes;
+export async function* checkWorkspaces(nodes: NodeInfo[], input: Execution, signal: AbortSignal) {
+  if (!input.workspaceVersion && !input.workCheckpoint) {
+    yield { nodes, partial: false };
+    return;
+  }
+  // Preserve registry order for near-simultaneous replies. A failed reservation
+  // resumes the same probes, so a busy fast node cannot starve slower peers.
+  const stop = new AbortController();
+  const snapshot: NodeInfo[] = nodes.map((node) => ({ ...node, workspaceState: "unknown" }));
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onReady!: () => void;
+  const early = new Promise<void>((resolve) => {
+    onReady = () => {
+      timer ??= setTimeout(resolve, 40);
+    };
+  });
+  const all = probeAll(nodes, input, AbortSignal.any([signal, stop.signal]), (index, node) => {
+    snapshot[index] = node;
+    if (!stop.signal.aborted && node.workspaceState === "ready" && node.active < node.capacity)
+      onReady();
+  });
+  try {
+    const completed = await Promise.race([all, early]);
+    if (!completed && !signal.aborted) yield { nodes: snapshot.slice(), partial: true };
+    if (!signal.aborted) yield { nodes: completed || (await all), partial: false };
+  } finally {
+    clearTimeout(timer);
+    stop.abort();
+  }
+}
+async function probeAll(
+  nodes: NodeInfo[],
+  input: Execution,
+  signal: AbortSignal,
+  report: (index: number, node: NodeInfo) => void,
+) {
   const timeout = AbortSignal.any([signal, AbortSignal.timeout(2000)]);
   return Promise.all(
-    nodes.map(async (node): Promise<NodeInfo> => {
+    nodes.map(async (node, index): Promise<NodeInfo> => {
       try {
         const response = await fetch(`${node.endpoint}/workspace/probe`, {
           method: "POST",
@@ -34,7 +68,11 @@ export async function checkWorkspaces(nodes: NodeInfo[], input: Execution, signa
         });
         if (response.ok && response.body) {
           const proof = workspaceProbeResult.parse(await readReceipt(response.body));
-          if (proof.runtimeId === node.runtimeId) return { ...node, workspaceState: proof.state };
+          if (proof.runtimeId === node.runtimeId) {
+            const checked = { ...node, workspaceState: proof.state };
+            report(index, checked);
+            return checked;
+          }
         } else await response.body?.cancel();
       } catch {
         // No evidence for this node. Respect the existing queue deadline.

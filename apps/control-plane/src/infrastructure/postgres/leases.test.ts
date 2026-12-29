@@ -463,6 +463,25 @@ describe.skipIf(!url)("PostgreSQL run leases", () => {
     ]);
   });
 
+  it("keeps the fence for slower probes when a fast node loses its last slot", async () => {
+    const fast = {
+      ...node,
+      runtimeId: randomUUID(),
+      capacity: 1,
+      workspaceState: "ready" as const,
+    };
+    const a = await store.claim(await submit());
+    const b = await store.claim(await submit());
+    if (!a || !b) throw Error("Missing lease");
+    expect(await store.dispatch(a, [fast])).toEqual(fast);
+    expect(await store.dispatch(b, [fast], true)).toBeUndefined();
+    const slow = { ...fast, runtimeId: randomUUID() };
+    expect(await store.dispatch(b, [fast, slow])).toEqual(slow);
+    expect(await store.dispatch(b, [fast, slow])).toBeUndefined();
+    await store.finish(a, "INTERRUPTED");
+    await store.finish(b, "INTERRUPTED");
+  });
+
   it("admits a queued run before expiry and never applies the queue deadline after dispatch", async () => {
     const id = await submit();
     const full = { ...node, active: node.capacity };

@@ -72,9 +72,12 @@ export async function execute(lease: Lease, logger: FastifyBaseLogger) {
         (!input.personalSkill?.assets || node.skillPackages),
     );
     if (controller.signal.aborted) return;
-    const checked = await checkWorkspaces(candidates, input, controller.signal);
-    if (controller.signal.aborted) return;
-    const node = await dispatch(lease, checked);
+    let node: Awaited<ReturnType<typeof dispatch>>;
+    for await (const batch of checkWorkspaces(candidates, input, controller.signal)) {
+      if (controller.signal.aborted) return;
+      node = await dispatch(lease, batch.nodes, batch.partial);
+      if (node) break;
+    }
     if (!node) return;
     log = log.child({ runtimeId: node.runtimeId });
     log.info("run.dispatched");

@@ -130,11 +130,12 @@ it("binds the read-only storage probe to this process and never sends model inpu
     .mockResolvedValueOnce(Response.json({ runtimeId: node.runtimeId, state: "ready" }))
     .mockRejectedValueOnce(new Error("offline"));
   vi.stubGlobal("fetch", request);
-  await checkWorkspaces([node], input, signal);
+  await checkWorkspaces([node], input, signal).next();
   expect(request).not.toHaveBeenCalled();
   const bound = { ...input, workCheckpoint: randomUUID() };
   for (const expected of ["unknown", "ready", "unknown"]) {
-    expect((await checkWorkspaces([node], bound, signal))[0].workspaceState).toBe(expected);
+    const batch = await checkWorkspaces([node], bound, signal).next();
+    expect(batch.value?.nodes[0].workspaceState).toBe(expected);
   }
   expect(JSON.parse(request.mock.calls[0][1].body)).toEqual({
     sessionId: input.sessionId,
@@ -144,3 +145,66 @@ it("binds the read-only storage probe to this process and never sends model inpu
   });
   expect(node).not.toHaveProperty("workspaceState");
 });
+
+it.each(["reserve", "continue", "cancel"])(
+  "handles a pending workspace probe on %s",
+  async (mode) => {
+    const { checkWorkspaces } = await import(
+      "../../apps/control-plane/src/modules/runs/agent-client.ts"
+    );
+    const fast = {
+      runtimeId: randomUUID(),
+      endpoint: "http://fast",
+      active: 0,
+      capacity: 1,
+      target: null,
+    };
+    const slow = { ...fast, runtimeId: randomUUID(), endpoint: "http://slow" };
+    const input = {
+      text: "test",
+      sessionId: randomUUID(),
+      workspaceVersion: randomUUID(),
+      harnessState: null,
+      target: null,
+    };
+    const controller = new AbortController();
+    let complete!: () => void;
+    let aborted = false;
+    vi.stubGlobal("fetch", async (url: string, { signal }: { signal: AbortSignal }) => {
+      if (url.startsWith(slow.endpoint)) {
+        await new Promise<void>((resolve, reject) => {
+          complete = resolve;
+          signal.addEventListener(
+            "abort",
+            () => {
+              aborted = true;
+              reject(signal.reason);
+            },
+            { once: true },
+          );
+        });
+        return Response.json({ runtimeId: slow.runtimeId, state: "ready" });
+      }
+      return Response.json({ runtimeId: fast.runtimeId, state: "ready" });
+    });
+    const batches = checkWorkspaces([slow, fast], input, controller.signal);
+    const first = await batches.next();
+    expect(first.value).toMatchObject({
+      partial: true,
+      nodes: [{ workspaceState: "unknown" }, { workspaceState: "ready" }],
+    });
+    expect(aborted).toBe(false);
+    if (mode === "reserve") await batches.return(undefined);
+    else if (mode === "cancel") controller.abort();
+    else {
+      complete();
+      expect((await batches.next()).value).toMatchObject({
+        partial: false,
+        nodes: [{ workspaceState: "ready" }, { workspaceState: "ready" }],
+      });
+      expect(first.value?.nodes[0].workspaceState).toBe("unknown");
+    }
+    await expect(batches.next()).resolves.toMatchObject({ done: true });
+    expect(aborted).toBe(true);
+  },
+);

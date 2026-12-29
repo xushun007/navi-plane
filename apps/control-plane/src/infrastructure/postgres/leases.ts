@@ -18,7 +18,7 @@ export async function claim(id?: string): Promise<Lease | undefined> {
 }
 
 // Serialize only the database reservation. Never hold a lock across network I/O.
-export async function dispatch(lease: Lease, nodes: NodeInfo[]) {
+export async function dispatch(lease: Lease, nodes: NodeInfo[], partial = false) {
   return db.transaction(async (tx) => {
     // Workspace lifecycle operations also lock Workspace before Session.
     const [workspace] = await tx.execute(sql`SELECT w.id,w.storage_scope FROM workspaces w
@@ -62,6 +62,8 @@ export async function dispatch(lease: Lease, nodes: NodeInfo[]) {
       WHERE ${writable(lease)} AND NOT dispatched AND ${queueExpired} RETURNING id`);
     if (expired.length) return;
     if (!selected) {
+      // Pending probes may still find capacity. Keep this lease for the final pass.
+      if (partial) return;
       const failure = workspaceFailure(eligible);
       if (failure) {
         await tx.execute(sql`UPDATE runs SET status='FAILED',failure=${failure},finished=${now},sequence=sequence+1
