@@ -17,6 +17,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { prepareClaudeWorkspace as prepareWorkspace } from "../../apps/agent-server/src/harness/claude/workspace.ts";
 import {
   prepareWorkspace as prepareFiles,
+  probeWorkspace,
   WorkspaceError,
 } from "../../apps/agent-server/src/workspace/workspace.ts";
 
@@ -203,4 +204,29 @@ it("restores files independently of native session support", async () => {
       harnessState: { format: "other-v1", ref: "thread:opaque" },
     }),
   ).rejects.toThrow(WorkspaceError);
+});
+
+it("probes both committed references without allocating an attempt or following links", async () => {
+  const sessionId = randomUUID();
+  const workCheckpoint = randomUUID();
+  const ref = { sessionId, workCheckpoint, workspaceVersion: null };
+  expect(await probeWorkspace(ref)).toBe("workspace_missing");
+  await expect(stat(root)).rejects.toMatchObject({ code: "ENOENT" });
+  const { input, base } = await fixture(sessionId);
+  const both = { ...ref, workspaceVersion: input.workspaceVersion };
+  expect(await probeWorkspace({ ...both, workCheckpoint: null })).toBe("ready");
+  expect(await probeWorkspace(both)).toBe("workspace_missing");
+  const drafts = join(root, sessionId, "work-checkpoints");
+  await mkdir(drafts, { mode: 0o700 });
+  const checkpoint = join(drafts, workCheckpoint);
+  await writeFile(checkpoint, '{"files":[],"directories":[]}');
+  expect(await probeWorkspace(both)).toBe("ready");
+  expect(await probeWorkspace(ref)).toBe("ready");
+  expect(await probeWorkspace({ ...both, workspaceVersion: randomUUID() })).toBe(
+    "workspace_missing",
+  );
+  await rm(checkpoint);
+  await symlink(join(base, ".navi-v1"), checkpoint);
+  expect(await probeWorkspace(both)).toBe("workspace_invalid");
+  expect(await readdir(join(root, sessionId))).not.toContain("attempts");
 });

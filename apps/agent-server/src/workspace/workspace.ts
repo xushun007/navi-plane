@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { copyFile, lstat, mkdir, mkdtemp, open, opendir, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import type { Execution, WorkspaceRequest } from "@navi/protocol/internal";
+import type { Execution, WorkspaceProbeState, WorkspaceRequest } from "@navi/protocol/internal";
 import { session } from "@navi/protocol/public";
 import type { z } from "zod";
 import { decodeState, encodeState, maxSnapshotBytes, type shellState } from "./work-file.ts";
@@ -92,7 +92,45 @@ async function snapshotSource(snapshots: string, version: string, device: number
   return source;
 }
 
-async function readState(path: string, device: number, signal?: AbortSignal) {
+// Check accessibility without copying a snapshot, reading a large checkpoint or
+// creating any directories. Execution still validates and reads the full data.
+export async function probeWorkspace(
+  input: Pick<WorkspaceRequest, "sessionId" | "workspaceVersion" | "workCheckpoint">,
+): Promise<WorkspaceProbeState> {
+  try {
+    const root = resolve(process.env.NAVI_DATA_DIR || ".local/sessions");
+    const base = join(root, uuid(input.sessionId));
+    const storage = await checkedEntry(root);
+    const device = storage.dev;
+    if (!storage.isDirectory() || !(await checkedEntry(base, device)).isDirectory())
+      throw new WorkspaceError();
+    if (input.workspaceVersion) {
+      const snapshots = join(base, "snapshots");
+      if (!(await checkedEntry(snapshots, device)).isDirectory()) throw new WorkspaceError();
+      const source = await snapshotSource(snapshots, uuid(input.workspaceVersion), device);
+      const cwd = join(source, "workspace");
+      if (!(await checkedEntry(cwd, device)).isDirectory()) throw new WorkspaceError();
+      const dir = await open(
+        cwd,
+        constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
+      );
+      await dir.close();
+    }
+    if (input.workCheckpoint) {
+      const drafts = join(base, "work-checkpoints");
+      if (!(await checkedEntry(drafts, device)).isDirectory()) throw new WorkspaceError();
+      const handle = await openCheckpoint(join(drafts, uuid(input.workCheckpoint)), device);
+      await handle.close();
+    }
+    return "ready";
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT")
+      return "workspace_missing";
+    return error instanceof WorkspaceError ? "workspace_invalid" : "workspace_unavailable";
+  }
+}
+
+async function openCheckpoint(path: string, device: number) {
   const entry = await checkedEntry(path, device);
   if (!entry.isFile() || entry.nlink !== 1 || entry.size > maxSnapshotBytes)
     throw new WorkspaceError();
@@ -101,6 +139,16 @@ async function readState(path: string, device: number, signal?: AbortSignal) {
     const actual = await handle.stat();
     if (actual.ino !== entry.ino || actual.dev !== device || actual.nlink !== 1)
       throw new WorkspaceError();
+    return handle;
+  } catch (error) {
+    await handle.close();
+    throw error;
+  }
+}
+
+async function readState(path: string, device: number, signal?: AbortSignal) {
+  const handle = await openCheckpoint(path, device);
+  try {
     const bytes = await handle.readFile({ signal });
     const state = decodeState(bytes);
     return { bytes, state };

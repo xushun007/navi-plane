@@ -14,7 +14,7 @@ it("filters by model ref, rotates equal candidates, and drops failed probes", as
   );
   const target = { model: "fixture", ref: "a".repeat(64) };
   const first = {
-    executionProtocol: "workspace-v5-environment",
+    executionProtocol: "workspace-v6-preflight",
     runtimeId: randomUUID(),
     active: 0,
     capacity: 1,
@@ -50,7 +50,7 @@ it("deduplicates agent versions for selection while retaining all matching repli
   const agent = { id: "writer", name: "Writer", description: "", tools: [] };
   const version = { model: "fixture", ref: "f".repeat(64), agent };
   const nodes = ["one", "two"].map(() => ({
-    executionProtocol: "workspace-v5-environment",
+    executionProtocol: "workspace-v6-preflight",
     runtimeId: randomUUID(),
     active: 0,
     capacity: 1,
@@ -82,7 +82,7 @@ it.each([false, true])(
       target,
       active: 0,
       capacity: 1,
-      executionProtocol: "workspace-v5-environment",
+      executionProtocol: "workspace-v6-preflight",
       runtimeId: randomUUID(),
     }));
     const urls = ["http://plain", "http://sandbox"];
@@ -104,3 +104,43 @@ it.each([false, true])(
     expect((await agentCapabilities(sandbox.ref))?.target).toBeNull();
   },
 );
+
+it("binds the read-only storage probe to this process and never sends model inputs", async () => {
+  const { checkWorkspaces } = await import(
+    "../../apps/control-plane/src/modules/runs/agent-client.ts"
+  );
+  const node = {
+    runtimeId: randomUUID(),
+    endpoint: "http://host",
+    active: 0,
+    capacity: 1,
+    target: null,
+  };
+  const signal = new AbortController().signal;
+  const input = {
+    text: "sensitive",
+    sessionId: randomUUID(),
+    workspaceVersion: null,
+    harnessState: null,
+    target: null,
+  };
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ runtimeId: randomUUID(), state: "ready" }))
+    .mockResolvedValueOnce(Response.json({ runtimeId: node.runtimeId, state: "ready" }))
+    .mockRejectedValueOnce(new Error("offline"));
+  vi.stubGlobal("fetch", request);
+  await checkWorkspaces([node], input, signal);
+  expect(request).not.toHaveBeenCalled();
+  const bound = { ...input, workCheckpoint: randomUUID() };
+  for (const expected of ["unknown", "ready", "unknown"]) {
+    expect((await checkWorkspaces([node], bound, signal))[0].workspaceState).toBe(expected);
+  }
+  expect(JSON.parse(request.mock.calls[0][1].body)).toEqual({
+    sessionId: input.sessionId,
+    runtimeId: node.runtimeId,
+    workCheckpoint: bound.workCheckpoint,
+    workspaceVersion: null,
+  });
+  expect(node).not.toHaveProperty("workspaceState");
+});

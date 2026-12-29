@@ -67,6 +67,8 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       if (!reader && req.headers.authorization !== `Bearer ${token}`)
         return res.writeHead(403).end();
       if (noNode && !reader) return res.writeHead(503).end();
+      if (req.url === "/workspace/probe")
+        return res.end(JSON.stringify({ runtimeId, state: "ready" }));
       if (req.url === "/capabilities")
         return res.end(
           JSON.stringify({

@@ -14,6 +14,7 @@ import {
   serviceRequest,
   volumeImport,
   volumeLookup,
+  workspaceProbe,
 } from "@navi/protocol/internal";
 import { serviceLogger } from "@navi/protocol/logging";
 import { approvalDecision, bodyLimit, mcpCheck, steerInput, traceRef } from "@navi/protocol/public";
@@ -36,6 +37,7 @@ import { terminalSession } from "./sandbox/terminal.ts";
 import { browseVolume } from "./sandbox/volume-files.ts";
 import { importVolumeFile } from "./sandbox/volume-import.ts";
 import { workspaceHandler } from "./workspace/api.ts";
+import { probeWorkspace } from "./workspace/workspace.ts";
 
 // Validate the experimental isolation contract before advertising the adapter.
 if (loadRegistry().capabilities.agents.some((a) => a.harness === codexHarness)) await checkCodex();
@@ -72,6 +74,12 @@ await app.register(websocket, {
 });
 app.get("/terminal", { websocket: true }, (socket) => terminalSession(socket));
 app.post("/workspace", workspaceHandler);
+app.post("/workspace/probe", { bodyLimit: 1024 }, async (req, reply) => {
+  const parsed = workspaceProbe.safeParse(req.body);
+  if (!parsed.success) return reply.code(400).send();
+  if (parsed.data.runtimeId !== runtimeId) return reply.code(409).send();
+  return { runtimeId, state: await probeWorkspace(parsed.data) };
+});
 app.get("/preview/socket", { websocket: true }, (socket, req) => {
   try {
     const header = req.headers["x-navi-preview"];

@@ -39,7 +39,9 @@ async function contextFor(sessionId: string) {
 
 export async function loadInput(lease: Lease) {
   const [row] =
-    await db.execute(sql`SELECT r.*,(SELECT git FROM workspaces WHERE session_id=s.id) AS workspace_git,s.target,s.personal_skills,s.workspace_version,s.harness_state,
+    await db.execute(sql`SELECT r.*,(SELECT git FROM workspaces WHERE session_id=s.id) AS workspace_git,
+ CASE WHEN s.target->'cloud'->>'storage'='agenticfs' THEN
+ COALESCE((SELECT storage_scope FROM workspaces WHERE session_id=s.id),s.sandbox->>'sandboxScope') END AS storage_scope,s.target,s.personal_skills,s.workspace_version,s.harness_state,
  CASE WHEN s.target->'cloud'->>'workRoot' IS DISTINCT FROM 'volume' THEN s.work_checkpoint END AS work_checkpoint,
  CASE WHEN s.sandbox->>'state' IN ('running','paused') THEN s.sandbox->>'id' END AS sandbox_id,s.sandbox->>'sandboxScope' AS sandbox_scope,s.tenant_id,s.owner_id FROM
  (SELECT * FROM runs WHERE ${owned(lease)} AND NOT dispatched) r
@@ -75,6 +77,7 @@ export async function loadInput(lease: Lease) {
     workspaceGit: row.workspace_git ?? undefined,
     harnessState: row.harness_state,
     workCheckpoint: row.work_checkpoint ?? undefined,
+    storageScope: row.storage_scope ?? undefined,
     sandboxScope: row.sandbox_id ? (row.sandbox_scope ?? undefined) : undefined,
     sandboxId: row.sandbox_id ?? undefined,
     history: row.target ? await contextFor(data.sessionId) : undefined,
