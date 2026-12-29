@@ -132,7 +132,7 @@
 - 首次绑定会话前可发起 assign 动作，传 revision、ref 和请求幂等键。ref 为空值表示取消指派，已定时任务应先换到另一个有效智能体。执行后沿用会话，不允许改派。创建请求中的 assigneeRef 保留初始值，当前执行者以 executor 为准。assignments 按版本倒序列出变更。
 - 控制面从注册表解析版本并保存公开快照。手动和定时启动采用同一版本。指定的执行节点暂时离线时按原目标排队，禁止降级到默认模型。任务详情的运行实例 ID 可用于追查实际接单节点。
 
-升级所有控制面至 [017.sql](../apps/control-plane/src/infrastructure/postgres/migrations/017.sql) 后再开放指派。历史任务通过已绑定会话显示执行者，不补造指派记录。
+统一升级所有控制面并完成 017、018 两项迁移后再开放指派和拆分。历史任务通过已绑定会话显示执行者，不补造指派记录。
 
 
 浏览器指派验收使用本地 task-advice 测试服务和独立数据库。依次注册 advisor-test 和 writer-test 两个无工具的测试智能体，指定 NAVI_E2E_URL 和 NAVI_ASSIGNMENT_DEMO=1，运行 `pnpm exec playwright test tests/e2e/tasks.spec.ts -g "pins a registered"`。验证改派时保留输入、提交指令前的确认、执行后锁定会话和查看运行实例。
