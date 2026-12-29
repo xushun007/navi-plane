@@ -274,6 +274,16 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
           }
           expect((await decide(choice !== "approve")).statusCode).toBe(409);
           await task;
+          const receipt = await app.inject(`/v1/runs/${result.id}/approval/${id}`);
+          if (choice === "stop") expect(receipt.statusCode).toBe(404);
+          else {
+            expect(receipt.json()).toMatchObject({
+              runId: result.id,
+              id,
+              allow: choice === "approve",
+            });
+            expect((await decide(choice === "approve")).statusCode).toBe(204);
+          }
           const completed = await reload();
           if (choice === "stop") expect(completed.status).toBe("CANCELLED");
           else

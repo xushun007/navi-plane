@@ -33,6 +33,12 @@ export const skillProfile = z.strictObject({
   version: z.string().regex(/^[a-f0-9]{64}$/),
 });
 export const approvalDecision = z.strictObject({ id: z.uuid(), allow: z.boolean() });
+export const approvalReceipt = approvalDecision.extend({
+  runId: z.uuid(),
+  decidedAt: z.iso.datetime(),
+  runtimeId: z.uuid().nullable(),
+  owner: identity,
+});
 export const mcpProfile = z.strictObject({
   requireApproval: z
     .array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_-]{0,63}$/))

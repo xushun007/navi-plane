@@ -75,6 +75,35 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       expect((await call(0, "/executions")).json().items).toMatchObject([
         { id: first.id, dispatched: true },
       ]);
+      const stepId = randomUUID();
+      const receiptPath = `${task}/approval/${stepId}`;
+      await store.updateSteps(lease, [
+        {
+          id: stepId,
+          tool: "mcp",
+          name: "test.lookup",
+          status: "running",
+          approval: { status: "pending", fields: ["privateField"] },
+        },
+      ]);
+      expect((await call(0, receiptPath)).statusCode).toBe(404);
+      const decide = (i: number, allow: boolean) =>
+        call(i, `${task}/approval`, "POST", { id: stepId, allow });
+      expect((await decide(1, true)).statusCode).toBe(409);
+      const retries = await Promise.all([decide(0, false), decide(0, false)]);
+      expect(retries.map((r) => r.statusCode)).toEqual([204, 204]);
+      expect((await decide(1, false)).statusCode).toBe(409);
+      expect((await decide(0, true)).statusCode).toBe(409);
+      const saved = (await call(0, receiptPath)).json();
+      expect(saved).toEqual({
+        id: stepId,
+        runId: first.id,
+        allow: false,
+        owner: { tenantId, ownerId: "one" },
+        runtimeId: expect.any(String),
+        decidedAt: expect.any(String),
+      });
+      for (const i of [1, 2]) expect((await call(i, receiptPath)).statusCode).toBe(404);
       expect(await store.attachTrace(lease, { id: "a".repeat(32), project: "b".repeat(64) })).toBe(
         true,
       );
@@ -93,6 +122,8 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       expect(
         await store.succeed(lease, null, undefined, [{ name: "output.txt", content: "result" }]),
       ).toBe(true);
+      expect((await decide(0, false)).statusCode).toBe(204);
+      expect((await decide(0, true)).statusCode).toBe(409);
       const [completed] = run.array().parse((await call(0, `${path}/runs`)).json());
       expect(completed.files).toHaveLength(2);
       // Exercise the storage guards directly, without the HTTP cursor check.
@@ -171,6 +202,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       vi.resetModules();
       const next = await import("../../apps/control-plane/src/storage.ts");
       try {
+        expect(await next.getApprovalReceipt(accounts[0], first.id, stepId)).toEqual(saved);
         expect(await next.receipt(accounts[0], key)).toMatchObject({ data: { id: first.id } });
         expect(await next.receipt({ tenantId: "local", ownerId: "local" }, key)).toBeNull();
       } finally {

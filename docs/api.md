@@ -46,6 +46,8 @@ curl -sS "$base/submission" -H "Idempotency-Key: $key"
 | GET /v1/runs/:id/trace | 302 打开对应的 Langfuse 追踪。无记录返回 404，同项目实例不可用或链接解析失败返回 503 |
 | GET /v1/runs/:id/events | SSE 依序重放并订阅 Run 事件，可传 after 或 Last-Event-ID |
 | PUT /v1/runs/:id/feedback | 提交 value 为 up、down 或 null 的反馈 |
+| POST /v1/runs/:id/approval | 提交工具步骤的 `{id, allow}`。首次保存和相同决定重试返回 204，决定冲突或无权提交返回 409 |
+| GET /v1/runs/:id/approval/:stepId | 查询当前账号的工具确认回执，返回 runId、id、allow、decidedAt（UTC）、owner、runtimeId。没有记录或不可见返回 404。回执仅表示决定已保存 |
 | POST /v1/runs/:id/cancel | 停止当前 Run，保留已有输出 |
 
 ## 发送与重试

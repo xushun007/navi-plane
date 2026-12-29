@@ -36,7 +36,11 @@ function Decision({
     setStatus("提交中…");
     try {
       const result = await api.approve(runId, id, allow);
-      setStatus(result === "closed" ? "请求已处理或已失效" : "已提交，等待执行实例确认");
+      setStatus(
+        result === null
+          ? "请求已处理或已失效"
+          : `已记录「${result ? "允许一次" : "拒绝"}」，等待执行实例确认`,
+      );
     } catch {
       setStatus("提交结果未知，请刷新核对");
     }

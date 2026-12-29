@@ -4,6 +4,17 @@
 
 本页用于架构评审和选择下一步改动。每轮评审回答三个问题：哪些边界已经稳定？替换一个实现会影响哪些模块？下一步用什么测试证明耦合已经解除？
 
+## ARCH-027
+
+### 2026-12-29 · 工具确认回执与并发决定
+
+备份演练暂缓。沿用 Identity 和资源归属边界，先解决一次工具确认在响应丢失或多端竞争时如何核对的问题。
+
+- [Multica 的评论幂等实现](https://github.com/multica-ai/multica/blob/b8ff9cd42915d5e14d11deeabfda36926324737d/server/internal/handler/comment_idempotency.go)按作者限定回执并核对目标。这里用会话归属限定可见性，复用 Run 与步骤的唯一键。
+- [Paperclip 的审批实现](https://github.com/paperclipai/paperclip/blob/master/server/src/lib/approval-records.ts)在并发更新后核对最终状态，相同决定返回已有结果。这里保留首次写入，相同决定返回 204，冲突返回 409。客户端遇到不确定结果只查询一次，不重放授权。
+
+[工具确认回执](../docs/capabilities.md#按需加载和逐次确认)只证明决定已落库。执行器仍需有效租约和单次许可。回执随 Run 删除，owner 来自会话归属。匿名模式无法区分个人，后续支持委托时需单独记录决定人。未引入企业审批流或通用审计平台。
+
 ## ARCH-026
 
 ### 2026-12-29 · 资源归属和外部事件准入

@@ -177,3 +177,43 @@ for (const allow of [true, false]) {
     }
   });
 }
+
+for (const outcome of ["lost", "conflict", "unknown"] as const) {
+  test(`reconciles a tool choice without repeating the POST (${outcome})`, async ({ page }) => {
+    const stepId = crypto.randomUUID();
+    const { id, release } = await task(page, true, stepId);
+    try {
+      const methods: string[] = [];
+      await page.route(`**/v1/runs/${id}/approval**`, (route) => {
+        const req = route.request();
+        methods.push(req.method());
+        if (req.method() === "POST")
+          return outcome === "conflict" ? route.fulfill({ status: 409 }) : route.abort();
+        expect(new URL(req.url()).pathname).toBe(`/v1/runs/${id}/approval/${stepId}`);
+        if (outcome === "unknown") return route.fulfill({ status: 404 });
+        return route.fulfill({
+          json: {
+            id: stepId,
+            runId: id,
+            allow: outcome === "lost",
+            owner: { tenantId: "local", ownerId: "local" },
+            runtimeId: crypto.randomUUID(),
+            decidedAt: new Date().toISOString(),
+          },
+        });
+      });
+      const card = page.getByRole("region", { name: "工具调用确认" });
+      await card.getByRole("button", { name: "允许一次" }).click();
+      await expect(card).toContainText(
+        outcome === "unknown"
+          ? "提交结果未知"
+          : outcome === "conflict"
+            ? "已记录「拒绝」"
+            : "已记录「允许一次」",
+      );
+      expect(methods).toEqual(["POST", "GET"]);
+    } finally {
+      release();
+    }
+  });
+}

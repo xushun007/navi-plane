@@ -2,7 +2,11 @@
 // unchecked storage helpers private to the PostgreSQL adapter.
 
 export { workspaceVersion } from "./domain/workspace.ts";
-export { readDecision, recordDecision } from "./infrastructure/postgres/approvals.ts";
+export {
+  getApprovalReceipt,
+  readDecision,
+  recordDecision,
+} from "./infrastructure/postgres/approvals.ts";
 export { download } from "./infrastructure/postgres/artifact-queries.ts";
 export {
   disabledSkills,

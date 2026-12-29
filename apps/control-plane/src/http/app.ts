@@ -22,6 +22,7 @@ import {
   createSession,
   download,
   enqueueSteering,
+  getApprovalReceipt,
   getRun,
   history,
   listExecutions,
@@ -179,6 +180,10 @@ app.put("/v1/runs/:id/feedback", async (req, reply) => {
   const { value } = z.object({ value: feedback }).parse(req.body);
   const updated = await saveFeedback(req.principal, params.parse(req.params).id, value);
   return updated ?? reply.code(404).send();
+});
+app.get("/v1/runs/:id/approval/:stepId", async (req, reply) => {
+  const { id, stepId } = z.object({ id: z.uuid(), stepId: z.uuid() }).parse(req.params);
+  return (await getApprovalReceipt(req.principal, id, stepId)) ?? reply.code(404).send();
 });
 app.post("/v1/runs/:id/approval", async (req, reply) => {
   const { id } = params.parse(req.params);

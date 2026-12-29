@@ -1,5 +1,6 @@
 import {
   type ArtifactRef,
+  approvalReceipt,
   capabilities,
   executionPage,
   identity,
@@ -63,15 +64,24 @@ export const api = {
       }),
     ),
   approve: async (runId: string, id: string, allow: boolean) => {
-    const res = await fetch(`/v1/runs/${runId}/approval`, {
+    const path = `/v1/runs/${runId}/approval`;
+    const res = await fetch(path, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id, allow }),
       signal: AbortSignal.timeout(10000),
+    }).catch(() => undefined);
+    if (res?.status === 204) return allow;
+    // Another tab may have won, or the POST response may have been lost. Never replay it.
+    const lookup = await fetch(`${path}/${id}`, {
+      signal: AbortSignal.timeout(5000),
+      cache: "no-store",
     });
-    if (res.status === 409) return "closed";
-    if (res.status !== 204) throw new Error();
-    return "sent";
+    if (lookup.status === 404 && res?.status === 409) return null;
+    if (!lookup.ok) throw new Error();
+    const receipt = approvalReceipt.parse(await lookup.json());
+    if (receipt.runId !== runId || receipt.id !== id) throw new Error();
+    return receipt.allow;
   },
   skillRevision: async (id: string) => skillPreview.parse(await request(`skills/${id}`)),
   skills: async () => skillRecord.array().parse(await request("skills")),
