@@ -2,7 +2,7 @@
 
 评估发现的问题清单。修复 Agent 按此文件循环工作，状态以 `loop/ISSUES.md` 为唯一记录。
 
-## 最新增量评审（2026-12-25）
+## 历史增量评审（2026-12-25）
 
 - 范围：`f5fe3f9 → 8d59ee9`，重点复核 LP-004、LP-016、LP-017 修复、多文件项目版本、实时执行状态与 Workspace 维护。
 - 结论：18 项中 13 项 FIXED、5 项 OPEN；未确认新增 P0。LP-004、LP-016 和 LP-017 的 succeed 目标路径修复有效；检查点发布仍有同类 P1 死锁，单列 LP-018，不撤销 LP-017 原路径的修复结论。
@@ -66,6 +66,14 @@
 - 验证: d02af6d，lint、typecheck、12 项测试通过，含 PostgreSQL 过期写入与取消派发校验。
 
 ## P1 — 性能 / 正确性 / 演进基础
+
+<a id="lp-025"></a>
+### LP-025 Langfuse export fails behind an outbound proxy
+- 状态: OPEN
+- 位置: [Agent tracing](../apps/agent-server/src/observability/tracing.ts), [ARCH-023](ARCHITECTURE.md#arch-023)
+- 问题: Behind the cloud environment proxy, both successful task runs had local trace IDs but no observations in Langfuse. Enabling the Node environment proxy restored link generation alone. The missing export does not block task delivery.
+- 验收: Verify direct, HTTPS proxy and NO_PROXY routing for export and link lookup. Read back the expected run and session using the Langfuse v2 observations API with content capture off. On export failure, log a sanitized diagnostic without blocking delivery or replaying work. Do not log credentials, proxy URLs or prompt content.
+- 验证: Open as of 87eab79. A standalone OTLP exporter with explicit httpAgentOptions.proxyEnv delivered one synthetic observation. The application path remains unverified after any fix.
 
 <a id="lp-023"></a>
 ### LP-023 Queue expiry depends on a free control-plane execution slot
