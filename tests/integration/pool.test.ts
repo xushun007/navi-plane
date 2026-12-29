@@ -212,7 +212,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
           .parse(await api(path))
           .at(-1);
       expect(await latest()).toMatchObject({ id: queued.id, status: "RUNNING", runtimeId: null });
-      start("agent-server", { AGENT_PORT: String(a), AGENT_CAPACITY: "1" });
+      const recoveredAgent = start("agent-server", { AGENT_PORT: String(a), AGENT_CAPACITY: "1" });
       await expect
         .poll(latest, { timeout: 12000 })
         .toMatchObject({ id: queued.id, status: "SUCCEEDED" });
@@ -301,6 +301,38 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       const revisions = htmlVersions.parse(await (await fetch(versions(two))).json());
       expect(revisions).toEqual([output]);
       expect(await (await download(two)).text()).toBe("<!doctype html><h1>月报 42</h1>");
+      // A healthy runtime with the same model can still have a different data mount.
+      await stop(recoveredAgent);
+      start("agent-server", {
+        AGENT_PORT: String(b),
+        AGENT_CAPACITY: "1",
+        NAVI_DATA_DIR: join(dir, "isolated"),
+      });
+      const health = () => api("/runtimes");
+      await expect
+        .poll(health, { timeout: 10000 })
+        .toMatchObject([{ healthy: false }, { healthy: true }]);
+      const before = requests.length;
+      const missing = run.parse(await api(path, { text: "missing-mount" }));
+      await expect.poll(latest, { timeout: 10000 }).toMatchObject({
+        id: missing.id,
+        status: "FAILED",
+        failure: "workspace_missing",
+        runtimeId: null,
+        answer: "",
+      });
+      expect(requests).toHaveLength(before);
+
+      // Restore one eligible runtime and explicitly submit the next turn.
+      start("agent-server", { AGENT_PORT: String(a), AGENT_CAPACITY: "1" });
+      await expect
+        .poll(health, { timeout: 10000 })
+        .toMatchObject([{ healthy: true }, { healthy: true }]);
+      const runtimes = await health();
+      const resumed = await turn(one, "resume-after-remount");
+      expect(runtimes).toMatchObject([{ runtimeId: resumed.runtimeId }, { healthy: true }]);
+      expect(requests).toHaveLength(before + 1);
+      expect(await readFile(await markerPath(dir, one, "resume-after-remount"), "utf8")).toBe(one);
       for (const secret of [
         env.AGENT_TOKEN,
         env.MODEL_API_KEY,
@@ -322,5 +354,5 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       await rm(dir, { recursive: true, force: true });
     }
   },
-  45000,
+  60000,
 );
