@@ -83,6 +83,31 @@ it("pins cloud sessions across credentials and capacity changes but rejects runt
   );
 });
 
+it("routes bound work and lifecycle requests exclusively to the original authority", () => {
+  const owner = loadRegistry({ ...local, ...cloud });
+  const other = loadRegistry({ ...local, ...cloud, SANDBOX_API_KEY: "other" });
+  const target = owner.capabilities.target;
+  if (!target || !owner.sandboxScope) throw Error("Missing target");
+  expect(other.capabilities.target).toEqual(target);
+  const request = {
+    sessionId: crypto.randomUUID(),
+    id: "one",
+    target,
+    sandboxScope: owner.sandboxScope,
+  };
+  expect(other.resolveBound(request)).toBeUndefined();
+  expect(owner.resolveBound(request)).toBeDefined();
+  for (const action of ["inspect", "pause", "resume", "destroy"] as const) {
+    const route = (nodes: (typeof owner)[]) =>
+      nodes.filter((node) => node.resolveSandbox({ ...request, action }));
+    expect(route([other])).toHaveLength(0);
+    expect(route([other, owner])).toEqual([owner]);
+    expect(!!owner.resolveSandbox({ ...request, action, sandboxScope: undefined })).toBe(
+      action === "inspect",
+    );
+  }
+});
+
 it("selects an entire environment source to prevent credential redirection", () => {
   expect(parseSandbox(sandboxEnvironment(cloud, {}))?.apiKey).toBe(cloud.SANDBOX_API_KEY);
   const partial = sandboxEnvironment(

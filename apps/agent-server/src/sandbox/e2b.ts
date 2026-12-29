@@ -9,7 +9,13 @@ import { getProxyForUrl } from "proxy-from-env";
 import { RecordReader } from "../workspace/work-file.ts";
 import { bindVolume, mountCheck, storageMetadata, volumeRoot } from "./agenticfs.ts";
 import { restoreStream } from "./checkpoint.ts";
-import { type E2BConfig, packageEnvironment, sandboxScope, volumePath } from "./config.ts";
+import {
+  allowsSandboxAction,
+  type E2BConfig,
+  packageEnvironment,
+  sandboxScope,
+  volumePath,
+} from "./config.ts";
 import { SandboxFailure } from "./failure.ts";
 import type { Guest } from "./session.ts";
 
@@ -81,7 +87,12 @@ async function inspect(
   }
 }
 
-export async function manageE2B(config: E2BConfig, { sessionId, id, action }: SandboxRequest) {
+export async function manageE2B(config: E2BConfig, request: SandboxRequest) {
+  const { sessionId, id, action } = request;
+  // A foreign account may return 404 for a live sandbox. Guard direct
+  // adapter calls too, before any lookup can be mistaken for a release.
+  if (!allowsSandboxAction(sandboxScope(config), request))
+    throw Error("Sandbox ownership mismatch");
   const { E2B } = await import("e2b");
   const client = new E2B(options(config));
   const info = await inspect(config, sessionId, id);
