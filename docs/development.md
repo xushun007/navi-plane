@@ -93,6 +93,8 @@ pnpm artifacts:migrate --offline-copy
 
 ### 运行数据库集成测试
 
+`pnpm test:pool` 必须提供 NAVI_TEST_DATABASE_URL。仅设置 DATABASE_URL 会在收集用例前报错。单元和数据库测试均跳过 .local 下的缓存副本。
+
 本地数据库脚本已启动时，可用以下命令创建专用测试库。只需在首次运行时建库。
 
 ```sh
