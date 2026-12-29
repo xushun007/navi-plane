@@ -25,6 +25,22 @@ LANGFUSE_CAPTURE_CONTENT=false
 
 控制面和 Agent Server 将 JSON 日志写到标准输出。按 `runId` 过滤，核对 `sessionId`、`runtimeId` 和 `traceId`。分配实例、开始追踪之前的日志只包含当时已知的字段。设置进程环境变量 `LOG_LEVEL` 可选择 debug、info（默认）、warn、error 或 silent。服务日志仅记录错误类别和允许的诊断码，内容采集开关只影响 Langfuse。
 
+### 区分响应慢与调用失败
+
+即使没有启用 Langfuse，也可按同一 runId 查看 Agent Server 的 agent.completed、agent.failed 或 agent.interrupted 日志。elapsedMs 从 Agent 开始处理本轮算起，不含控制面排队。firstTextMs 是首次收到正文片段时的耗时，包含准备工作和此前的工具调用。思考、工具进展和心跳均不算正文，没有正文时省略该字段。
+
+模型调用失败时，对照 agent.failed 和 run.failed 的 reason，以及 Langfuse 中 navi.run 的状态消息。若模型提供了可识别的错误分类，三处使用相同的诊断码。
+
+| 诊断码 | 先检查 |
+| --- | --- |
+| `model_auth` | 密钥、项目与模型授权 |
+| `model_billing` | 余额与计费状态 |
+| `model_rate_limit` | 请求频率与并发额度 |
+| `model_unavailable` | 模型服务与网关可用性 |
+| `model_request` | 模型支持的参数及输入限制 |
+
+无法细分时保留 `model`，不从错误正文猜测原因。控制面超时、取消和传输中断可能与 Agent 观察到的结果不同，最终状态以控制面记录为准。诊断码不触发自动重试。
+
 ## 内容采集
 
 默认关闭内容采集。设置 `LANGFUSE_CAPTURE_CONTENT=true` 并重启 Agent Server 后，新请求会发送用户输入、回复正文和模型公开返回的思考文本。思考文本按顺序合并到 Generation 的 `metadata.thinking`，仅在收到内容时写入。上述文本可能引用附件内容。追踪不直接采集附件、文件名、签名或工具参数。

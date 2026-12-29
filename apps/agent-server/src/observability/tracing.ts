@@ -9,7 +9,7 @@ import {
   setLangfuseTracerProvider,
   startObservation,
 } from "@langfuse/tracing";
-import type { AgentEvent, Execution } from "@navi/protocol/internal";
+import { type AgentEvent, agentFailureReason, type Execution } from "@navi/protocol/internal";
 import type { Usage } from "@navi/protocol/public";
 import { TracerProvider } from "@opentelemetry/sdk-trace";
 
@@ -168,6 +168,8 @@ function startRun(input: Execution, capture: boolean, log: TraceLogger) {
           case "step": {
             const { id, tool, status } = event.step;
             if (status === "running") {
+              // Approval updates can repeat the same running step.
+              if (tools.has(id)) break;
               const span = root.startObservation(
                 tool,
                 { metadata: { runId: metadata.runId, stepId: id } },
@@ -188,7 +190,7 @@ function startRun(input: Execution, capture: boolean, log: TraceLogger) {
             break;
           }
           case "error":
-            status = event.reason;
+            status = agentFailureReason(event);
             break;
           case "done": {
             status = "success";

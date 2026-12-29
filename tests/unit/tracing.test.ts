@@ -45,7 +45,7 @@ it.each([false, true])("exports Langfuse observations with capture=%s", async (c
       transcriptMissing: false,
     });
     run?.model("fixture-model");
-    for (const status of ["running", "success"] as const)
+    for (const status of ["running", "running", "success"] as const)
       run?.record({ type: "step", step: { id, tool: "save", status, name: "private-name.txt" } });
     run?.record({ type: "thinking.delta", text: "private-" });
     run?.record({ type: "thinking.delta", text: "thinking" });
@@ -59,6 +59,17 @@ it.each([false, true])("exports Langfuse observations with capture=%s", async (c
       usage: { input: 12, output: 4, read: 3, write: 1, cost: null },
     });
     run?.end(false);
+    const failed = tracing.start({
+      sessionId,
+      runId: randomUUID(),
+      target: { model: "fixture-model", ref: "a".repeat(64) },
+      workspaceVersion: null,
+      harnessState: null,
+      text: "private-failure",
+    });
+    failed?.model("fixture-model");
+    failed?.record({ type: "error", reason: "model", modelFailure: "model_rate_limit" });
+    failed?.end(false);
     await tracing.shutdown();
     const payload = requests.join("");
     for (const key of [
@@ -71,6 +82,7 @@ it.each([false, true])("exports Langfuse observations with capture=%s", async (c
       "sdk+postgres",
       "recoveredTurns",
       "navi.run",
+      "model_rate_limit",
       "usage_details",
       "20",
     ])

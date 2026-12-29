@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import websocket from "@fastify/websocket";
 import {
+  agentFailureReason,
   dispatchHeader,
   dispatchRejection,
   type Execution,
@@ -216,6 +217,10 @@ app.post("/steer", async (req, reply) => {
 });
 
 async function* events(input: Execution, controller: AbortController, inbox?: SteeringInbox) {
+  const started = performance.now();
+  const elapsed = () => Math.round(performance.now() - started);
+  let firstTextMs: number | undefined;
+  const timing = () => ({ elapsedMs: elapsed(), firstTextMs });
   const trace = tracing?.start(input);
   const log = app.log.child({
     sessionId: input.sessionId,
@@ -243,17 +248,19 @@ async function* events(input: Execution, controller: AbortController, inbox?: St
     );
     for await (const event of guardedEvents(input, stream, controller.signal)) {
       trace?.record(event);
-      if (event.type === "error") log.warn({ reason: event.reason }, "agent.failed");
+      if (event.type === "delta") firstTextMs ??= elapsed();
+      if (event.type === "error")
+        log.warn({ ...timing(), reason: agentFailureReason(event) }, "agent.failed");
       if (event.type === "step")
         log.info(
           { tool: event.step.tool, status: event.step.status, stepId: event.step.id },
           "tool.updated",
         );
-      if (event.type === "done") log.info({ usage: event.usage }, "agent.completed");
+      if (event.type === "done") log.info({ ...timing(), usage: event.usage }, "agent.completed");
       yield `${JSON.stringify(event)}\n`;
     }
   } catch (err) {
-    log.warn({ err, aborted: controller.signal.aborted }, "agent.interrupted");
+    log.warn({ ...timing(), err, aborted: controller.signal.aborted }, "agent.interrupted");
     if (!controller.signal.aborted) trace?.record({ type: "error", reason: "model" });
     // An incomplete stream fails the Run. Never serialize SDK errors or credentials.
     if (!controller.signal.aborted) yield `${JSON.stringify({ type: "error", reason: "model" })}\n`;

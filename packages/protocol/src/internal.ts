@@ -177,6 +177,11 @@ export const agentEvent = z.discriminatedUnion("type", [
 ]);
 export type AgentEvent = z.infer<typeof agentEvent>;
 
+// Older agents may report only "model". Ignore model details for unrelated errors.
+export function agentFailureReason(event: Extract<AgentEvent, { type: "error" }>) {
+  return event.reason === "model" ? (event.modelFailure ?? event.reason) : event.reason;
+}
+
 export const executionProtocol = "workspace-v6-preflight";
 export const runtimeHealth = capabilities.extend({
   storageScope: sandboxScope,

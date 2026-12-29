@@ -300,6 +300,7 @@ it.each([
     await run.write(`${JSON.stringify({ type: "error", reason, modelFailure })}\n`);
     await run.task;
     expect(store.finish).toHaveBeenCalledWith(lease, "FAILED", expected);
+    expect(warn).toHaveBeenCalledWith({ reason: expected }, "run.failed");
     expect(store.dispatch).toHaveBeenCalledTimes(1);
     expect(store.succeed).not.toHaveBeenCalled();
   },

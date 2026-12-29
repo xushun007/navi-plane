@@ -1,3 +1,4 @@
+import { agentFailureReason } from "@navi/protocol/internal";
 import { bodyLimit, type ContextReport, type Step } from "@navi/protocol/public";
 import type { FastifyBaseLogger } from "fastify";
 import {
@@ -214,8 +215,7 @@ export async function execute(lease: Lease, logger: FastifyBaseLogger) {
       }
       if (event.type === "error") {
         deadlines.stop();
-        const reason =
-          event.reason === "model" ? (event.modelFailure ?? event.reason) : event.reason;
+        const reason = agentFailureReason(event);
         await finish(lease, "FAILED", reason);
         log.warn({ reason }, "run.failed");
         return;
