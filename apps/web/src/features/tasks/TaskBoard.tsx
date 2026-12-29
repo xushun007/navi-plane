@@ -18,6 +18,7 @@ import { failureMessage } from "../runs/Execution";
 import { RunVerification } from "../verification/RunVerification";
 
 import { AdviceRecord, AdviceRequest, EditSuggestion } from "./TaskAdvice";
+import { TaskAssignee } from "./TaskAssignee";
 import { TaskStages } from "./TaskStages";
 import { TaskVersions } from "./TaskVersions";
 
@@ -103,6 +104,7 @@ function useMutation() {
 
 function Create({ sessions, created }: { sessions: Session[]; created: (id: string) => void }) {
   const { busy, error, send } = useMutation();
+  const [bound, bind] = useState(false);
   const [plan, setPlan] = useState("");
   const lines = plan
     .split("\n")
@@ -143,6 +145,7 @@ function Create({ sessions, created }: { sessions: Session[]; created: (id: stri
             data.get("name") || data.get("sha256")
               ? { name: data.get("name"), sha256: data.get("sha256") }
               : undefined,
+          assigneeRef: data.get("assigneeRef") || undefined,
           sessionId: data.get("sessionId") || undefined,
         });
         mark(!spec.success);
@@ -166,7 +169,12 @@ function Create({ sessions, created }: { sessions: Session[]; created: (id: stri
       ))}
       <label>
         执行上下文
-        <select aria-label="执行上下文" name="sessionId" disabled={busy}>
+        <select
+          aria-label="执行上下文"
+          name="sessionId"
+          disabled={busy}
+          onChange={(e) => bind(Boolean(e.target.value))}
+        >
           <option value="">首次执行时新建会话</option>
           {sessions.map((s) => (
             <option key={s.id} value={s.id}>
@@ -175,6 +183,7 @@ function Create({ sessions, created }: { sessions: Session[]; created: (id: stri
           ))}
         </select>
       </label>
+      {!bound && <TaskAssignee busy={busy} />}
       <small>绑定已有会话会沿用它的上下文和工作区。未设置定时启动时，保存后需手动执行。</small>
       <details>
         <summary>阶段、调度与验收（可选）</summary>
@@ -225,7 +234,9 @@ function Create({ sessions, created }: { sessions: Session[]; created: (id: stri
             定时启动（本地时间）
             <input type="datetime-local" name="startAt" disabled={busy} />
           </label>
-          <small>定时启动需要绑定已有会话并填写阶段指令。过去的时间会立即调度。</small>
+          <small>
+            定时启动需填写阶段指令，并指派智能体或绑定会话。到期后自动执行，可能产生费用。
+          </small>
           <label>
             最多执行次数
             <input type="number" min={1} step={1} name="maxRuns" disabled={busy} />
@@ -353,11 +364,13 @@ function Actions({
   refresh: () => void;
 }) {
   const { busy, error, send } = useMutation();
+  const [assigning, setAssigning] = useState(false);
   const [note, write] = useState("");
   const [resume, setResume] = useState(false);
   const [stopping, stop] = useState(false);
   const [unknown, warn] = useState(false);
   const { id, status, revision, attempts, sessionId } = item;
+  const executor = item.executor ?? target;
   const review = status === "REVIEW";
   const current = attempts[0];
   const recoverable =
@@ -406,14 +419,22 @@ function Actions({
   }
   return (
     <div className="business-form">
+      {!sessionId && (
+        <TaskAssignee
+          busy={busy}
+          item={item}
+          pending={setAssigning}
+          assign={(ref) => void act({ action: "assign", revision, ref })}
+        />
+      )}
       {canRun && (review || !item.spec.stageChecks?.some((c) => c.stage >= item.stage)) && (
         <AdviceRequest item={item} busy={busy} act={act} />
       )}
       <EditSuggestion item={item} busy={busy} act={act} />
       {!sessionId && (
         <small>
-          首次执行将创建新会话 · {target?.model ?? "本地模拟执行"}
-          {target && "。使用模型或云沙箱可能产生费用。"}
+          首次执行将创建新会话 · {executor?.agent?.name ?? executor?.model ?? "本地模拟执行"}
+          {executor && "。使用模型或云沙箱可能产生费用。"}
         </small>
       )}
       {review && (
@@ -509,14 +530,14 @@ function Actions({
           <>
             {canRun && (
               <Button
-                disabled={busy || (!note.trim() && (recoverable || !planned))}
+                disabled={busy || assigning || (!note.trim() && (recoverable || !planned))}
                 onClick={() =>
                   void act({
                     action: "run",
                     revision,
                     continueFrom: resume ? current.id : undefined,
                     instruction: note.trim() || planned || "",
-                    ref: sessionId ? null : (target?.ref ?? null),
+                    ref: sessionId || item.executor ? null : (target?.ref ?? null),
                   })
                 }
               >
@@ -555,7 +576,7 @@ export function TaskBoard({ sessions, target, select }: Props) {
   const shown = page?.items.filter(
     (task) =>
       (!status || task.status === status) &&
-      [task.spec.goal, task.spec.deliverable].some((text) =>
+      [task.spec.goal, task.spec.deliverable, task.executor?.agent?.name ?? ""].some((text) =>
         text.toLowerCase().includes(query.trim().toLowerCase()),
       ),
   );
@@ -625,7 +646,9 @@ export function TaskBoard({ sessions, target, select }: Props) {
               <input
                 type="search"
                 aria-label="搜索任务"
-                placeholder={pages.length || page?.more ? "搜索本页任务" : "搜索任务或交付物"}
+                placeholder={
+                  pages.length || page?.more ? "搜索本页任务" : "搜索任务、交付物或智能体"
+                }
                 value={query}
                 onChange={(e) => search(e.target.value)}
               />
@@ -677,6 +700,30 @@ export function TaskBoard({ sessions, target, select }: Props) {
                 <strong className="task-state" data-state={item.status}>
                   {labels[item.status]} · {item.count} 次执行
                 </strong>
+                <div className="task-spec">
+                  <small>执行者</small>{" "}
+                  <span>
+                    {item.executor?.agent?.name ??
+                      (item.sessionId ? (item.executor?.model ?? "本地模拟执行") : "暂未指派")}
+                    {item.executor?.agent &&
+                      ` · ${item.executor.model} · ${item.executor.ref.slice(0, 8)}`}
+                  </span>
+                </div>
+                {!!item.assignments?.length && (
+                  <details className="task-ids">
+                    <summary>指派记录</summary>
+                    {item.assignments.map((row) => (
+                      <div key={row.revision}>
+                        <small>
+                          {new Date(row.at).toLocaleString()} ·{" "}
+                          {row.target
+                            ? `${row.target.agent.name} · ${row.target.ref.slice(0, 8)}`
+                            : "取消指派"}
+                        </small>
+                      </div>
+                    ))}
+                  </details>
+                )}
                 {fields.slice(1).map(([name, title]) => (
                   <div className="task-spec" key={name}>
                     <small>{title}</small> <span>{item.spec[name]}</span>
@@ -794,9 +841,22 @@ export function TaskBoard({ sessions, target, select }: Props) {
                     </p>
                   )}
                   <div>{attempt.instruction}</div>
+
                   <details className="task-ids">
                     <summary>执行标识</summary>
                     <small>{attempt.id}</small>
+                    {attempt.runtimeId && (
+                      <div>
+                        <small>运行实例 · {attempt.runtimeId}</small>
+                      </div>
+                    )}
+                    <div>
+                      <small>
+                        {new Date(attempt.started).toLocaleString()}
+                        {attempt.finished &&
+                          ` · 耗时 ${Math.max(0, (attempt.finished - attempt.started) / 1000).toFixed(1)} 秒`}
+                      </small>
+                    </div>
                   </details>
                   {index === 0 && attempt.status !== "RUNNING" ? (
                     <Evidence key={attempt.status} id={attempt.id} />
@@ -848,7 +908,10 @@ export function TaskBoard({ sessions, target, select }: Props) {
                   <button type="button" title={task.spec.goal} onClick={() => navigate(task.id)}>
                     <span className="task-name">
                       <strong>{task.spec.goal}</strong>
-                      <small>{task.spec.deliverable}</small>
+                      <small>
+                        {task.executor?.agent && `${task.executor.agent.name} · `}
+                        {task.spec.deliverable}
+                      </small>
                     </span>
                     <span className="task-state" data-state={task.status}>
                       {labels[task.status]}

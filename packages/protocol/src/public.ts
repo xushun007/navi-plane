@@ -533,6 +533,7 @@ const fileCheck = z.strictObject({
 export const taskSpec = z
   .strictObject({
     goal: taskText(300),
+    assigneeRef: modelTarget.shape.ref.optional(),
     inputVersion: taskText(120),
     deliverable: taskText(150),
     criteria: taskText(200),
@@ -566,7 +567,8 @@ export const taskSpec = z
         new Set(s.stageChecks.map((c) => c.stage)).size === s.stageChecks.length),
   )
   .refine((s) => !s.maxCorrections || Boolean(s.stageChecks || s.autoAccept))
-  .refine((s) => !s.startAt || Boolean(s.sessionId && s.stages))
+  .refine((s) => !(s.assigneeRef && s.sessionId))
+  .refine((s) => !s.startAt || Boolean((s.sessionId || s.assigneeRef) && s.stages))
   .refine((s) => !s.maxRuns || s.maxRuns >= (s.stages?.length ?? 1));
 export type TaskSpec = z.infer<typeof taskSpec>;
 const revision = z.number().int().nonnegative();
@@ -599,6 +601,7 @@ export function readAdvice(purpose: "plan" | "assess", answer: string) {
   }
 }
 export const taskAction = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("assign"), revision, ref: modelTarget.shape.ref.nullable() }),
   z
     .strictObject({
       action: z.literal("advise"),
@@ -633,6 +636,7 @@ export type TaskAction = z.infer<typeof taskAction>;
 export const taskSummary = z.object({
   id: z.uuid(),
   spec: taskSpec,
+  executor: target.optional(),
   sessionId: z.uuid().nullable(),
   workspaceId: z.uuid().nullable(),
   revision,
@@ -666,6 +670,11 @@ export const taskSummary = z.object({
 export const taskPage = z.object({ items: taskSummary.array(), more: z.boolean() });
 const taskOutput = fileInfo.extend({ kind: z.literal("output") });
 export const taskDetail = taskSummary.extend({
+  assignments: z
+    .array(
+      z.object({ revision, at: z.iso.datetime({ offset: true }), target: agentTarget.nullable() }),
+    )
+    .optional(),
   outputs: z.array(taskOutput),
   advice: z.array(
     run.pick({ id: true, status: true, answer: true, sessionId: true }).extend({
@@ -685,6 +694,9 @@ export const taskDetail = taskSummary.extend({
   }),
   attempts: z.array(
     run.pick({ id: true, status: true, started: true }).extend({
+      runtimeId: z.uuid().nullish(),
+      failure: z.string().nullish(),
+      finished: z.number().nullish(),
       stage: z.int().positive(),
       scheduled: z.boolean(),
       correctionOf: z.uuid().nullish(),

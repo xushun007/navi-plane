@@ -46,7 +46,7 @@ const budget = sql`(SELECT jsonb_build_object('tokens',tokens,'amount',amount,'r
  bool_or(usage#>>'{cost,amount}' IS NULL OR usage#>>'{cost,currency}' IS DISTINCT FROM t.spec#>>'{maxCost,currency}') unpriced
  FROM (SELECT run_id FROM task_runs WHERE task_id=t.id UNION ALL SELECT run_id FROM task_advice WHERE task_id=t.id) a JOIN runs x ON x.id=a.run_id WHERE x.status<>'RUNNING'
  AND (x.dispatched OR x.status='SUCCEEDED' OR x.usage IS NOT NULL)) totals) AS budget`;
-const projection = sql`t.id,CASE WHEN t.active_plan IS NULL THEN t.spec ELSE jsonb_set(t.spec,'{stages}',t.active_plan) END AS spec,t.session_id AS "sessionId",w.id AS "workspaceId",t.revision,t.cancellation,t.stage,t.due_at::text AS "dueAt",deps.items AS prerequisites,CASE WHEN deps.cancelled THEN 'DEPENDENCY_CANCELLED' ELSE t.dispatch_error END AS "dispatchError",
+const projection = sql`t.id,CASE WHEN t.session_id IS NULL THEN assigned.target ELSE bound.target END AS executor,CASE WHEN t.active_plan IS NULL THEN t.spec ELSE jsonb_set(t.spec,'{stages}',t.active_plan) END AS spec,t.session_id AS "sessionId",w.id AS "workspaceId",t.revision,t.cancellation,t.stage,t.due_at::text AS "dueAt",deps.items AS prerequisites,CASE WHEN deps.cancelled THEN 'DEPENDENCY_CANCELLED' ELSE t.dispatch_error END AS "dispatchError",
  t.updated_at::text AS updated,coalesce(last_run.ordinal,0) AS count,
  CASE WHEN t.cancellation IS NOT NULL THEN 'CANCELLED'
  WHEN EXISTS(SELECT FROM task_advice adv JOIN runs ar ON ar.id=adv.run_id WHERE adv.task_id=t.id AND ar.status='RUNNING') THEN 'ADVISING'
@@ -61,7 +61,10 @@ const projection = sql`t.id,CASE WHEN t.active_plan IS NULL THEN t.spec ELSE jso
  WHEN r.status='RUNNING' THEN 'RUNNING'
  WHEN r.status='SUCCEEDED' THEN 'REVIEW'
  ELSE 'BLOCKED' END AS status`;
-const source = sql`FROM tasks t LEFT JOIN workspaces w ON w.session_id=t.session_id
+const source = sql`FROM tasks t
+ LEFT JOIN sessions bound ON bound.id=t.session_id AND bound.tenant_id=t.tenant_id AND bound.owner_id=t.owner_id
+ LEFT JOIN LATERAL (SELECT target FROM task_assignments WHERE task_id=t.id ORDER BY revision DESC LIMIT 1) assigned ON t.session_id IS NULL
+ LEFT JOIN workspaces w ON w.session_id=t.session_id
  AND w.tenant_id=t.tenant_id AND w.owner_id=t.owner_id
  LEFT JOIN LATERAL (SELECT * FROM task_runs WHERE task_id=t.id ORDER BY ordinal DESC LIMIT 1) last_run ON true
  LEFT JOIN runs r ON r.id=last_run.run_id ${dependencies}`;
@@ -75,6 +78,8 @@ export async function tasks(actor: Identity, before?: string) {
 
 async function detail(actor: Identity, id: string, tx: Transaction | typeof db) {
   const [row] = await tx.execute(sql`SELECT ${projection},${budget},
+ (SELECT coalesce(jsonb_agg(jsonb_build_object('revision',h.revision,'at',h.assigned_at,'target',h.target) ORDER BY h.revision DESC),'[]'::jsonb)
+ FROM task_assignments h WHERE h.task_id=t.id) AS assignments,
  (SELECT coalesce(jsonb_agg(f),'[]'::jsonb) FROM jsonb_array_elements(r.files) f
  WHERE r."sessionId"=t.session_id AND r.status='SUCCEEDED' AND f->>'kind'='output') AS outputs,
  (SELECT coalesce(jsonb_agg(jsonb_build_object('id',x.id,'sessionId',s.id,'status',x.status,'revision',a.revision,
@@ -82,7 +87,7 @@ async function detail(actor: Identity, id: string, tx: Transaction | typeof db) 
  'includedLogs',a.included_logs,'evidence',a.evidence,'advisor',s.target#>>'{agent,name}','applied',a.applied_plan) ORDER BY a.revision DESC),'[]'::jsonb)
  FROM task_advice a JOIN runs x ON x.id=a.run_id JOIN sessions s ON s.id=x."sessionId"
  WHERE a.task_id=t.id AND s.tenant_id=t.tenant_id AND s.owner_id=t.owner_id) AS advice,
- (SELECT coalesce(jsonb_agg(jsonb_build_object('id',x.id,'started',x.started,'status',x.status,
+ (SELECT coalesce(jsonb_agg(jsonb_build_object('id',x.id,'started',x.started,'status',x.status,'runtimeId',x."runtimeId",'failure',x.failure,'finished',x.finished,
  'outputs',CASE WHEN x.status='SUCCEEDED' THEN jsonb_path_query_array(x.files,'$[*] ? (@.kind == "output")') ELSE '[]'::jsonb END,
  'verificationSkipped',CASE WHEN a.verification_owner_disabled_at IS NOT NULL THEN
  jsonb_build_object('reason','OWNER_DISABLED','at',a.verification_owner_disabled_at) END,
@@ -94,7 +99,7 @@ async function detail(actor: Identity, id: string, tx: Transaction | typeof db) 
 }
 export const getTask = (actor: Identity, id: string) => detail(actor, id, db);
 
-export function createTask(actor: Identity, key: string, spec: TaskSpec) {
+export function createTask(actor: Identity, key: string, spec: TaskSpec, target?: Target) {
   return db.transaction(async (tx) => {
     if (spec.sessionId) {
       const [session] = await tx.execute(
@@ -109,6 +114,13 @@ export function createTask(actor: Identity, key: string, spec: TaskSpec) {
       if (rows.length !== spec.dependsOn.length) return;
     }
     const body = JSON.stringify(spec);
+    if (spec.assigneeRef && (!target?.agent || target.ref !== spec.assigneeRef)) {
+      // A successful create can be retried after the assigned runtime went offline.
+      const [prior] = await tx.execute<{ id: string; matches: boolean }>(
+        sql`SELECT id,spec=${body}::jsonb AS matches FROM tasks t WHERE ${owned(actor)} AND creation_key=${key}`,
+      );
+      return prior ? (prior.matches ? { id: prior.id } : "KEY_CONFLICT") : "TARGET_UNAVAILABLE";
+    }
     const [row] = await tx.execute<{
       id: string;
       matches: boolean;
@@ -116,7 +128,11 @@ export function createTask(actor: Identity, key: string, spec: TaskSpec) {
  VALUES(${actor.tenantId},${actor.ownerId},${key},${body}::jsonb,${spec.sessionId ?? null},${spec.startAt ?? null})
  ON CONFLICT(tenant_id,owner_id,creation_key) DO UPDATE SET creation_key=excluded.creation_key
  RETURNING id,spec=${body}::jsonb AS matches`);
-    return row.matches ? { id: row.id } : "KEY_CONFLICT";
+    if (!row.matches) return "KEY_CONFLICT";
+    if (spec.assigneeRef)
+      await tx.execute(sql`INSERT INTO task_assignments(task_id,revision,target)
+    VALUES(${row.id},0,${JSON.stringify(target)}::jsonb) ON CONFLICT DO NOTHING`);
+    return { id: row.id };
   });
 }
 
@@ -155,6 +171,19 @@ async function applyTask(
   if (task.revision !== input.revision) return "STALE_VERSION";
   if (["ADVISING", "CHECKING", "DELIVERED", "CANCELLED", "RUNNING"].includes(task.status))
     return "TASK_LOCKED";
+  if (input.action === "assign") {
+    if (task.sessionId) return "SESSION_BOUND";
+    if (!input.ref && task.dueAt) return "ASSIGNMENT_REQUIRED";
+    if (input.ref && (!target?.agent || input.ref !== target.ref)) return "TARGET_UNAVAILABLE";
+    await tx.execute(
+      sql`INSERT INTO task_assignments(task_id,revision,target) VALUES(${id},${task.revision + 1},${input.ref ? JSON.stringify(target) : null}::jsonb)`,
+    );
+    await tx.execute(sql`UPDATE tasks SET revision=revision+1,updated_at=now() WHERE id=${id}`);
+    await tx.execute(
+      sql`INSERT INTO task_receipts(task_id,request_key,request) VALUES(${id},${key},${body}::jsonb)`,
+    );
+    return { id };
+  }
   let sessionId = task.sessionId;
   let stage = task.stage;
   let checkRun: string | null = null;
@@ -233,7 +262,14 @@ async function applyTask(
         return "STALE_DELIVERY";
     } else if (task.status === "REVIEW") return "REVIEW_REQUIRED";
     if (sessionId && input.ref) return "SESSION_BOUND";
-    if (!sessionId && (target === undefined || (target?.ref ?? null) !== (input.ref ?? null)))
+    if (!sessionId && task.executor) {
+      if (input.ref && input.ref !== task.executor.ref) return "ASSIGNMENT_CHANGED";
+      // Pin the immutable registered version even when no matching runtime is online.
+      target = task.executor;
+    } else if (
+      !sessionId &&
+      (target === undefined || (target?.ref ?? null) !== (input.ref ?? null))
+    )
       return "TARGET_UNAVAILABLE";
     const text = taskMessage(task, input);
     if (
@@ -369,7 +405,7 @@ export function tickTask(enabled: (actor: Identity) => boolean) {
       return true;
     }
     const instruction = task.spec.stages?.[task.stage - 1];
-    if (!instruction || !task.sessionId || task.status !== "SCHEDULED")
+    if (!instruction || (!task.sessionId && !task.executor?.agent) || task.status !== "SCHEDULED")
       throw Error("Invalid scheduled task");
     const result = enabled(actor)
       ? await applyTask(

@@ -509,6 +509,87 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         expect(
           requests.some((r) => r.includes("restore-file-request") && r.includes("Recovered /work")),
         ).toBe(true);
+
+        // Assignment pins a reusable agent version independently of any chat selection.
+        const postTask = async (path: string, payload: object, key = randomUUID()) =>
+          app.inject({
+            method: "POST",
+            url: `/v1/tasks${path}`,
+            headers: { "idempotency-key": key },
+            payload,
+          });
+        const spec = {
+          goal: "assignment-check",
+          inputVersion: "v1",
+          deliverable: "报告",
+          criteria: "可核对",
+          assigneeRef: agents[1].ref,
+        };
+        expect((await postTask("", { ...spec, assigneeRef: target?.ref })).statusCode).toBe(409);
+        const key = randomUUID();
+        const created = await postTask("", spec, key);
+        expect(created.statusCode).toBe(200);
+        const path = `/${created.json().id}`;
+        const readTask = async () => {
+          const response = await app.inject(`/v1/tasks${path}`);
+          expect(response.body).not.toMatch(secrets);
+          return response.json();
+        };
+        expect(await readTask()).toMatchObject({
+          executor: agents[1],
+          sessionId: null,
+          attempts: [],
+        });
+        const assign = { action: "assign", revision: 0, ref: agents[0].ref };
+        const actionKey = randomUUID();
+        const change = () => postTask(`${path}/actions`, assign, actionKey);
+        expect((await Promise.all([change(), change()])).map((r) => r.statusCode)).toEqual([
+          200, 200,
+        ]);
+        expect((await postTask("", spec, key)).json()).toEqual(created.json());
+        expect(await readTask()).toMatchObject({
+          revision: 1,
+          executor: agents[0],
+          assignments: [{ target: agents[0] }, { target: agents[1] }],
+        });
+        expect((await postTask(`${path}/actions`, assign)).json().code).toBe("STALE_VERSION");
+        const runTask = { action: "run", instruction: "assignment-check", revision: 1 };
+        expect(
+          (await postTask(`${path}/actions`, { ...runTask, ref: agents[1].ref })).json().code,
+        ).toBe("ASSIGNMENT_CHANGED");
+        expect((await postTask(`${path}/actions`, runTask)).statusCode).toBe(200);
+        const attempt = (await readTask()).attempts[0];
+        const lease = await store.claim(attempt.id);
+        if (!lease) throw Error("missing assigned attempt");
+        await execute(lease, app.log);
+        expect(await readTask()).toMatchObject({
+          status: "REVIEW",
+          executor: agents[0],
+          attempts: [{ runtimeId: nodes[0]?.runtimeId, status: "SUCCEEDED" }],
+        });
+        expect(requests.find((r) => r.includes("assignment-check"))).toContain("private-role-0");
+        expect(
+          (await postTask(`${path}/actions`, { ...assign, revision: 2, ref: null })).json().code,
+        ).toBe("SESSION_BOUND");
+        const scheduled = await postTask("", {
+          ...spec,
+          stages: ["执行"],
+          startAt: new Date(0).toISOString(),
+        });
+        expect(scheduled.statusCode).toBe(200);
+        const scheduledPath = `/v1/tasks/${scheduled.json().id}`;
+        await Promise.all([store.tickTask(() => true), store.tickTask(() => true)]);
+        const scheduledTask = (await app.inject(scheduledPath)).json();
+        expect(scheduledTask).toMatchObject({
+          executor: agents[1],
+          count: 1,
+          attempts: [{ scheduled: true }],
+        });
+        expect(scheduledTask.sessionId).not.toBeNull();
+        const held = await store.claim(scheduledTask.attempts[0].id);
+        if (!held) throw Error("missing scheduled attempt");
+        expect((await store.loadInput(held))?.target).toEqual(agents[1]);
+        await store.finish(held, "INTERRUPTED");
       } finally {
         await app.close();
         await store.closeStore();
