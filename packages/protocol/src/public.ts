@@ -557,6 +557,7 @@ export const taskSpec = z
       .nonempty()
       .optional(),
     autoAccept: fileCheck.optional(),
+    maxCorrections: z.int().min(1).max(3).optional(),
   })
   .refine(
     (s) =>
@@ -564,6 +565,7 @@ export const taskSpec = z
       (s.stageChecks.every((c) => c.stage < (s.stages?.length ?? 1)) &&
         new Set(s.stageChecks.map((c) => c.stage)).size === s.stageChecks.length),
   )
+  .refine((s) => !s.maxCorrections || Boolean(s.stageChecks || s.autoAccept))
   .refine((s) => !s.startAt || Boolean(s.sessionId && s.stages))
   .refine((s) => !s.maxRuns || s.maxRuns >= (s.stages?.length ?? 1));
 export type TaskSpec = z.infer<typeof taskSpec>;
@@ -685,6 +687,7 @@ export const taskDetail = taskSummary.extend({
     run.pick({ id: true, status: true, started: true }).extend({
       stage: z.int().positive(),
       scheduled: z.boolean(),
+      correctionOf: z.uuid().nullish(),
       outputs: z.array(taskOutput).default([]),
       verification: z.enum(["matched", "mismatch"]).nullable(),
       verificationSkipped: z

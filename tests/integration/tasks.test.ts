@@ -320,6 +320,109 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         budget: { tokens: 20, amount: 0.3, reason: "COST_LIMIT" },
         status: "REVIEW",
       });
+      // Corrections are separate, metered turns. A mismatch is not a human rejection.
+      for (const invalid of [
+        { maxCorrections: 1, autoAccept: undefined },
+        { maxCorrections: 4 },
+        { maxCorrections: 0 },
+      ]) {
+        expect((await call("", { ...single, ...invalid })).statusCode).toBe(400);
+      }
+      const retry = { ...single, maxRuns: 3, maxCorrections: 1 };
+      const correctedTask = await create(retry);
+      await tick();
+      const original = await finishStage(correctedTask, "wrong");
+      await Promise.all([tick(), tick()]);
+      const correcting = await store.getTask(actor, correctedTask);
+      expect(correcting).toMatchObject({
+        status: "RUNNING",
+        count: 2,
+        attempts: [
+          { scheduled: true, correctionOf: original, stage: 1 },
+          { verification: "mismatch", decision: null },
+        ],
+      });
+      expect(correcting?.attempts[0].instruction).toContain("内容摘要不符");
+      expect(correcting?.attempts[0].instruction).toContain(autoAccept.sha256);
+      await finishStage(correctedTask, "verified");
+      await tick();
+      expect(await store.getTask(actor, correctedTask)).toMatchObject({
+        status: "DELIVERED",
+        count: 2,
+      });
+
+      const stagedRetry = await create({
+        ...retry,
+        stages: policy.stages,
+        stageChecks: [{ stage: 1, ...autoAccept }],
+      });
+      await tick();
+      await finishStage(stagedRetry, "wrong");
+      await tick();
+      await finishStage(stagedRetry, "verified");
+      await tick();
+      await tick();
+      expect(await store.getTask(actor, stagedRetry)).toMatchObject({
+        status: "RUNNING",
+        stage: 2,
+        count: 3,
+      });
+      await finishStage(stagedRetry, "wrong");
+      await tick();
+      expect(await store.getTask(actor, stagedRetry)).toMatchObject({ status: "REVIEW", count: 3 });
+
+      const exhausted = await create(retry);
+      await tick();
+      await finishStage(exhausted, "wrong");
+      await tick();
+      const again = await finishStage(exhausted, "still wrong");
+      await tick();
+      expect(await store.getTask(actor, exhausted)).toMatchObject({
+        status: "REVIEW",
+        count: 2,
+        revision: 4,
+      });
+      expect(
+        (await call(`/${exhausted}/actions`, { ...reject, revision: 4, runId: again })).statusCode,
+      ).toBe(200);
+      await tick();
+      expect(await store.getTask(actor, exhausted)).toMatchObject({ status: "CHANGES", count: 2 });
+
+      for (const limit of [
+        { maxTokens: 1 },
+        { maxCost: cost },
+        { maxRuns: 1 },
+        { stages: policy.stages, stageChecks: [{ stage: 1, ...autoAccept }], maxRuns: 2 },
+      ]) {
+        const capped = await create({ ...retry, ...limit });
+        await tick();
+        await finishStage(capped, "wrong", measured);
+        await tick();
+        expect(await store.getTask(actor, capped)).toMatchObject({ status: "REVIEW", count: 1 });
+      }
+      const stale = await create(retry);
+      await tick();
+      await finishStage(stale, "wrong");
+      const changed = await store.submit(actor, session, "another turn", randomUUID());
+      if (!changed || typeof changed === "string") throw Error();
+      await store.cancelRun(actor, changed.data.id);
+      await tick();
+      expect(await store.getTask(actor, stale)).toMatchObject({ status: "REVIEW", count: 1 });
+
+      const stoppedRetry = await create({ ...retry, maxCorrections: 2 });
+      await tick();
+      await finishStage(stoppedRetry, "wrong");
+      await tick();
+      const pending = (await store.getTask(actor, stoppedRetry))?.attempts[0].id;
+      if (!pending) throw Error();
+      const lost = await store.claim(pending);
+      if (!lost) throw Error();
+      await store.finish(lost, "INTERRUPTED");
+      await tick();
+      expect(await store.getTask(actor, stoppedRetry)).toMatchObject({
+        status: "BLOCKED",
+        count: 2,
+      });
       // Model advice has separate sessions and never changes delivery decisions.
       const advised = await create({ maxRuns: 5 });
       const view = async () => taskDetail.parse((await call(`/${advised}`)).json());

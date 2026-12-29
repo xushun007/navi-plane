@@ -411,3 +411,34 @@ test("compares verified task versions only on demand and keeps historical downlo
   expect(strFromU8(zip["report.md"])).toBe(texts[0]);
   expect(strFromU8(zip["README.md"])).toBe(texts[3]);
 });
+
+test("requires explicit file verification and stops after the authorized correction", async ({
+  page,
+  request,
+}) => {
+  test.skip(process.env.NAVI_TASK_DEMO !== "1", "Requires isolated Fake Harness");
+  test.setTimeout(60000);
+  expect((await (await request.get("/v1/capabilities")).json()).target).toBeNull();
+  await page.goto("/");
+  await page.getByRole("button", { name: "任务中心" }).click();
+  const dialog = page.getByRole("dialog", { name: "任务中心" });
+  const click = (name: string) => dialog.getByRole("button", { name, exact: true }).click();
+  await click("新建任务");
+  for (const label of ["任务目标", "输入版本", "预期交付物", "验收标准"])
+    await dialog.getByLabel(label, { exact: true }).fill(label);
+  await dialog.getByText("阶段、调度与验收（可选）").click();
+  const corrections = dialog.getByLabel("文件验收不匹配时自动纠错");
+  await expect(corrections).toHaveValue("");
+  await corrections.selectOption("1");
+  await click("保存任务");
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await dialog.getByLabel("自动验收文件名").fill("report.md");
+  await dialog.getByLabel("预期 SHA-256").fill("d".repeat(64));
+  await click("保存任务");
+  await dialog.getByLabel("本轮指令或取消原因").fill("按要求交付");
+  await click("开始执行");
+  await expect(dialog.getByText("待验收 · 2 次执行")).toBeVisible({ timeout: 35000 });
+  await expect(dialog.getByText("自动纠错 · 已用 1 / 1 次")).toBeVisible();
+  await expect(dialog.getByText("自动纠错 · 针对第 1 次执行")).toBeVisible();
+  await expect(dialog.getByText("自动验收未匹配，请人工核对交付物。")).toBeVisible();
+});

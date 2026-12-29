@@ -130,6 +130,9 @@ function Create({ sessions, created }: { sessions: Session[]; created: (id: stri
             : undefined,
           ...Object.fromEntries(fields.map(([k]) => [k, data.get(k)])),
           stages: stages.length ? stages : undefined,
+          maxCorrections: data.get("maxCorrections")
+            ? Number(data.get("maxCorrections"))
+            : undefined,
           maxRuns: data.get("maxRuns") ? Number(data.get("maxRuns")) : undefined,
           startAt: start ? new Date(start).toISOString() : undefined,
           autoAccept:
@@ -251,7 +254,21 @@ function Create({ sessions, created }: { sessions: Session[]; created: (id: stri
             <input name="sha256" maxLength={64} disabled={busy} />
           </label>
           <small>
-            同时填写两项即启用最终自动交付。仅当最后一轮成功且唯一输出文件完全匹配时通过，其他成功结果转人工验收。
+            同时填写两项即启用最终自动交付。仅当最后一轮成功且唯一输出文件完全匹配时通过，不匹配时默认转人工验收。
+          </small>
+          <label>
+            文件验收不匹配时自动纠错
+            <select name="maxCorrections" disabled={busy} defaultValue="">
+              <option value="">关闭，交给我处理</option>
+              {[1, 2, 3].map((n) => (
+                <option key={n} value={n}>
+                  全任务最多 {n} 次
+                </option>
+              ))}
+            </select>
+          </label>
+          <small>
+            需配置阶段或最终文件验收。开启后，文件不符会自动启动新一轮修正，计入预算并可能产生费用。中断、失败和人工退回不会触发。
           </small>
         </div>
       </details>
@@ -680,6 +697,12 @@ export function TaskBoard({ sessions, target, select }: Props) {
                 {item.spec.maxRuns && (
                   <div>剩余执行次数 · {item.spec.maxRuns - item.count - item.advice.length}</div>
                 )}
+                {item.spec.maxCorrections && (
+                  <div>
+                    自动纠错 · 已用 {item.attempts.filter((a) => a.correctionOf).length} /{" "}
+                    {item.spec.maxCorrections} 次
+                  </div>
+                )}
                 {item.spec.autoAccept && (
                   <div>
                     最终自动验收 · {item.spec.autoAccept.name} · SHA-256{" "}
@@ -711,6 +734,9 @@ export function TaskBoard({ sessions, target, select }: Props) {
                   <strong>
                     第 {item.count - index} 次执行 · {executionLabels[attempt.status]}
                   </strong>
+                  {attempt.correctionOf && (
+                    <small>自动纠错 · 针对第 {item.count - index - 1} 次执行</small>
+                  )}
                   {item.spec.stages && (
                     <small>
                       阶段 {attempt.stage} · {attempt.scheduled ? "自动调度" : "手动启动"}
@@ -723,7 +749,13 @@ export function TaskBoard({ sessions, target, select }: Props) {
                     </p>
                   )}
                   {attempt.verification === "mismatch" && (
-                    <p role="alert">自动验收未匹配，请人工核对交付物。</p>
+                    <p role="alert">
+                      {item.attempts[index - 1]?.correctionOf === attempt.id
+                        ? "文件验收不匹配，已启动纠错。"
+                        : index === 0 && item.status === "REVIEW"
+                          ? "自动验收未匹配，请人工核对交付物。"
+                          : "文件验收不匹配。"}
+                    </p>
                   )}
                   <div>{attempt.instruction}</div>
                   <details className="task-ids">
