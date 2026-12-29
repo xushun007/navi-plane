@@ -97,6 +97,7 @@ it("keeps untrusted snippets bounded, removes common credentials and classifies 
     }),
   );
   expect(report(steps).attempts[0]).toMatchObject({ kind: "test", outcome: "passed" });
+  expect(report([bash("cd /work && python3 -m unittest -v")]).attempts[0].kind).toBe("test");
   expect(report([bash("python3 -m unittest || true")]).attempts).toEqual([]);
   const logs = reviewLogs([...steps, bash("ignored", { tool: "save" })]);
   expect(logs.omitted).toBe(1);

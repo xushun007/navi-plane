@@ -9,7 +9,7 @@ const checks = {
 };
 
 function checkKind(command: string) {
-  const script = command.replace(/^cd (?:repo|\/work\/repo|\/mnt\/data\/repo) && /, "");
+  const script = command.replace(/^cd (?:repo|\/work|\/work\/repo|\/mnt\/data\/repo) && /, "");
   if (/^(?:python3? -m )?pytest(?: -q)?(?: (?:[\w-]+\/)*[\w][\w.-]*\.py)?$/.test(script))
     return "test";
   if (/^python3? -m unittest(?: discover)?(?: -[vq])?$/.test(script)) return "test";
