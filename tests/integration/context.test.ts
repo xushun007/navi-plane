@@ -220,11 +220,13 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         .array()
         .parse(await api(path))
         .at(-1);
-      expect(failed).toMatchObject({ failure: "workspace_missing", answer: "" });
+      expect(failed).toMatchObject({ failure: "workspace_missing", answer: "", runtimeId: null });
       const events = await (await fetch(`${base}/runs/${missing.id}/events`)).text();
       expect(events).toContain('"failure":"workspace_missing"');
       expect(events).not.toContain(root);
       // Even with the data present, an unsafe directory must not be used.
+      await expect(readdir(snapshots)).rejects.toMatchObject({ code: "ENOENT" });
+      await rename(offline, snapshots);
       await chmod(snapshots, 0o777);
       const invalid = run.parse(await api(path, { text: "unsafe workspace" }));
       await status(invalid.id, "FAILED");
@@ -237,7 +239,6 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       expect(requests).toHaveLength(calls);
       await chmod(snapshots, 0o700);
       // Restore the same snapshots. A new user turn should resume the previous fork.
-      await rename(offline, snapshots);
       const restored = run.parse(await api(path, { text: "resume after restore" }));
       await status(restored.id, "SUCCEEDED");
       expect(

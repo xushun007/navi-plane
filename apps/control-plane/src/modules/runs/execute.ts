@@ -19,7 +19,7 @@ import {
   updateSteps,
 } from "../../storage.ts";
 import { candidatesFor } from "../scheduling/registry.ts";
-import { OversizedEvent, sendPermit, startExecution } from "./agent-client.ts";
+import { checkWorkspaces, OversizedEvent, sendPermit, startExecution } from "./agent-client.ts";
 import { relayApproval } from "./approvals.ts";
 import { deltaBatch } from "./delta-batch.ts";
 import { RunTimeout, watchExecution } from "./run-timeouts.ts";
@@ -64,12 +64,17 @@ export async function execute(lease: Lease, logger: FastifyBaseLogger) {
     const candidates = (await candidatesFor(input.target)).filter(
       (node) =>
         (!input.sandboxId || (!!input.sandboxScope && input.sandboxScope === node.sandboxScope)) &&
+        (!input.storageScope ||
+          input.storageScope === node.storageScope ||
+          input.storageScope === node.sandboxScope) &&
         (!input.disabledSkills?.length || node.skillPolicy) &&
         (!input.personalSkill || node.skillImport) &&
         (!input.personalSkill?.assets || node.skillPackages),
     );
     if (controller.signal.aborted) return;
-    const node = await dispatch(lease, candidates);
+    const checked = await checkWorkspaces(candidates, input, controller.signal);
+    if (controller.signal.aborted) return;
+    const node = await dispatch(lease, checked);
     if (!node) return;
     log = log.child({ runtimeId: node.runtimeId });
     log.info("run.dispatched");

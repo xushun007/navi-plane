@@ -27,6 +27,8 @@ it.skipIf(!database)(
     const agent = createServer(async (req, res) => {
       if (offline || req.headers.authorization !== `Bearer ${token}`)
         return res.writeHead(503).end();
+      if (req.url === "/workspace/probe")
+        return res.end(JSON.stringify({ runtimeId, state: "ready" }));
       if (req.url === "/capabilities")
         return res.end(
           JSON.stringify({

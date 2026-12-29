@@ -167,7 +167,7 @@ export const agentEvent = z.discriminatedUnion("type", [
 ]);
 export type AgentEvent = z.infer<typeof agentEvent>;
 
-export const executionProtocol = "workspace-v5-environment";
+export const executionProtocol = "workspace-v6-preflight";
 export const runtimeHealth = capabilities.extend({
   storageScope: sandboxScope,
   skillPackages: z.literal(true).optional(),
@@ -187,6 +187,13 @@ const workRef = z.strictObject({
   workspaceVersion: z.uuid().nullable(),
   workCheckpoint: z.uuid().nullable(),
 });
+export const workspaceProbe = workRef.extend({ runtimeId: z.uuid() });
+export const workspaceProbeResult = z.strictObject({
+  runtimeId: z.uuid(),
+  state: z.enum(["ready", "workspace_missing", "workspace_invalid", "workspace_unavailable"]),
+});
+export type WorkspaceProbeState = z.infer<typeof workspaceProbeResult>["state"];
+
 export const workspaceRequest = z.discriminatedUnion("action", [
   workRef.extend({ action: z.literal("list") }),
   workRef.extend({ action: z.literal("compare"), end: z.uuid(), path: workPath.optional() }),

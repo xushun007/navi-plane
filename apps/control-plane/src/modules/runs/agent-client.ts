@@ -6,10 +6,43 @@ import {
   type Execution,
   mountPermit,
   rejectionStatus,
+  workspaceProbeResult,
 } from "@navi/protocol/internal";
 import { bodyLimit } from "@navi/protocol/public";
 import type { NodeInfo } from "../../domain/scheduling.ts";
 import { headers } from "../scheduling/registry.ts";
+
+// A transport failure or a replaced process cannot attest to storage loss.
+// Such nodes are skipped this round, never treated as a positive probe.
+export async function checkWorkspaces(nodes: NodeInfo[], input: Execution, signal: AbortSignal) {
+  if (!input.workspaceVersion && !input.workCheckpoint) return nodes;
+  const timeout = AbortSignal.any([signal, AbortSignal.timeout(2000)]);
+  return Promise.all(
+    nodes.map(async (node): Promise<NodeInfo> => {
+      try {
+        const response = await fetch(`${node.endpoint}/workspace/probe`, {
+          method: "POST",
+          headers,
+          redirect: "error",
+          signal: timeout,
+          body: JSON.stringify({
+            runtimeId: node.runtimeId,
+            sessionId: input.sessionId,
+            workspaceVersion: input.workspaceVersion,
+            workCheckpoint: input.workCheckpoint ?? null,
+          }),
+        });
+        if (response.ok && response.body) {
+          const proof = workspaceProbeResult.parse(await readReceipt(response.body));
+          if (proof.runtimeId === node.runtimeId) return { ...node, workspaceState: proof.state };
+        } else await response.body?.cancel();
+      } catch {
+        // No evidence for this node. Respect the existing queue deadline.
+      }
+      return { ...node, workspaceState: "unknown" };
+    }),
+  );
+}
 
 export async function sendPermit(node: NodeInfo, runId: string, id: string, signal: AbortSignal) {
   const response = await fetch(`${node.endpoint}/mount-permit`, {

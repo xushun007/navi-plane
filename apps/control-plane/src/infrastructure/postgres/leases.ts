@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { type NodeInfo, selectRuntime } from "../../domain/scheduling.ts";
+import { type NodeInfo, selectRuntime, workspaceFailure } from "../../domain/scheduling.ts";
 import { db } from "./database.ts";
 import { type Lease, writable } from "./guards.ts";
 
@@ -62,6 +62,12 @@ export async function dispatch(lease: Lease, nodes: NodeInfo[]) {
       WHERE ${writable(lease)} AND NOT dispatched AND ${queueExpired} RETURNING id`);
     if (expired.length) return;
     if (!selected) {
+      const failure = workspaceFailure(eligible);
+      if (failure) {
+        await tx.execute(sql`UPDATE runs SET status='FAILED',failure=${failure},finished=${now},sequence=sequence+1
+          WHERE ${writable(lease)} AND NOT dispatched`);
+        return;
+      }
       // No authorization was granted. Yield the slot so unrelated runs can progress.
       await tx.execute(sql`UPDATE runs SET fence=fence+1,lease_until=clock_timestamp()+interval '1 second'
  WHERE ${writable(lease)} AND NOT dispatched`);
