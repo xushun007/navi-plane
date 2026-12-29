@@ -28,6 +28,11 @@ const failures = {
     "未找到所需的工作区文件，本轮未请求模型。请联系管理员检查存储挂载或恢复对应版本后再发送。",
   workspace_invalid: "工作区未通过安全校验，本轮未请求模型。请联系管理员核对工作区版本和文件权限。",
   workspace_unavailable: "无法准备工作区，本轮未请求模型。请联系管理员检查存储状态和访问权限。",
+  model_auth: "模型服务拒绝访问，请联系管理员核对密钥和模型权限。",
+  model_billing: "模型服务报告计费问题，请检查账户余额和额度。",
+  model_rate_limit: "模型服务已限流。请稍后再试，重试前先核对已执行的步骤。",
+  model_unavailable: "模型服务暂时不可用。请先核对已执行的步骤，再决定是否重试。",
+  model_request: "模型服务未接受请求，请检查模型配置、输入长度和附件大小。",
   model: "模型请求失败，请检查模型配置及附件支持情况。",
 };
 export function failureMessage(code: string) {

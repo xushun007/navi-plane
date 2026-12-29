@@ -648,3 +648,34 @@ test("keeps long-session recovery limits visible after reload", async ({ page })
   await expect(context).not.toContainText("压缩前");
   expect(await context.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
 });
+
+test("shows distinct model rejection reasons after refresh", async ({ page }) => {
+  const sessionId = crypto.randomUUID();
+  const runs = [
+    "model_auth",
+    "model_billing",
+    "model_rate_limit",
+    "model_unavailable",
+    "model_request",
+  ].map((failure, i) => ({
+    id: crypto.randomUUID(),
+    sessionId,
+    started: 1000 + i,
+    finished: 1100 + i,
+    sequence: 2,
+    status: "FAILED",
+    failure,
+    text: "测试请求",
+    answer: "",
+  }));
+  await page.route("**/v1/sessions", (route) =>
+    route.fulfill({ json: [{ id: sessionId, title: "模型服务", target: null }] }),
+  );
+  await page.route(`**/v1/sessions/${sessionId}/runs`, (route) => route.fulfill({ json: runs }));
+  await page.goto(`/#${sessionId}`);
+  await expect(page.getByText(/模型服务已限流/)).toBeVisible();
+  await page.reload();
+  for (const label of ["拒绝访问", "报告计费问题", "已限流", "暂时不可用", "未接受请求"])
+    await expect(page.getByText(new RegExp(`模型服务${label}`))).toBeVisible();
+  await expect(page.getByRole("textbox")).toBeEnabled();
+});

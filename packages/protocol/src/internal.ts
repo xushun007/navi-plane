@@ -145,6 +145,16 @@ export const agentEvent = z.discriminatedUnion("type", [
   z.object({ type: z.literal("step"), step, workCheckpoint: z.uuid().optional() }),
   z.object({
     type: z.literal("error"),
+    // Optional narrowing keeps older controllers on the generic model error.
+    modelFailure: z
+      .enum([
+        "model_auth",
+        "model_billing",
+        "model_rate_limit",
+        "model_unavailable",
+        "model_request",
+      ])
+      .optional(),
     reason: z.enum([
       "parse",
       "limit",

@@ -359,3 +359,7 @@ Task V2 实测中，已绑定模型的执行持续等待，没有工具调用或
 ## LP-029 慢节点阻塞可读工作区的派发
 
 ARCH-017 在本地 HTTP 模拟中复现快节点 14–34 ms、增加慢节点后约 2 秒的预检耗时。已确认原因是等待全部回执，期间占用控制面并发名额。首个有容量的可读节点触发短窗口预留，未完成探测不能当作缺失。预留失败继续原批次，禁止提前交还租约或重复派发。回归见 [探测](../tests/unit/registry.test.ts) 和 [容量竞争](../apps/control-plane/src/infrastructure/postgres/leases.test.ts)。
+
+## LP-030 SDK 失败结果可能带 success 子类型
+
+本地 HTTP 注入 401、429、503 时 Claude SDK 的 result.subtype 为 success，同时 is_error 为真。此前统一显示模型失败，难以判断应检查权限、额度还是服务状态。必须同时检查两个字段，仅采用结构化标识细分故障，禁止展示上游原文或自动重派。见 [SDK 回归](../tests/gateway/failures.test.ts) 和 [终态回显](../tests/e2e/messages.spec.ts)。显式禁止重试的四个样本只观察到一次请求，其他错误仍可能触发 SDK 内部重试。

@@ -1,5 +1,9 @@
 import { randomUUID } from "node:crypto";
-import type { CanUseTool, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import type {
+  CanUseTool,
+  SDKAssistantMessageError,
+  SDKUserMessage,
+} from "@anthropic-ai/claude-agent-sdk";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import type { AgentEvent, Execution } from "@navi/protocol/internal";
 import type { SteerInput, Step } from "@navi/protocol/public";
@@ -20,6 +24,36 @@ import { liveInput } from "./steering.ts";
 import { registerTools } from "./tools.ts";
 import { modelUsage, summarize } from "./usage.ts";
 import { prepareClaudeWorkspace } from "./workspace.ts";
+
+// Never infer failure categories from free-form provider text or tool output.
+function modelFailure(
+  error: SDKAssistantMessageError | undefined,
+  status?: number | null,
+): Extract<AgentEvent, { type: "error" }>["modelFailure"] {
+  if (error === "billing_error" || status === 402) return "model_billing";
+  if (
+    error === "authentication_failed" ||
+    error === "cloud_credential_error" ||
+    status === 401 ||
+    status === 403
+  )
+    return "model_auth";
+  if (error === "rate_limit" || status === 429) return "model_rate_limit";
+  if (
+    error === "overloaded" ||
+    error === "server_error" ||
+    (status && status >= 500 && status < 600)
+  )
+    return "model_unavailable";
+  if (
+    error === "invalid_request" ||
+    error === "model_not_found" ||
+    status === 400 ||
+    status === 404 ||
+    status === 413
+  )
+    return "model_request";
+}
 
 async function* withAttachments(
   text: string,
@@ -221,6 +255,7 @@ async function* runAttempt(
     },
   });
   const meter = modelUsage(provider.pricing);
+  let lastError: SDKAssistantMessageError | undefined;
   let hasOutput = false;
   let thinkingStart: number | undefined;
   let thinkingMs = 0;
@@ -241,6 +276,7 @@ async function* runAttempt(
         yield { type: "context", context: report };
       }
       if (message.type === "assistant") {
+        lastError = message.error;
         for (const block of message.message.content) {
           if (block.type !== "tool_use") continue;
           if (block.name === todoName) {
@@ -331,8 +367,11 @@ async function* runAttempt(
           yield { type: "error", reason: "turn_limit" };
           return;
         }
-        if (message.subtype !== "success" || message.is_error)
-          throw new Error("Claude request failed");
+        if (message.subtype !== "success" || message.is_error) {
+          const status = message.subtype === "success" ? message.api_error_status : undefined;
+          yield { type: "error", reason: "model", modelFailure: modelFailure(lastError, status) };
+          return;
+        }
         if (!hasOutput && message.result) yield { type: "delta", text: message.result };
         if (!hasOutput && !message.result) throw new Error("Empty response");
         cloud?.assertSettled();

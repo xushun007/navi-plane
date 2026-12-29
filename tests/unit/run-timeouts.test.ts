@@ -288,3 +288,19 @@ it.each([null, { format: "thread-v1", ref: "thread:opaque" }])(
     expect(store.finish).not.toHaveBeenCalled();
   },
 );
+
+it.each([
+  ["model", "model_rate_limit", "model_rate_limit"],
+  ["model", undefined, "model"],
+  ["parse", "model_billing", "parse"],
+])(
+  "persists only validated model failure details for %s / %s",
+  async (reason, modelFailure, expected) => {
+    const run = await start();
+    await run.write(`${JSON.stringify({ type: "error", reason, modelFailure })}\n`);
+    await run.task;
+    expect(store.finish).toHaveBeenCalledWith(lease, "FAILED", expected);
+    expect(store.dispatch).toHaveBeenCalledTimes(1);
+    expect(store.succeed).not.toHaveBeenCalled();
+  },
+);

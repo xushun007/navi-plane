@@ -214,8 +214,10 @@ export async function execute(lease: Lease, logger: FastifyBaseLogger) {
       }
       if (event.type === "error") {
         deadlines.stop();
-        await finish(lease, "FAILED", event.reason);
-        log.warn({ reason: event.reason }, "run.failed");
+        const reason =
+          event.reason === "model" ? (event.modelFailure ?? event.reason) : event.reason;
+        await finish(lease, "FAILED", reason);
+        log.warn({ reason }, "run.failed");
         return;
       }
       if (event.type === "thinking") {
