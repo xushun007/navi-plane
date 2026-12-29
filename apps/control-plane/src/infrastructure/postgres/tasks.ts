@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import {
   canAdvise,
   type Identity,
-  prompt,
   readAdvice,
   type Target,
   type TaskAction,
@@ -15,6 +14,7 @@ import { db, type Transaction } from "./database.ts";
 import { visible } from "./guards.ts";
 import { admit } from "./submission.ts";
 import { requestAdvice } from "./task-advice.ts";
+import { taskMessage } from "./task-message.ts";
 
 const owned = (actor: Identity) =>
   sql`t.tenant_id=${actor.tenantId} AND t.owner_id=${actor.ownerId}`;
@@ -221,10 +221,7 @@ async function applyTask(
     if (sessionId && input.ref) return "SESSION_BOUND";
     if (!sessionId && (target === undefined || (target?.ref ?? null) !== (input.ref ?? null)))
       return "TARGET_UNAVAILABLE";
-    const { goal, inputVersion, deliverable, criteria } = task.spec;
-    const text = prompt.shape.text.parse(
-      `目标：${goal}\n输入版本：${inputVersion}\n交付物：${deliverable}\n验收标准：${criteria}\n本轮指令：${input.instruction}`,
-    );
+    const text = taskMessage(task, input);
     if (
       input.continueFrom &&
       (task.attempts[0]?.id !== input.continueFrom || task.attempts[0].status !== "INTERRUPTED")

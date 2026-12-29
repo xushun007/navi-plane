@@ -17,6 +17,7 @@ import { Button } from "../../shared/ui/Button";
 import { RunVerification } from "../verification/RunVerification";
 
 import { AdviceRecord, AdviceRequest, EditSuggestion } from "./TaskAdvice";
+import { TaskStages } from "./TaskStages";
 import { TaskVersions } from "./TaskVersions";
 
 const labels = {
@@ -663,19 +664,7 @@ export function TaskBoard({ sessions, target, select }: Props) {
                     阶段 {c.stage} 自动验收 · {c.name} · SHA-256 {c.sha256}
                   </div>
                 ))}
-                {item.spec.stages && (
-                  <div>
-                    阶段 {item.stage} / {item.spec.stages.length}
-                    <ol>
-                      {item.spec.stages.map((line, i) => (
-                        // biome-ignore lint/suspicious/noArrayIndexKey: Stage numbers are immutable identifiers.
-                        <li key={`${i}-${line}`}>
-                          {i + 1 === item.stage ? <strong>{line}</strong> : line}
-                        </li>
-                      ))}
-                    </ol>
-                  </div>
-                )}
+                <TaskStages item={item} status={labels[item.status]} />
                 {item.dueAt && <div>计划执行 · {new Date(item.dueAt).toLocaleString()}</div>}
                 {item.spec.maxRuns && (
                   <div>剩余执行次数 · {item.spec.maxRuns - item.count - item.advice.length}</div>

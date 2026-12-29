@@ -162,6 +162,9 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         return attempt.id;
       }
       const stage1 = await finishStage(planned, "verified");
+      const firstBrief = (await store.getRun(actor, stage1))?.text;
+      expect(firstBrief).toContain("阶段 1/2 · 仅完成本阶段");
+      expect(firstBrief).not.toContain("生成报告");
       await tick();
       expect((await inspect())?.status).toBe("REVIEW");
       expect(
@@ -173,7 +176,11 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         count: 2,
         attempts: [{ stage: 2, instruction: "生成报告" }, { stage: 1 }],
       });
-      await finishStage(planned, "verified");
+      const stage2 = await finishStage(planned, "verified");
+      const secondBrief = (await store.getRun(actor, stage2))?.text;
+      expect(secondBrief).toContain("阶段 2/2 · 最终阶段");
+      expect(secondBrief).toContain("上一阶段第 1 轮已验收（1 份文件）");
+      expect(secondBrief).not.toContain("verified");
       expect((await inspect())?.status).toBe("CHECKING");
       await Promise.all([tick(), tick()]);
       expect(await inspect()).toMatchObject({ status: "DELIVERED", revision: 4 });
@@ -571,6 +578,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       expect((await call(route, { ...resume, continueFrom: randomUUID() })).statusCode).toBe(409);
       expect((await call(route, resume)).statusCode).toBe(200);
       const secondStop = await stopAttempt();
+      expect((await store.getRun(actor, secondStop))?.text).toContain("核对已有成果与副作用");
       const newer = await store.submit(actor, session, "ordinary", randomUUID());
       if (!newer || typeof newer === "string") throw Error();
       await store.cancelRun(actor, newer.data.id);

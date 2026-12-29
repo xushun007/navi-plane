@@ -156,16 +156,25 @@ test("validates the budget and automatically starts the approved next stage", as
   await expect(dialog.getByRole("alert")).toBeVisible();
   await limit.fill("2");
   await button("保存任务").click();
+  const progress = dialog.getByRole("region", { name: "阶段进度" });
+  await expect(progress.getByRole("progressbar")).toHaveAttribute("value", "0");
   await button("开始执行").click();
   await expect(dialog.getByText("待验收 · 1 次执行")).toBeVisible({ timeout: 18000 });
   await dialog.getByLabel("验收意见与证据").fill("输入已核对");
   await button("通过并启动下一阶段").click();
   await expect(dialog.getByText("待验收 · 2 次执行")).toBeVisible({ timeout: 18000 });
   await expect(dialog.getByText("阶段 2 · 自动调度")).toBeVisible();
+  await expect(progress.getByRole("progressbar")).toHaveAttribute("value", "1");
+  await expect(progress.getByText("已验收 · 第 1 轮")).toBeVisible();
+  await expect(progress.getByRole("listitem").last()).toHaveAttribute("aria-current", "step");
+  await expect(progress.getByRole("status")).toHaveCount(0);
   await dialog.getByLabel("验收意见与证据").fill("需修改");
   await button("退回修改").click();
   await expect(dialog.getByText("已退回 · 2 次执行")).toBeVisible();
   await expect(button("再次执行")).toHaveCount(0);
+  await expect(progress.getByRole("progressbar")).toHaveAttribute("value", "1");
+  await expect(progress.getByText("已退回 · 第 2 轮")).toBeVisible();
+  await expect(progress.getByRole("status")).toContainText("还需至少 1 次执行，剩余 0 次");
 });
 
 test("builds a staged plan and gates admission on another business task", async ({
