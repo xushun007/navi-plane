@@ -683,6 +683,12 @@ export const taskDetail = taskSummary.extend({
       stage: z.int().positive(),
       scheduled: z.boolean(),
       verification: z.enum(["matched", "mismatch"]).nullable(),
+      verificationSkipped: z
+        .object({
+          reason: z.literal("OWNER_DISABLED"),
+          at: z.iso.datetime({ offset: true }),
+        })
+        .nullish(),
       instruction: z.string(),
       decision: z.enum(["accept", "reject"]).nullable(),
       note: z.string().nullable(),

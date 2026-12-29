@@ -82,6 +82,8 @@ async function detail(actor: Identity, id: string, tx: Transaction | typeof db) 
  FROM task_advice a JOIN runs x ON x.id=a.run_id JOIN sessions s ON s.id=x."sessionId"
  WHERE a.task_id=t.id AND s.tenant_id=t.tenant_id AND s.owner_id=t.owner_id) AS advice,
  (SELECT coalesce(jsonb_agg(jsonb_build_object('id',x.id,'started',x.started,'status',x.status,
+ 'verificationSkipped',CASE WHEN a.verification_owner_disabled_at IS NOT NULL THEN
+ jsonb_build_object('reason','OWNER_DISABLED','at',a.verification_owner_disabled_at) END,
  'stage',a.stage,'scheduled',a.scheduled,'verification',a.verification,'instruction',a.instruction,'decision',a.decision,'note',a.note,'reviewedAt',a.reviewed_at)
  ORDER BY a.ordinal DESC),'[]'::jsonb)
  FROM task_runs a JOIN runs x ON x.id=a.run_id AND x."sessionId"=t.session_id
@@ -270,7 +272,7 @@ export function tickTask(enabled: (actor: Identity) => boolean) {
     const task = await detail(actor, id, tx);
     if (!task) throw Error("Missing locked task");
     if (check_run) {
-      if (task.status !== "CHECKING" || !enabled(actor)) {
+      if (task.status !== "CHECKING") {
         await tx.execute(sql`UPDATE tasks SET check_run=NULL WHERE id=${id}`);
         return;
       }
@@ -280,6 +282,13 @@ export function tickTask(enabled: (actor: Identity) => boolean) {
         : task.spec.autoAccept;
       if (!expected || task.attempts[0]?.id !== check_run)
         throw Error("Invalid verification target");
+      if (!enabled(actor)) {
+        await tx.execute(sql`UPDATE task_runs SET verification_owner_disabled_at=now()
+          WHERE task_id=${id} AND run_id=${check_run}`);
+        await tx.execute(sql`UPDATE tasks SET check_run=NULL,revision=revision+1,updated_at=now()
+          WHERE id=${id}`);
+        return;
+      }
       const [match] = await tx.execute(sql`SELECT 1 FROM runs r
      WHERE r.id=${check_run} AND r."sessionId"=${task.sessionId} AND r.status='SUCCEEDED'
      AND jsonb_array_length(r.files)=1 AND r.files->0->>'kind'='output'

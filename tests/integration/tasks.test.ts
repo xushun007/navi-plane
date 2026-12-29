@@ -179,6 +179,44 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       expect(await inspect()).toMatchObject({ status: "DELIVERED", revision: 4 });
       expect((await inspect())?.attempts[0].verification).toBe("matched");
       const single = { ...policy, stages: ["一次"], maxRuns: 1 };
+      const skipped = (await call("", single)).json().id;
+      await tick();
+      const skippedRun = await finishStage(skipped, "verified");
+      expect((await store.getTask(actor, skipped))?.status).toBe("CHECKING");
+      await store.tickTask(() => false);
+      await tick();
+      const audit = { reason: "OWNER_DISABLED", at: expect.any(String) };
+      expect((await call(`/${skipped}`)).json()).toMatchObject({
+        status: "REVIEW",
+        revision: 2,
+        count: 1,
+        attempts: [
+          { id: skippedRun, verification: null, verificationSkipped: audit, decision: null },
+        ],
+      });
+      const approveSkipped = { ...accept, runId: skippedRun };
+      expect((await call(`/${skipped}/actions`, approveSkipped)).statusCode).toBe(409);
+      expect(
+        (await call(`/${skipped}/actions`, { ...approveSkipped, revision: 2 })).statusCode,
+      ).toBe(200);
+      expect(await store.getTask(actor, skipped)).toMatchObject({
+        status: "DELIVERED",
+        attempts: [{ verificationSkipped: audit, decision: "accept", note: accept.note }],
+      });
+      const paused = (
+        await call("", { ...policy, stageChecks: [{ ...autoAccept, stage: 1 }] })
+      ).json().id;
+      await tick();
+      await finishStage(paused, "verified");
+      await store.tickTask(() => false);
+      await tick();
+      expect(await store.getTask(actor, paused)).toMatchObject({
+        status: "REVIEW",
+        stage: 1,
+        count: 1,
+        dueAt: null,
+        attempts: [{ verificationSkipped: audit, decision: null }],
+      });
       const mismatch = (await call("", single)).json().id;
       await tick();
       const busy = (await call("", single)).json().id;

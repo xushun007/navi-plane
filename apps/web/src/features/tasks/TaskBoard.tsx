@@ -651,6 +651,12 @@ export function TaskBoard({ sessions, target, select }: Props) {
                       阶段 {attempt.stage} · {attempt.scheduled ? "自动调度" : "手动启动"}
                     </small>
                   )}
+                  {attempt.verificationSkipped && (
+                    <p>
+                      自动验收已跳过 · 当时账号已停用 ·{" "}
+                      {new Date(attempt.verificationSkipped.at).toLocaleString()}
+                    </p>
+                  )}
                   {attempt.verification === "mismatch" && (
                     <p role="alert">自动验收未匹配，请人工核对交付物。</p>
                   )}

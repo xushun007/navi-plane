@@ -35,6 +35,8 @@
 - `stageChecks` 为中间阶段的验收规则数组，每项包含 stage（从 1 起）、name 和 sha256。配置即授权该阶段唯一输出匹配后自动推进，仍需经过下一轮预算和会话检查。未设置规则或不匹配时由人验收。
 - `autoAccept` 包含 name 和 sha256。仅最后一个阶段成功时检查本轮唯一输出文件。文件名和服务端记录的 SHA-256 均匹配才自动交付。缺失、多文件或不符均转人工验收，记录 verification 为 mismatch。只适用于已知标准文件的逐字节比对，不能判断开放式文本或代码质量。
 
+若任务执行成功后，调度器在自动验收时发现账号已停用，任务停在当前阶段等待人工验收。恢复账号不会自动补验、启动下一阶段或交付。任务详情中该轮的 `verificationSkipped` 记录 `OWNER_DISABLED` 和跳过时间，`verification` 保持为空。刷新后再人工处理，原跳过记录仍会保留。
+
 ## 中断后的恢复
 
 在待处理任务中核对最后一轮和实际工作区，再点击「起草恢复指令」。可编辑草稿，确认后生成新一轮并计入预算。若上一轮中断，网页会在 run 动作中附带 `continueFrom`。控制面在任务锁和会话锁下检查这仍是该任务和该会话最后一轮中断的执行。期间若有其他对话，返回 STALE_CONTINUATION，请先核对最新上下文。恢复不自动重放命令，也不保证在原进程的中断位置续跑。
@@ -67,7 +69,7 @@
 
 ## API 和升级
 
-控制面启动按顺序执行到 [013.sql](../apps/control-plane/src/infrastructure/postgres/migrations/013.sql)。迁移为顾问记录增加所选产物清单，历史记录默认为空。先统一升级所有控制面实例和网页并使用相同账号配置，再启用新策略。旧控制面无法解析新增字段。旧版跨会话列表迁至 `GET /v1/executions?scope=all`，请同步升级 Web 和 API 客户端。列表支持 active、history 和 all 三种范围，下一页传入末条的 started 和 id，参数名为 before 和 id。
+控制面启动按顺序执行到 [014.sql](../apps/control-plane/src/infrastructure/postgres/migrations/014.sql)。013 增加顾问所选产物清单，014 按执行轮次记录账号停用导致的自动验收跳过时间。旧记录不回填。先统一升级所有控制面实例和网页并使用相同账号配置，再启用新策略。旧控制面无法解析新增字段。旧版跨会话列表迁至 `GET /v1/executions?scope=all`，请同步升级 Web 和 API 客户端。列表支持 active、history 和 all 三种范围，下一页传入末条的 started 和 id，参数名为 before 和 id。
 
 - `POST /v1/tasks` 提交 goal、inputVersion、deliverable、criteria 和可选 sessionId，返回 id。
 - `GET /v1/tasks` 按创建顺序倒序显示本人任务，每页 30 条。more 为真时传入 before 为末条任务 UUID。

@@ -250,3 +250,61 @@ test("plans, edits and assesses in isolated SDK sessions without automatic accep
   await expect(dialog.getByText(/评审附件 · report.md · SHA-256/)).toBeVisible();
   await expect(dialog.getByText("待验收 · 1 次执行")).toBeVisible();
 });
+
+test("shows a skipped automatic check separately from manual acceptance", async ({ page }) => {
+  const at = "2026-12-29T01:00:00Z";
+  const task = {
+    id: crypto.randomUUID(),
+    sessionId: crypto.randomUUID(),
+    workspaceId: null,
+    spec: {
+      goal: "审核报告",
+      criteria: "内容正确",
+      inputVersion: "v1",
+      deliverable: "报告",
+      autoAccept: { name: "report.md", sha256: "a".repeat(64) },
+    },
+    revision: 3,
+    stage: 1,
+    dueAt: null,
+    dispatchError: null,
+    prerequisites: [],
+    status: "DELIVERED",
+    updated: at,
+    count: 1,
+    cancellation: null,
+    outputs: [],
+    advice: [],
+    budget: { tokens: 0, amount: 0, reason: null },
+    attempts: [
+      {
+        id: crypto.randomUUID(),
+        started: Date.parse(at) - 1000,
+        status: "SUCCEEDED",
+        stage: 1,
+        scheduled: false,
+        verification: null,
+        verificationSkipped: { reason: "OWNER_DISABLED", at },
+        instruction: "核对",
+        decision: "accept",
+        note: "已人工核对",
+        reviewedAt: "2026-12-29T02:00:00Z",
+      },
+    ],
+  };
+  await page.route("**/v1/**", (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/v1/me") return route.fulfill({ json: { tenantId: "local", ownerId: "local" } });
+    if (path === "/v1/capabilities") return route.fulfill({ json: { target: null } });
+    if (path === "/v1/tasks") return route.fulfill({ json: { items: [task], more: false } });
+    if (path === `/v1/tasks/${task.id}`) return route.fulfill({ json: task });
+    return route.fulfill({ json: [] });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "任务中心" }).click();
+  const dialog = page.getByRole("dialog", { name: "任务中心" });
+  await dialog.getByText("查看任务").click();
+  await expect(dialog.getByText(/自动验收已跳过 · 当时账号已停用/)).toBeVisible();
+  await expect(dialog.getByText(/验收通过 · 已人工核对/)).toBeVisible();
+  await expect(dialog.getByText(/自动验收未匹配/)).toHaveCount(0);
+});
