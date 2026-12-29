@@ -232,8 +232,21 @@ test("plans, edits and assesses in isolated SDK sessions without automatic accep
   await expect(dialog.getByText("核对数据并给出依据", { exact: true })).toBeVisible();
   await button("开始执行").click();
   await expect(dialog.getByText("待验收 · 1 次执行")).toBeVisible({ timeout: 25000 });
-  await consult("独立评审", "评审本轮交付");
+  await dialog.getByText("独立评审", { exact: true }).click();
+  await dialog.getByLabel("选择顾问").selectOption(caps.agents[0].ref);
+  const output = dialog.getByRole("checkbox", { name: /report\.md/ });
+  await expect(output).not.toBeChecked();
+  await button("评审本轮交付").click();
   await expect(dialog.getByText(/模型评分 25\/100/)).toBeVisible({ timeout: 25000 });
   await expect(dialog.getByText("待验收 · 1 次执行")).toBeVisible();
   await expect(dialog.getByText(/缺口与建议 · 缺少数据/)).toBeVisible();
+  await dialog.getByText("独立评审", { exact: true }).click();
+  await dialog.getByLabel("选择顾问").selectOption(caps.agents[0].ref);
+  await output.check();
+  await button("发送 1 份正文并评审").click();
+  await expect(dialog.getByText(/依据 · report.md 内含 sample-evidence-427/)).toBeVisible({
+    timeout: 25000,
+  });
+  await expect(dialog.getByText(/评审附件 · report.md · SHA-256/)).toBeVisible();
+  await expect(dialog.getByText("待验收 · 1 次执行")).toBeVisible();
 });

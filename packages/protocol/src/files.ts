@@ -1,4 +1,5 @@
 import { z } from "zod";
+export const extractedTextLimit = 60000;
 export const maxFiles = 5;
 export const fileLimit = 5 * 1024 * 1024;
 export const totalLimit = 10 * 1024 * 1024;

@@ -22,6 +22,7 @@ export function AdviceRequest({
   act: Submit;
 }) {
   const [agents, set] = useState<AgentTarget[]>();
+  const [outputIds, pick] = useState<string[]>([]);
   const [ref, choose] = useState("");
   const [failed, fail] = useState(false);
   const [open, show] = useState(false);
@@ -65,7 +66,14 @@ export function AdviceRequest({
           <>
             <label>
               选择顾问
-              <select value={ref} disabled={busy} onChange={(e) => choose(e.target.value)}>
+              <select
+                value={ref}
+                disabled={busy}
+                onChange={(e) => {
+                  choose(e.target.value);
+                  pick([]);
+                }}
+              >
                 <option value="">请选择 Agent</option>
                 {agents.map((a) => (
                   <option key={a.ref} value={a.ref}>
@@ -74,6 +82,31 @@ export function AdviceRequest({
                 ))}
               </select>
             </label>
+            {review && ref && item.outputs.length > 0 && (
+              <fieldset className="review-files">
+                <legend>附带本轮产物正文（可选）</legend>
+                <small>
+                  勾选的全文将发送给所选模型，保存在顾问会话中。请先检查敏感信息。取消勾选只发送文件元数据。
+                </small>
+                {item.outputs.map((file) => (
+                  <label key={file.id}>
+                    <input
+                      type="checkbox"
+                      disabled={busy}
+                      checked={outputIds.includes(file.id)}
+                      onChange={(e) =>
+                        pick(
+                          e.target.checked
+                            ? [...outputIds, file.id]
+                            : outputIds.filter((id) => id !== file.id),
+                        )
+                      }
+                    />
+                    {file.name} · {file.bytes} 字节 · {file.sha256.slice(0, 12)}
+                  </label>
+                ))}
+              </fieldset>
+            )}
             <Button
               disabled={busy || !ref}
               onClick={() =>
@@ -82,10 +115,15 @@ export function AdviceRequest({
                   revision: item.revision,
                   purpose: review ? "assess" : "plan",
                   ref,
+                  outputIds: review && outputIds.length ? outputIds : undefined,
                 })
               }
             >
-              {review ? "评审本轮交付" : "生成剩余计划"}
+              {review
+                ? outputIds.length
+                  ? `发送 ${outputIds.length} 份正文并评审`
+                  : "评审本轮交付"
+                : "生成剩余计划"}
             </Button>
           </>
         )}
@@ -101,6 +139,11 @@ export function AdviceRecord({ row, select }: { row: Advice; select: (id: string
       <strong>
         {row.purpose === "plan" ? "规划" : "独立评审"} · {row.advisor}
       </strong>
+      {row.evidence.map((file) => (
+        <div key={file.id}>
+          评审附件 · {file.name} · SHA-256 {file.sha256}
+        </div>
+      ))}
       {row.subject && <div>依据执行 · {row.subject}</div>}
       {row.status !== "SUCCEEDED" ? (
         <p>
@@ -122,7 +165,11 @@ export function AdviceRecord({ row, select }: { row: Advice; select: (id: string
           </p>
           <p>依据 · {result.evidence}</p>
           <p>缺口与建议 · {result.gaps}</p>
-          <small>评审基于所提供的记录，未独立运行测试或读取产物正文。</small>
+          <small>
+            {row.evidence.length
+              ? "评审材料含所选正文，未独立运行测试。"
+              : "评审材料仅含执行记录及文件元数据，未附产物正文。"}
+          </small>
         </>
       )}
       {row.applied && <p>已采用的完整计划 · {row.applied.join(" → ")}</p>}

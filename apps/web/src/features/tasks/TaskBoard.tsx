@@ -58,17 +58,19 @@ function useMutation() {
       if (response.status === 409) {
         const code = (await response.json()).code;
         fail(
-          code === "BRIEF_TOO_LARGE"
-            ? "评审材料超过附件上限，请人工核对。"
-            : code === "STALE_CONTINUATION"
-              ? "会话已有更新，请先核对最新记录。"
-              : code === "SESSION_BUSY"
-                ? "会话正在执行，请稍后再试。"
-                : code === "WORKSPACE_ARCHIVED"
-                  ? "工作区已归档，请先恢复。"
-                  : code === "TARGET_UNAVAILABLE"
-                    ? "执行目标不可用。"
-                    : "任务状态已变化，请刷新后核对。",
+          code === "INVALID_EVIDENCE"
+            ? "所选文件不可用或完整性校验失败，未发起评审。"
+            : code === "BRIEF_TOO_LARGE"
+              ? "顾问材料超过 60000 字符，请减少勾选文件或人工核对。"
+              : code === "STALE_CONTINUATION"
+                ? "会话已有更新，请先核对最新记录。"
+                : code === "SESSION_BUSY"
+                  ? "会话正在执行，请稍后再试。"
+                  : code === "WORKSPACE_ARCHIVED"
+                    ? "工作区已归档，请先恢复。"
+                    : code === "TARGET_UNAVAILABLE"
+                      ? "执行目标不可用。"
+                      : "任务状态已变化，请刷新后核对。",
         );
         return;
       }

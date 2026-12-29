@@ -4,6 +4,7 @@ export function messagesFixture(
   cache?: { cache_read_input_tokens: number; cache_creation_input_tokens: number },
   saveTool = "mcp__navi__save_file",
   reply?: (raw: string) => string[],
+  output?: (raw: string) => { name: string; content: string } | undefined,
 ) {
   const requests: string[] = [];
   const server = createServer(async (req, res) => {
@@ -109,10 +110,14 @@ export function messagesFixture(
       raw.includes("bash-file-request") &&
       !raw.includes("toolu_bash");
     const review = raw.includes("review-record-request");
+    const custom = output?.(raw);
     const toolId =
       scripted?.id ??
       (review ? "toolu_review" : shell ? "toolu_bash" : revising ? "toolu_002" : "toolu_001");
-    if ((scripted || review || revising || raw.includes("file-request")) && !raw.includes(toolId)) {
+    if (
+      (custom || scripted || review || revising || raw.includes("file-request")) &&
+      !raw.includes(toolId)
+    ) {
       event("content_block_start", {
         index: 0,
         content_block: {
@@ -129,7 +134,8 @@ export function messagesFixture(
         delta: {
           type: "input_json_delta",
           partial_json: JSON.stringify(
-            scripted?.input ??
+            custom ??
+              scripted?.input ??
               (review
                 ? { turn: 4 }
                 : shell

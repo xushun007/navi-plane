@@ -108,3 +108,19 @@
 .business-form .button {
   justify-self: start;
 }
+.review-files {
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.business-form .review-files label {
+  display: flex;
+  align-items: center;
+  margin-top: 8px;
+  overflow-wrap: anywhere;
+}
+.business-form .review-files input {
+  width: auto;
+  flex: none;
+}

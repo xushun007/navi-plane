@@ -1,4 +1,4 @@
-import { extension, type Upload } from "@navi/protocol/public";
+import { extension, extractedTextLimit, type Upload } from "@navi/protocol/public";
 import { XMLParser } from "fast-xml-parser";
 import { extractText, getDocumentProxy } from "unpdf";
 import { LimitError, officeFiles } from "./office-zip.ts";
@@ -125,6 +125,6 @@ export async function extract(file: Upload): Promise<DocumentPart> {
   } else if (["docx", "pptx", "xlsx"].includes(ext)) text = await office(bytes, ext);
   else text = decoder.decode(bytes);
   if (!text.trim() || text.includes("\0")) throw new Error("No readable text");
-  if (text.length > 60000) throw new LimitError();
+  if (text.length > extractedTextLimit) throw new LimitError();
   return { name, text };
 }

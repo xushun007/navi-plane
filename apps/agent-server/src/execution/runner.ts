@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { AgentEvent, Execution } from "@navi/protocol/internal";
 import type { SteerInput, Step } from "@navi/protocol/public";
+import { extractedTextLimit } from "@navi/protocol/public";
 import { type DocumentPart, extract, LimitError } from "../attachments/extract.ts";
 import { type ResolveHarness, resolveHarness } from "../harness/registry.ts";
 import type { ModelObserver } from "../observability/tracing.ts";
@@ -28,7 +29,7 @@ export function createRunner(resolve: ResolveHarness) {
       try {
         const doc = await extract(file);
         size += doc.text.length;
-        if (size > 60000) throw new LimitError();
+        if (size > extractedTextLimit) throw new LimitError();
         documents.push(doc);
         yield {
           type: "step",

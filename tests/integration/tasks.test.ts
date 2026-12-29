@@ -360,6 +360,64 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       expect(reviewed.advice[0].subject).toBe(subject);
       expect(reviewed.advice[0].sessionId).not.toBe(reviewed.sessionId);
       expect(reviewed.advice[0].sessionId).not.toBe(proposal.sessionId);
+      const checked = await create({ sessionId: session });
+      const checkedPath = `/${checked}/actions`;
+      expect((await call(checkedPath, run)).statusCode).toBe(200);
+      const prevRun = await finishStage(checked, "old contents");
+      const previous = (await store.getTask(actor, checked))?.outputs[0];
+      if (!previous) throw Error();
+      expect((await call(checkedPath, { ...reject, revision: 1, runId: prevRun })).statusCode).toBe(
+        200,
+      );
+      expect((await call(checkedPath, { ...run, revision: 2 })).statusCode).toBe(200);
+      const checkedId = (await store.getTask(actor, checked))?.attempts[0].id;
+      if (!checkedId) throw Error();
+      const checkedLease = await store.claim(checkedId);
+      if (!checkedLease) throw Error();
+      await store.succeed(checkedLease, null, measured, [
+        { name: "chosen.md", content: "only this body" },
+        { name: "other.md", content: "do not disclose" },
+        { name: "large.txt", content: "a".repeat(60000) },
+      ]);
+      const outputs = (await store.getTask(actor, checked))?.outputs;
+      if (!outputs) throw Error();
+      const [chosen, other, large] = outputs;
+      const share = (outputIds: string[], key: string = randomUUID()) =>
+        store.changeTask(actor, checked, key, { ...assess, outputIds }, advisor);
+      expect((await call(checkedPath, { ...plan, outputIds: [chosen.id] })).statusCode).toBe(400);
+      expect(
+        (await call(checkedPath, { ...assess, outputIds: [chosen.id, chosen.id] })).statusCode,
+      ).toBe(400);
+      expect(await share([previous.id])).toBe("INVALID_EVIDENCE");
+      expect(await share([chosen.id, reviewed.outputs[0].id])).toBe("INVALID_EVIDENCE");
+      expect(await share([large.id])).toBe("BRIEF_TOO_LARGE");
+      const { artifacts } = await import(
+        "../../apps/control-plane/src/infrastructure/files/artifacts.ts"
+      );
+      const missing = vi.spyOn(artifacts, "get").mockRejectedValueOnce(Error("corrupt file"));
+      try {
+        expect(await share([chosen.id])).toBe("INVALID_EVIDENCE");
+      } finally {
+        missing.mockRestore();
+      }
+      expect(await store.getTask(actor, checked)).toMatchObject({
+        revision: 3,
+        status: "REVIEW",
+        advice: [],
+      });
+      const sharingKey = randomUUID();
+      expect(await share([chosen.id], sharingKey)).toEqual({ id: checked });
+      expect(await share([chosen.id], sharingKey)).toEqual({ id: checked });
+      expect(await share([other.id], sharingKey)).toBe("KEY_CONFLICT");
+      const material = await respondToAdvice(JSON.stringify(report), checked);
+      expect(material.evidence).toEqual([
+        { name: chosen.name, sha256: chosen.sha256, content: "only this body" },
+      ]);
+      expect(JSON.stringify(material)).not.toContain("do not disclose");
+      const finalTask = await store.getTask(actor, checked);
+      expect(finalTask?.advice[0].evidence).toEqual([chosen]);
+      expect(JSON.stringify(finalTask)).not.toContain("only this body");
+      expect(finalTask?.status).toBe("REVIEW");
       expect((await call(advisePath, { ...reject, runId: subject, revision: 4 })).statusCode).toBe(
         200,
       );

@@ -596,12 +596,19 @@ export function readAdvice(purpose: "plan" | "assess", answer: string) {
   }
 }
 export const taskAction = z.discriminatedUnion("action", [
-  z.strictObject({
-    action: z.literal("advise"),
-    revision,
-    purpose: z.enum(["plan", "assess"]),
-    ref: z.string().length(64),
-  }),
+  z
+    .strictObject({
+      action: z.literal("advise"),
+      revision,
+      purpose: z.enum(["plan", "assess"]),
+      ref: z.string().length(64),
+      outputIds: z
+        .array(z.uuid().toLowerCase())
+        .nonempty()
+        .refine((ids) => new Set(ids).size === ids.length)
+        .optional(),
+    })
+    .refine((a) => !a.outputIds || a.purpose === "assess"),
   z.strictObject({ action: z.literal("adopt"), revision, runId: z.uuid(), stages: proposedStages }),
   z.strictObject({
     action: z.literal("run"),
@@ -653,13 +660,16 @@ export const taskSummary = z.object({
   cancellation: z.string().nullable(),
 });
 export const taskPage = z.object({ items: taskSummary.array(), more: z.boolean() });
+const taskOutput = fileInfo.extend({ kind: z.literal("output") });
 export const taskDetail = taskSummary.extend({
+  outputs: z.array(taskOutput),
   advice: z.array(
     run.pick({ id: true, status: true, answer: true, sessionId: true }).extend({
       revision: z.int(),
       purpose: z.enum(["plan", "assess"]),
       subject: z.uuid().nullable(),
       advisor: z.string(),
+      evidence: z.array(taskOutput),
       applied: z.array(z.string()).nullable(),
     }),
   ),
