@@ -93,7 +93,13 @@ function Catalog({
             </article>
           );
         })}
-        {!skills.length && <p>该助手还没有可用技能。</p>}
+        {!skills.length && (
+          <p>
+            {target.agent
+              ? "这个助手没有配置技能。"
+              : "安装后，新建通用助手会话，输入 / 选择个人技能。"}
+          </p>
+        )}
       </>
     );
   }
@@ -112,7 +118,7 @@ function Catalog({
             />
           ))
         ) : (
-          <p>该助手还没有绑定 MCP 服务。</p>
+          <p>MCP 服务让助手调用外部工具。这个助手还没有绑定服务。</p>
         )}
       </>
     );
@@ -194,62 +200,75 @@ export function CapabilityCenter({
               <X size={18} />
             </Button>
           </div>
-          <div className="center-tabs">
-            {tabs.map((t, i) => (
-              <button type="button" key={t} aria-pressed={i === tab} onClick={() => setTab(i)}>
-                {t}
-              </button>
-            ))}
-          </div>
-          {open && (
+          {!options.length ? (
+            <div className="cap-content cap-empty">
+              <strong>暂无可用助手</strong>
+              <p>请检查模型配置和服务连接，然后刷新。</p>
+              <Button variant="outline" onClick={refresh}>
+                <RefreshCw size={16} />
+                刷新能力配置
+              </Button>
+            </div>
+          ) : (
             <>
-              <div className="cap-line cap-config">
-                <select
-                  aria-label="查看能力配置"
-                  value={current?.ref ?? ""}
-                  onChange={(e) => select(e.target.value)}
-                >
-                  {!current && (
-                    <option value="" disabled>
-                      配置不可用
-                    </option>
-                  )}
-                  {options.map((t) => (
-                    <option key={t.ref} value={t.ref}>
-                      {agentName(t)} · {summary(t)}
-                      {options.some(
-                        (other) =>
-                          other.ref !== t.ref &&
-                          agentName(other) === agentName(t) &&
-                          summary(other) === summary(t),
-                      )
-                        ? ` · ${t.ref.slice(0, 8)}`
-                        : ""}
-                    </option>
-                  ))}
-                </select>
-                <Button
-                  aria-label="刷新能力配置"
-                  title="刷新能力配置"
-                  variant="ghost"
-                  onClick={refresh}
-                >
-                  <RefreshCw size={16} />
-                </Button>
+              <div className="center-tabs">
+                {tabs.map((t, i) => (
+                  <button type="button" key={t} aria-pressed={i === tab} onClick={() => setTab(i)}>
+                    {t}
+                  </button>
+                ))}
               </div>
-              <div className="cap-content" key={tab}>
-                {current ? (
-                  <Catalog
-                    key={current.ref}
-                    config={config}
-                    refresh={refresh}
-                    target={current}
-                    tab={tab}
-                  />
-                ) : (
-                  <p>暂无可用配置，请检查服务或选择其他配置。</p>
-                )}
-              </div>
+              {open && (
+                <>
+                  <div className="cap-line cap-config">
+                    <select
+                      aria-label="查看能力配置"
+                      value={current?.ref ?? ""}
+                      onChange={(e) => select(e.target.value)}
+                    >
+                      {!current && (
+                        <option value="" disabled>
+                          请选择助手
+                        </option>
+                      )}
+                      {options.map((t) => (
+                        <option key={t.ref} value={t.ref}>
+                          {agentName(t)} · {summary(t)}
+                          {options.some(
+                            (other) =>
+                              other.ref !== t.ref &&
+                              agentName(other) === agentName(t) &&
+                              summary(other) === summary(t),
+                          )
+                            ? ` · ${t.ref.slice(0, 8)}`
+                            : ""}
+                        </option>
+                      ))}
+                    </select>
+                    <Button
+                      aria-label="刷新能力配置"
+                      title="刷新能力配置"
+                      variant="ghost"
+                      onClick={refresh}
+                    >
+                      <RefreshCw size={16} />
+                    </Button>
+                  </div>
+                  <div className="cap-content" key={tab}>
+                    {current ? (
+                      <Catalog
+                        key={current.ref}
+                        config={config}
+                        refresh={refresh}
+                        target={current}
+                        tab={tab}
+                      />
+                    ) : (
+                      <p>原助手已不可用，请在上方选择其他助手。</p>
+                    )}
+                  </div>
+                </>
+              )}
             </>
           )}
         </dialog>,

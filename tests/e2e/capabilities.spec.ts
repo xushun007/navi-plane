@@ -309,3 +309,27 @@ test("searches the public registry only on demand and exports compatible HTTP me
   await expect(panel.getByText("org/other")).toHaveCount(0);
   expect(count).toBe(3);
 });
+
+test("recovers from no assistants and explains personal skill scope", async ({ page }) => {
+  let ready = false;
+  await page.route("**/v1/**", (route) => {
+    const path = new URL(route.request().url()).pathname;
+    const json =
+      path === "/v1/me"
+        ? { tenantId: "local", ownerId: "local" }
+        : path === "/v1/capabilities"
+          ? { target: ready ? { model: "fixture", ref: "c".repeat(64) } : null }
+          : [];
+    return route.fulfill({ json });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "能力中心" }).click();
+  const dialog = page.getByRole("dialog", { name: "能力中心" });
+  await expect(dialog.getByText("暂无可用助手")).toBeVisible();
+  await expect(dialog.getByRole("combobox")).toHaveCount(0);
+  ready = true;
+  await dialog.getByRole("button", { name: "刷新能力配置" }).click();
+  await expect(dialog.getByText(/输入 \/ 选择个人技能/)).toBeVisible();
+  await dialog.getByRole("button", { name: "MCP 服务" }).click();
+  await expect(dialog.getByText(/调用外部工具/)).toBeVisible();
+});
