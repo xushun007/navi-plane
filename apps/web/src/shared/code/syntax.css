@@ -11,7 +11,7 @@
   line-height: 1.65;
   tab-size: 2;
 }
-:is(.source-code, .work-editor, .change-review) {
+:is(.source-code, .change-review) {
   .tok-keyword,
   .tok-meta,
   .tok-operator {

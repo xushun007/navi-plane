@@ -2,8 +2,6 @@ import { workList } from "@navi/protocol/public";
 
 export function workspaceFiles(id: string, volume = false) {
   const root = `/v1/sessions/${id}/workspace${volume ? "/volume" : ""}`;
-  const url = (path: string, version: string) =>
-    `${root}${volume ? "" : "/file"}?${new URLSearchParams({ path, version })}`;
   async function request(path: string) {
     const response = await fetch(path, {
       cache: "no-store",
@@ -21,11 +19,6 @@ export function workspaceFiles(id: string, volume = false) {
   }
   return {
     list: async () => workList.parse(await (await request(root)).json()),
-    read: async (path: string, version: string) => {
-      const bytes = await (await request(url(path, version))).arrayBuffer();
-      return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-    },
-    download: async (path: string, version: string) => (await request(url(path, version))).blob(),
   };
 }
 export function explain(error: unknown) {

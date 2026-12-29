@@ -76,14 +76,6 @@ async function workspace(page: Page, running = false, info?: WorkspaceInfo, extr
         },
       });
     if (path.endsWith("/workspace")) return list();
-    if (path.endsWith("/workspace/file")) {
-      expect(req.method()).toBe("GET");
-      return route.fulfill({
-        contentType: "application/octet-stream",
-        headers: { "Content-Disposition": "attachment; filename=data.bin" },
-        body: files.get(url.searchParams.get("path") ?? ""),
-      });
-    }
     return route.abort();
   });
   await page.goto(`/#${sessionId}`, { waitUntil: "domcontentloaded" });
@@ -96,22 +88,28 @@ async function workspace(page: Page, running = false, info?: WorkspaceInfo, extr
     },
   };
 }
-test("workspace stays read-only and follows Agent revisions", async ({ page }) => {
+test("workspace lists folders without requesting file contents", async ({ page }) => {
+  const requests: string[] = [];
+  page.on("request", (req) => {
+    if (new URL(req.url()).pathname.endsWith("/workspace/file")) requests.push(req.url());
+  });
   const { files, conflict } = await workspace(page);
-  await page.getByText("说明.md", { exact: true }).click();
-  const editor = page.locator(".work-editor .cm-content");
-  await expect(editor).toHaveAttribute("contenteditable", "false");
-  await expect(editor.locator(".tok-heading").first()).toBeVisible();
-  await expect(page.getByRole("button", { name: /^(编辑|保存|差异)$/ })).toHaveCount(0);
-  await editor.click();
-  await page.keyboard.type("manual");
-  await expect(editor).not.toContainText("manual");
-  await page.getByRole("button", { name: "预览", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "原文" })).toBeVisible();
-  files.set("src/说明.md", "# 由任务更新");
+  const tree = page.getByRole("tree", { name: "工作区文件" });
+  const folder = tree.getByText("src", { exact: true });
+  const child = tree.getByText("说明.md", { exact: true });
+  await expect(child).toBeVisible();
+  await folder.click();
+  await expect(child).toBeHidden();
+  await folder.click();
+  await child.click();
+  await expect(page.getByRole("button", { name: /^(预览|下载文件|切换目录)$/ })).toHaveCount(0);
+  files.delete("src/说明.md");
+  files.set("src/新增.md", "new");
   conflict();
   await page.getByRole("button", { name: "刷新工作区" }).click();
-  await expect(page.getByRole("heading", { name: "由任务更新" })).toBeVisible();
+  await expect(tree.getByText("新增.md")).toBeVisible();
+  await expect(child).toHaveCount(0);
+  expect(requests).toHaveLength(0);
 });
 test("refreshes a running directory on tool events and keeps it read-only", async ({ page }) => {
   const { release } = await workspace(page, true, {
@@ -124,33 +122,20 @@ test("refreshes a running directory on tool events and keeps it read-only", asyn
   await page.locator(".work-details > summary").click();
   await expect(page.getByText(/工作区为空/)).toBeVisible();
   release();
-  await page.getByText("说明.md", { exact: true }).click();
-  await expect(page.locator(".work-editor .cm-content")).toHaveAttribute(
-    "contenteditable",
-    "false",
-  );
+  await expect(page.getByText("说明.md", { exact: true })).toBeVisible();
 });
-test("mobile tree switches between binary download and confirmed TSX preview", async ({ page }) => {
+test("mobile keeps binary and source files in the same directory list", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 800 });
   await workspace(page);
-  await page.getByText("data.bin", { exact: true }).click();
-  const download = page.waitForEvent("download");
-  await page.getByLabel("下载文件").click();
-  expect((await download).suggestedFilename()).toBe("data.bin");
-  await page.getByLabel("切换目录").click();
-  await page.getByText("App.tsx", { exact: true }).click();
-  await expect(page.locator(".work-editor .tok-keyword").first()).toHaveText("import");
-  await expect(page.locator(".work-editor .tok-tag").first()).toHaveText("h2");
-  await page.getByRole("button", { name: "预览", exact: true }).click();
-  await page.getByRole("button", { name: "运行交互预览" }).click();
-  await expect(page.locator("iframe")).toHaveCount(0);
-  await page.getByRole("button", { name: "确认运行" }).click();
-  await expect(
-    page.frameLocator("iframe").frameLocator("iframe").getByText("工作台"),
-  ).toBeVisible();
+  const tree = page.getByRole("tree", { name: "工作区文件" });
+  await tree.getByText("data.bin").click();
+  await tree.getByText("App.tsx").click();
+  await expect(tree.getByText("说明.md")).toBeVisible();
+  await expect(page.locator("iframe,.work-editor,[download]")).toHaveCount(0);
+  expect(await tree.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
 });
 
-test("archive keeps files readable, refuses new runs and allows explicit resume", async ({
+test("archive keeps the directory visible, refuses new runs and allows explicit resume", async ({
   page,
 }) => {
   const info: WorkspaceInfo = { id: crypto.randomUUID(), status: "active", gitEligible: false };
@@ -172,12 +157,8 @@ test("archive keeps files readable, refuses new runs and allows explicit resume"
   await expect(page.getByText("绑定 Git 仓库")).toHaveCount(0);
   await page.getByRole("button", { name: "归档工作区" }).click();
   await expect(summary).toContainText("已归档");
-  await page.getByText("说明.md", { exact: true }).click();
-  await expect(page.locator(".work-editor .cm-content")).toHaveAttribute(
-    "contenteditable",
-    "false",
-  );
-  await page.getByRole("button", { name: "关闭预览" }).click();
+  await expect(page.getByText("说明.md", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "关闭工作区" }).click();
   let posts = 0;
   await page.route("**/v1/sessions/*/runs", async (route) => {
     if (route.request().method() !== "POST") return route.fallback();
@@ -245,15 +226,14 @@ test("large cloud directories page and search across all paths", async ({ page }
     { id: crypto.randomUUID(), status: "active", gitEligible: false },
     99996,
   );
-  await expect(page.locator(".work-tree button")).toHaveCount(100);
+  await expect(page.locator(".work-tree > *")).toHaveCount(100);
   await page.locator(".work-pages").getByRole("button", { name: "下一页" }).click();
   await expect(page.locator(".work-pages")).toContainText("2 / 1000");
   const search = page.getByRole("searchbox", { name: "搜索工作区路径" });
   await search.fill("missing");
   await expect(page.getByText("没有匹配的路径")).toBeVisible();
   await search.fill("sample99995.txt");
-  await page.locator(".work-tree button").click();
-  await expect(page.locator(".work-editor .cm-content")).toContainText("content 99995");
+  await expect(page.locator(".work-tree .work-file")).toHaveText("src/sample99995.txt");
 });
 
 test("imports a published file by reference and keeps existing files intact", async ({ page }) => {
@@ -294,7 +274,7 @@ test("imports a published file by reference and keeps existing files intact", as
   await select.selectOption(fileId);
   expect(count).toBe(0);
   await button.click();
-  await expect(page.locator(".work-editor .cm-content")).toContainText("ok");
+  await expect(page.locator(".work-tree")).toContainText("saved.html");
   await expect(page.getByText("已复制到 /work/saved.html")).toBeVisible();
   await select.selectOption(fileId);
   await button.click();
@@ -325,15 +305,13 @@ test("switches read-only roots without leaking previous content on volume failur
     });
   });
   await page.getByRole("button", { name: "持久卷", exact: true }).click();
-  await page.getByText("notes.txt", { exact: true }).click();
-  const editor = page.locator(".work-editor .cm-content");
-  await expect(editor).toHaveText("unique volume marker");
-  await expect(editor).toHaveAttribute("contenteditable", "false");
+  const note = page.getByText("notes.txt", { exact: true });
+  await expect(note).toBeVisible();
   await expect(page.getByText(/已略过 1 项/)).toBeVisible();
   offline = true;
   await page.getByRole("button", { name: "刷新工作区" }).click();
   await expect(page.getByText(/持久卷当前离线/)).toBeVisible();
-  await expect(editor).toHaveCount(0);
+  await expect(note).toHaveCount(0);
   await page.getByRole("button", { name: "工作文件", exact: true }).click();
   await expect(page.getByText("说明.md", { exact: true })).toBeVisible();
 });
@@ -349,8 +327,7 @@ test("shows one /work root for mounted targets and identifies offline copies", a
   await workspace(page, false, info);
   await expect(page.getByRole("button", { name: "持久卷", exact: true })).toHaveCount(0);
   await expect(page.getByText("从本会话导入产物")).toHaveCount(0);
-  await page.getByText("说明.md", { exact: true }).click();
-  await expect(page.locator(".work-editor .cm-content")).toContainText("原文");
+  await expect(page.getByText("说明.md", { exact: true })).toBeVisible();
   await page.route("**/workspace", (route) =>
     route.fulfill({
       json: {
@@ -364,10 +341,10 @@ test("shows one /work root for mounted targets and identifies offline copies", a
   );
   await page.getByRole("button", { name: "刷新工作区" }).click();
   await expect(page.getByText(/手动保存的只读副本/)).toBeVisible();
-  await expect(page.locator(".work-editor .cm-content")).toHaveCount(0);
+  await expect(page.locator(".work-tree")).toHaveCount(0);
 });
 
-test("browses a mounted volume without compute and distinguishes published files after disconnect", async ({
+test("browses a mounted volume without compute and clears stale paths after disconnect", async ({
   page,
 }) => {
   const info = {
@@ -390,42 +367,15 @@ test("browses a mounted volume without compute and distinguishes published files
       },
     }),
   );
-  await page.route("**/workspace/file?*", (route) => route.fulfill({ body: "hello" }));
-  await page.route("**/v1/sessions/*/runs", (route) =>
-    route.fulfill({
-      json: [
-        {
-          id: crypto.randomUUID(),
-          sessionId: new URL(route.request().url()).pathname.split("/")[3],
-          started: 1,
-          finished: 2,
-          status: "SUCCEEDED",
-          text: "task",
-          answer: "ok",
-          sequence: 1,
-          files: [
-            {
-              id: crypto.randomUUID(),
-              name: "output.md",
-              kind: "output",
-              bytes: 4,
-              sha256: "c".repeat(64),
-            },
-          ],
-        },
-      ],
-    }),
-  );
   const refresh = page.getByRole("button", { name: "刷新工作区" });
   await refresh.click();
-  await page.getByText("saved.md", { exact: true }).click();
-  await expect(page.locator(".work-editor .cm-content")).toHaveText("hello");
+  await expect(page.getByText("saved.md", { exact: true })).toBeVisible();
   await expect(page.getByText(/只读浏览 AgenticFS/)).toBeVisible();
   await expect(page.getByText("从本会话导入产物")).toHaveCount(0);
   online = false;
   await refresh.click();
-  await expect(page.getByRole("region", { name: "最近一次交付" })).toContainText("output.md");
-  await expect(page.locator(".work-editor .cm-content")).toHaveCount(0);
+  await expect(page.getByText(/沙箱已离线/)).toBeVisible();
+  await expect(page.locator(".work-tree")).toHaveCount(0);
 });
 
 test("uploads a local text file explicitly and never retries an uncertain write", async ({
@@ -451,7 +401,7 @@ test("uploads a local text file explicitly and never retries an uncertain write"
   await pick.setInputFiles(file);
   expect(count).toBe(0);
   await send.click();
-  await expect(page.locator(".work-editor .cm-content")).toContainText("本地内容");
+  await expect(page.locator(".work-tree")).toContainText("local.txt");
   await expect(page.getByText("已上传到 /work/local.txt")).toBeVisible();
   await pick.setInputFiles(file);
   await send.click();

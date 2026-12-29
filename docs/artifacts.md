@@ -15,9 +15,9 @@
 
 ## 只读源码高亮
 
-工作区、项目源码、HTML 源码、Markdown、代码附件、聊天代码块和差异审阅共用 [CodeMirror 语言目录](https://github.com/codemirror/language-data) 和 [Lezer](https://github.com/lezer-parser/highlight)（MIT）。前者按文件名或代码围栏标记加载本地语言包，后者将语法信息映射到统一的颜色。源码作为文本呈现，不执行代码，不上传到外部服务。
+项目源码、HTML 源码、Markdown、代码附件、聊天代码块和差异审阅共用 [CodeMirror 语言目录](https://github.com/codemirror/language-data) 和 [Lezer](https://github.com/lezer-parser/highlight)（MIT）。前者按文件名或代码围栏标记加载本地语言包，后者将语法信息映射到统一的颜色。源码作为文本呈现，不执行代码，不上传到外部服务。
 
-工作区保留 CodeMirror 的可视区域渲染。静态源码和代码块以原文为准，只给识别出的片段添加样式，保留原始空白和换行。未知语言、语言包加载失败或单个静态片段超过 128000 个 UTF-16 代码单元时显示完整纯文本。Markdown 代码围栏建议标明语言，例如 ts、python、bash。
+静态源码和代码块以原文为准，只给识别出的片段添加样式，保留原始空白和换行。未知语言、语言包加载失败或单个静态片段超过 128000 个 UTF-16 代码单元时显示完整纯文本。Markdown 代码围栏建议标明语言，例如 ts、python、bash。
 
 ## 多文件项目预览
 

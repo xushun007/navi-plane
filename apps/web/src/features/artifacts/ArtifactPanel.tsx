@@ -7,6 +7,7 @@ type Props = PanelProps & {
   title: string;
   controls: ReactNode;
   minimizeLabel?: string;
+  closeLabel?: string;
   children: ReactNode;
 };
 
@@ -14,6 +15,7 @@ export function ArtifactPanel({
   close,
   minimized,
   minimize,
+  closeLabel = "关闭预览",
   minimizeLabel = "收起文件",
   title,
   controls,
@@ -107,7 +109,7 @@ export function ArtifactPanel({
             {full ? <Minimize2 size={17} /> : <Maximize2 size={17} />}
           </button>
         )}
-        <button type="button" onClick={close} aria-label="关闭预览" title="关闭预览">
+        <button type="button" onClick={close} aria-label={closeLabel} title={closeLabel}>
           <X size={19} />
         </button>
       </div>
