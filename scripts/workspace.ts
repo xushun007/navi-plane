@@ -3,29 +3,7 @@ import { lstat, readdir, readFile, rename, rm, statfs } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 import type postgres from "postgres";
 import { shellState } from "../apps/agent-server/src/workspace/work-file.ts";
-import { session } from "../packages/protocol/src/index.ts";
-
-const uuid = (value: string) =>
-  value === value.toLowerCase() && session.shape.id.safeParse(value).success;
-
-async function check(path: string, device?: number) {
-  const stat = await lstat(path);
-  if (
-    (device !== undefined && stat.dev !== device) ||
-    (process.getuid && process.getuid() !== stat.uid) ||
-    (stat.mode & 0o022) !== 0 ||
-    !(stat.isDirectory() || (stat.isFile() && stat.nlink === 1))
-  ) {
-    throw new Error("Unsafe filesystem entry");
-  }
-  return stat;
-}
-
-async function directory(path: string, device?: number) {
-  const stat = await check(path, device);
-  if (!stat.isDirectory()) throw new Error("Expected directory");
-  return stat;
-}
+import { check, directory, uuid } from "./storage-path.ts";
 
 async function measure(path: string, device: number) {
   const pending = [path];
@@ -51,7 +29,7 @@ async function inspect(path: string, version: string, device: number) {
   const marker = await check(join(path, ".navi-v1"), device);
   if (!marker.isFile() || marker.size) throw new Error("Invalid snapshot marker");
   await directory(join(path, "workspace"), device);
-  if (entries.length === 2) return { version, ino, ...usage, transcript: null };
+  if (entries.length === 2) return { version, ino, ...usage, transcript: null, sdkBytes: 0 };
   if (entries.length !== 3 || !entries.includes(".claude"))
     throw new Error("Unknown snapshot layout");
   let parent = join(path, ".claude");
@@ -66,7 +44,7 @@ async function inspect(path: string, version: string, device: number) {
     throw new Error("Unknown transcript");
   const file = await check(join(parent, files[0]), device);
   if (!file.isFile() || !file.size) throw new Error("Missing transcript");
-  return { version, ino, ...usage, transcript };
+  return { version, ino, ...usage, transcript, sdkBytes: file.size };
 }
 
 async function inspectDraft(path: string, version: string, device: number) {
@@ -146,6 +124,13 @@ async function plan(
       if (now.ino !== draftStamp.ino || now.mtimeMs !== draftStamp.mtimeMs)
         return { reason: "changed", items: [] };
     }
+    // Historical workspace diffs read all three pointers even after a later
+    // turn advances the session. Age alone cannot retire those versions.
+    const history = await tx<{ version: string }[]>`
+      SELECT DISTINCT ref.version FROM runs r
+      CROSS JOIN LATERAL unnest(ARRAY[r.work_base,r.work_start,r.work_end]) ref(version)
+      WHERE r."sessionId"=${id} AND ref.version IS NOT NULL`;
+    const pinned = new Set(history.map((r) => r.version));
     const select = (
       all: typeof draftVersions,
       pointer: string | null,
@@ -155,7 +140,7 @@ async function plan(
         .filter((v) => v.version !== pointer)
         .sort((a, b) => b.newest - a.newest)
         .slice(2)
-        .filter((v) => v.newest < cutoff)
+        .filter((v) => v.newest < cutoff && !pinned.has(v.version))
         .map((v) => ({ ...v, kind }));
     const candidates = [
       ...(verified ? select(versions, pointer, "snapshot") : []),
@@ -189,6 +174,7 @@ export async function maintain(db: postgres.Sql, path: string, days = 30, apply 
     volumeBytes: volume.blocks * volume.bsize,
     availableBytes: volume.bavail * volume.bsize,
     snapshotBytes: 0,
+    sdkBytes: 0,
     checkpointBytes: 0,
     attemptBytes: 0,
     eligibleBytes: 0,
@@ -212,6 +198,7 @@ export async function maintain(db: postgres.Sql, path: string, days = 30, apply 
     }
     report.checkpointBytes += inventory.draftVersions.reduce((n, v) => n + v.bytes, 0);
     report.snapshotBytes += inventory.versions.reduce((n, v) => n + v.bytes, 0);
+    report.sdkBytes += inventory.versions.reduce((n, v) => n + v.sdkBytes, 0);
     report.attemptBytes += inventory.scratch.bytes;
     const { reason, items } = await plan(db, id, inventory, days, apply);
     if (reason !== "eligible" && reason !== "retained") report.skipped++;
