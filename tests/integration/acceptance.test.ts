@@ -2,7 +2,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
 import { createServer, request } from "node:http";
 import { expect, it } from "vitest";
-import { execution, type Run, run } from "../../packages/protocol/src/index.ts";
+import { agentEvent, execution, type Run, run } from "../../packages/protocol/src/index.ts";
 
 const database = process.env.NAVI_TEST_DATABASE_URL;
 
@@ -22,7 +22,8 @@ async function kill(child: ChildProcess) {
 }
 
 // Exercise the real HTTP and database paths. Count dispatches independently of Run status.
-async function cluster() {
+async function cluster(truncateCompletion = false) {
+  const completed = new Set<string>();
   if (!database) throw new Error("Use a dedicated PostgreSQL test database");
   const children: ChildProcess[] = [];
   const token = crypto.randomUUID();
@@ -32,10 +33,9 @@ async function cluster() {
     const body: Buffer[] = [];
     for await (const chunk of req) body.push(chunk);
     const bytes = Buffer.concat(body);
-    if (req.url === "/execute") {
-      const { runId } = execution.parse(JSON.parse(bytes.toString()));
-      if (runId) dispatches.set(runId, (dispatches.get(runId) ?? 0) + 1);
-    }
+    const runId =
+      req.url === "/execute" ? execution.parse(JSON.parse(bytes.toString())).runId : undefined;
+    if (runId) dispatches.set(runId, (dispatches.get(runId) ?? 0) + 1);
     const upstream = request(
       {
         host: "127.0.0.1",
@@ -47,7 +47,27 @@ async function cluster() {
       (reply) => {
         res.writeHead(reply.statusCode ?? 502, reply.headers);
         reply.on("error", () => res.destroy());
-        reply.pipe(res);
+        if (truncateCompletion && runId) {
+          // Deliver every delta but truncate the terminal NDJSON frame, even
+          // when transport chunks split UTF-8 characters or combine frames.
+          let pending = "";
+          reply.setEncoding("utf8");
+          reply.on("data", (chunk: string) => {
+            const lines = (pending + chunk).split("\n");
+            pending = lines.pop() ?? "";
+            for (const line of lines) {
+              if (agentEvent.parse(JSON.parse(line)).type === "done") {
+                completed.add(runId);
+                res.end(line.slice(0, -1));
+                return;
+              }
+              res.write(`${line}\n`);
+            }
+          });
+          reply.on("end", () => {
+            if (!res.writableEnded) res.end(pending);
+          });
+        } else reply.pipe(res);
       },
     );
     res.on("close", () => upstream.destroy());
@@ -74,6 +94,8 @@ async function cluster() {
               LANGFUSE_BASE_URL: "",
             }
           : {
+              RUN_GLOBAL_CONCURRENCY: "0",
+              RUN_OWNER_CONCURRENCY: "0",
               CONTROL_PORT: String(port),
               DATABASE_URL: database,
               AGENT_URL: `http://127.0.0.1:${proxyPort}`,
@@ -103,6 +125,7 @@ async function cluster() {
   return {
     start,
     dispatches,
+    completed,
     async close() {
       await Promise.all(children.map(kill));
       proxy.closeAllConnections();
@@ -191,4 +214,39 @@ acceptance(
     }
   },
   50000,
+);
+
+acceptance(
+  "keeps the answer and tool evidence without inferring delivery from a truncated completion",
+  async () => {
+    const pool = await cluster(true);
+    try {
+      await pool.start("agent-server");
+      const old = await pool.start("control-plane");
+      const key = crypto.randomUUID();
+      const text = "计算 24 × 7";
+      const initial = await submit(old.base, text, key);
+      await expect
+        .poll(() => state(old.base, initial), { timeout: 10000 })
+        .toMatchObject({
+          status: "INTERRUPTED",
+          answer: "24 × 7 = 168",
+          steps: [{ tool: "calculate", status: "success" }],
+        });
+      expect(pool.completed.has(initial.id)).toBe(true);
+      await kill(old.child);
+      const replacement = await pool.start("control-plane");
+      const receipt = await submit(replacement.base, text, key);
+      expect(receipt).toMatchObject({
+        id: initial.id,
+        status: "INTERRUPTED",
+        answer: "24 × 7 = 168",
+      });
+      expect(await state(replacement.base, initial)).toEqual(receipt);
+      expect(pool.dispatches.get(initial.id)).toBe(1);
+    } finally {
+      await pool.close();
+    }
+  },
+  30000,
 );
