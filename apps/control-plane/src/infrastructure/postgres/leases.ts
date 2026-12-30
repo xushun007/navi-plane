@@ -2,8 +2,9 @@ import { sql } from "drizzle-orm";
 import { type NodeInfo, selectRuntime, workspaceFailure } from "../../domain/scheduling.ts";
 import { db } from "./database.ts";
 import { type Lease, leaseDeadline, writable } from "./guards.ts";
-import { concurrency } from "./queue.ts";
+import { limits as concurrency } from "./limits.ts";
 import { lockDispatch, runtimeState } from "./runtime-admission.ts";
+import { tokenReservation } from "./token-quota.ts";
 
 const now = sql`extract(epoch from clock_timestamp())*1000`;
 const queueExpired = sql`started<=${now}-180000`;
@@ -85,8 +86,10 @@ export async function dispatch(lease: Lease, nodes: NodeInfo[], partial = false)
       await defer();
       return;
     }
+    const reservation = await tokenReservation(tx, lease);
+    if (!reservation) return;
     const rows = await tx.execute(
-      sql`UPDATE runs SET dispatched=true,probing=false,"runtimeId"=${selected.runtimeId},sequence=sequence+1 WHERE ${writable(lease)} AND NOT dispatched RETURNING id`,
+      sql`UPDATE runs SET ${reservation} dispatched=true,probing=false,"runtimeId"=${selected.runtimeId},sequence=sequence+1 WHERE ${writable(lease)} AND NOT dispatched RETURNING id`,
     );
     if (!rows.length) return;
     if (guest?.storage === "agenticfs" && workspace.storage_scope !== selected.storageScope) {

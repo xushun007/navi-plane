@@ -1,35 +1,8 @@
-import { readFileSync } from "node:fs";
-import { parseEnv } from "node:util";
 import type { Identity } from "@navi/protocol/public";
 import { sql } from "drizzle-orm";
-import { z } from "zod";
 import { db } from "./database.ts";
 import { type Lease, leaseDeadline, visible } from "./guards.ts";
-
-function readConcurrency() {
-  let file: NodeJS.ProcessEnv = {};
-  if (
-    process.env.RUN_GLOBAL_CONCURRENCY === undefined ||
-    process.env.RUN_OWNER_CONCURRENCY === undefined
-  ) {
-    try {
-      file = parseEnv(readFileSync(new URL("../../../../../.env", import.meta.url), "utf8"));
-    } catch (error) {
-      if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
-    }
-  }
-  const limit = z
-    .string()
-    .regex(/^\d+$/)
-    .transform(Number)
-    .pipe(z.number().int().max(2147483647))
-    .default(0);
-  return z.object({ global: limit, owner: limit }).parse({
-    global: process.env.RUN_GLOBAL_CONCURRENCY ?? file.RUN_GLOBAL_CONCURRENCY,
-    owner: process.env.RUN_OWNER_CONCURRENCY ?? file.RUN_OWNER_CONCURRENCY,
-  });
-}
-export const concurrency = readConcurrency();
+import { limits as concurrency } from "./limits.ts";
 
 // Count authorized Runs until terminal even if the lease expired. Only live
 // preflights reserve capacity. A cooldown has a future lease but no probe.
