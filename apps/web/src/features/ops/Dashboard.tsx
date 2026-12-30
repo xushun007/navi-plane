@@ -10,7 +10,6 @@ import {
   Pause,
   Play,
   RefreshCw,
-  Server,
   TriangleAlert,
 } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -18,6 +17,7 @@ import { createRoot } from "react-dom/client";
 import { sessionPath } from "../../shared/sessionPath";
 import { Plane } from "../../shared/ui/Plane";
 import "./dashboard.css";
+import { RuntimePool } from "./RuntimePool";
 
 const ranges = [
   ["1", "1 小时"],
@@ -138,45 +138,6 @@ function Trend({ data }: { data: Snapshot }) {
   );
 }
 
-function Nodes({ nodes }: { nodes: Snapshot["nodes"] }) {
-  const online = nodes.filter((n) => n.healthy);
-  const busy = online.reduce((a, n) => a + (n.active ?? 0), 0);
-  const capacity = online.reduce((a, n) => a + (n.capacity ?? 0), 0);
-  return (
-    <section className="box pool">
-      <div className="heading">
-        <h2>执行节点</h2>
-        <span className={online.length === nodes.length && nodes.length ? "good" : "warn"}>
-          {online.length} / {nodes.length} 在线
-        </span>
-      </div>
-      <div className="capacity">
-        <span>在线节点并发占用</span>
-        <strong>{capacity ? `${busy} / ${capacity}` : "—"}</strong>
-      </div>
-      <div className="meter">
-        <div style={{ width: `${capacity ? Math.min(100, (busy * 100) / capacity) : 0}%` }} />
-      </div>
-      <div className="nodes">
-        {nodes.map((n) => (
-          <div className="node" key={n.slot}>
-            <Server size={17} />
-            <div>
-              <b>节点 {String(n.slot).padStart(2, "0")}</b>
-              <code title={n.runtimeId ?? undefined}>
-                {n.runtimeId?.slice(0, 8) ?? "探测无响应"}
-              </code>
-            </div>
-            <small>{n.healthy ? `${n.active} / ${n.capacity}` : "—"}</small>
-            <span className={n.healthy ? "good" : "warn"}>{n.healthy ? "在线" : "不可用"}</span>
-          </div>
-        ))}
-        {!nodes.length && <p>未配置执行节点</p>}
-      </div>
-    </section>
-  );
-}
-
 function Records({ data }: { data: Snapshot }) {
   const [live, change] = useState(false);
   const rows = live ? data.live : data.incidents;
@@ -220,7 +181,15 @@ function Records({ data }: { data: Snapshot }) {
   );
 }
 
-function Summary({ data }: { data: Snapshot }) {
+function Summary({
+  data,
+  stale,
+  refresh,
+}: {
+  data: Snapshot;
+  stale: boolean;
+  refresh: () => void;
+}) {
   const { resources: r, buckets } = data;
   const successes = buckets.reduce((n, b) => n + b.succeeded, 0);
   const errors = buckets.reduce((n, b) => n + b.failed + b.interrupted, 0);
@@ -268,7 +237,7 @@ function Summary({ data }: { data: Snapshot }) {
       </div>
       <div className="charts">
         <Trend key={data.hours} data={data} />
-        <Nodes nodes={data.nodes} />
+        <RuntimePool data={data} stale={stale} refresh={refresh} />
       </div>
       <Records data={data} />
     </>
@@ -388,7 +357,7 @@ function Operations() {
           </div>
         )}
         {snapshot ? (
-          <Summary data={snapshot} />
+          <Summary data={snapshot} stale={!!error || busy} refresh={() => refresh({ hours })} />
         ) : busy ? (
           <p className="empty" role="status">
             <LoaderCircle className="spin" size={18} />

@@ -11,6 +11,7 @@ import {
   firstPrompt,
   identity,
   projectDecision,
+  runtimeAdmission,
   sessionPrompt,
   steerInput,
   traceLink,
@@ -35,7 +36,9 @@ import {
   receipt,
   recordDecision,
   reviewProject,
+  runtimeState,
   saveFeedback,
+  setAdmission,
   submit,
   versions,
 } from "../storage.ts";
@@ -97,12 +100,32 @@ const runtimeSlots = async () =>
     capacity: node?.capacity ?? null,
   }));
 app.get("/v1/runtimes", runtimeSlots);
+app.post("/v1/runtimes/:id/admission", async (req, reply) => {
+  if (!identityProvider.canManageRuntimes?.(req.principal)) return reply.code(403).send();
+  const { id } = params.parse(req.params);
+  const input = runtimeAdmission.parse(req.body);
+  // Never act on a slot number that could now refer to a different process.
+  if (!(await probe()).some((node) => node?.runtimeId === id))
+    return reply.code(409).send({ code: "RUNTIME_CHANGED" });
+  if (!(await setAdmission(req.principal, id, input)))
+    return reply.code(409).send({ code: "STALE_ADMISSION" });
+  req.log.info({ runtimeId: id, paused: input.paused }, "runtime.admission_changed");
+  return reply.code(204).send();
+});
 app.get("/v1/dashboard", async (req, reply) => {
   const { hours } = z.strictObject({ hours: dashboardHours.default("24") }).parse(req.query);
-  const [data, nodes] = await Promise.all([dashboardMetrics(req.principal, hours), runtimeSlots()]);
+  const [data, slots] = await Promise.all([dashboardMetrics(req.principal, hours), runtimeSlots()]);
+  const states = await runtimeState(
+    slots.flatMap((node) => (node.runtimeId ? [node.runtimeId] : [])),
+  );
+  const nodes = slots.map((node) => ({
+    ...node,
+    admission: node.runtimeId ? states.get(node.runtimeId) : undefined,
+  }));
+  const canManageRuntimes = identityProvider.canManageRuntimes?.(req.principal) === true;
   return reply
     .header("Cache-Control", "private, no-store")
-    .send(dashboard.parse({ ...data, actor: req.principal, hours, nodes }));
+    .send(dashboard.parse({ ...data, actor: req.principal, hours, nodes, canManageRuntimes }));
 });
 app.post("/v1/sessions", async (req, reply) => {
   const { ref } = z.object({ ref: z.string().length(64).nullish() }).parse(req.body ?? {});

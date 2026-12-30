@@ -773,6 +773,11 @@ export const taskDetail = taskSummary.extend({
 });
 export type TaskDetail = z.infer<typeof taskDetail>;
 
+export const runtimeAdmission = z.strictObject({
+  paused: z.boolean(),
+  revision: z.uuid().nullable(),
+});
+export type RuntimeAdmission = z.infer<typeof runtimeAdmission>;
 export const dashboardHours = z.enum(["1", "24", "168"]);
 export type DashboardHours = z.infer<typeof dashboardHours>;
 const observedRun = run.pick({ id: true, sessionId: true, started: true });
@@ -780,6 +785,7 @@ export const dashboard = z.object({
   actor: identity,
   at: count,
   hours: dashboardHours,
+  canManageRuntimes: z.boolean().default(false),
   resources: executionPage.shape.resources.unwrap(),
   nodes: z.array(
     z.object({
@@ -788,6 +794,7 @@ export const dashboard = z.object({
       runtimeId: z.uuid().nullable(),
       active: count.nullable(),
       capacity: count.nullable(),
+      admission: runtimeAdmission.extend({ reserved: count }).optional(),
     }),
   ),
   buckets: z

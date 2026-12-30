@@ -10,6 +10,7 @@ const users = z
   .array(
     z.strictObject({
       username: id,
+      manageRuntimes: z.boolean().optional(),
       password: z.string().refine((value) => [...value.trim()].length >= 16),
       tenantId: id.refine((value) => value !== localPrincipal.tenantId),
       ownerId: id,
@@ -39,11 +40,15 @@ function loadAccounts() {
     throw new Error("Set a strong AGENT_TOKEN for multi-user mode");
   const accounts = new Map<string, { principal: Principal; hash: Buffer }>();
   const principals = new Set<string>();
+  const operators = new Set<string>();
   try {
-    for (const { username, password, tenantId, ownerId } of users.parse(JSON.parse(raw))) {
+    for (const { username, password, tenantId, ownerId, manageRuntimes } of users.parse(
+      JSON.parse(raw),
+    )) {
       const key = `${tenantId}:${ownerId}`;
       if (accounts.has(username) || principals.has(key)) throw new Error();
       principals.add(key);
+      if (manageRuntimes) operators.add(key);
       accounts.set(username, {
         principal: Object.freeze({ tenantId, ownerId }),
         hash: digest(Buffer.from(`${username}:${password}`).toString("base64")),
@@ -53,7 +58,7 @@ function loadAccounts() {
     // Parser errors may include credentials.
     throw new Error("Invalid NAVI_USERS configuration");
   }
-  return { entries: [...accounts.values()], principals };
+  return { entries: [...accounts.values()], principals, operators };
 }
 
 export function createLocalIdentity(): IdentityProvider {
@@ -65,6 +70,9 @@ export function createLocalIdentity(): IdentityProvider {
       const encoded = /^Basic +([A-Za-z0-9+/]+={0,2})$/i.exec(authorization ?? "")?.[1];
       const hash = digest(encoded ?? "");
       return accounts.entries.find((entry) => timingSafeEqual(entry.hash, hash))?.principal;
+    },
+    canManageRuntimes({ tenantId, ownerId }) {
+      return accounts?.operators.has(`${tenantId}:${ownerId}`) ?? false;
     },
     isEnabled({ tenantId, ownerId }) {
       if (!accounts)

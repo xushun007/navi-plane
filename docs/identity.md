@@ -8,7 +8,7 @@
 
 Control Plane 在[启动时](../apps/control-plane/src/identity/index.ts)创建一次[本地身份源](../apps/control-plane/src/identity/local.ts)。HTTP 登录与定时任务共用同一份账号快照。每个实例修改配置后都要重启。移除账号会阻止新的登录和后续定时任务准入，不能据此保证已经运行的命令立即停止。
 
-[IdentityProvider](../apps/control-plane/src/identity/provider.ts) 只负责认证和账号启用检查。HTTP 层校验认证结果，只向业务传递 `tenantId` 与 `ownerId`。凭据无效或账号停用返回 401，身份源抛出异常返回 503，两种情况都不会回退到单人身份。调度器在事务内同步检查账号，不能在此处发起远程请求。
+[IdentityProvider](../apps/control-plane/src/identity/provider.ts) 负责认证、账号启用检查和可选的节点管理授权声明。HTTP 层校验认证结果，只向业务传递 `tenantId` 与 `ownerId`。凭据无效或账号停用返回 401，身份源抛出异常返回 503，两种情况都不会回退到单人身份。调度器在事务内同步检查账号，不能在此处发起远程请求。
 
 资源归属、工具确认和执行授权仍由基座检查。未来由 navi-sdlc 集成公司能力，依赖方向见 [ADR-031](../loop/ADR.md#adr-031)。
 
@@ -58,3 +58,7 @@ curl -i -u alice http://127.0.0.1:4173/v1/sessions
 会话列表、历史、提交和回执、SSE、下载、反馈、停止和追踪跳转均按会话归属校验。SDK 使用服务端生成的会话 UUID 定位工作目录，浏览器不能传入目录路径。实例状态和模型能力是共享信息。拥有宿主机、数据库、Agent Server 令牌或 Langfuse 项目权限的管理员仍可能访问多位用户的数据。请分别管理这些权限。
 
 网页启动时读取 `GET /v1/me`，侧栏显示当前用户和租户。待确认提交记录按身份和会话分开保存。更换用户时使用独立浏览器配置文件，避免共享浏览器缓存的 Basic 凭证。
+
+## 共享节点管理授权
+
+默认单人模式和普通账号均不能变更共享节点的接单状态。多用户部署中，仅在受信任运维账号的 `NAVI_USERS` 条目内增加 `"manageRuntimes":true`，再同步重启所有控制面实例。该授权影响整个共享节点池，包括其他租户的派发。它不授予查看他人会话、追踪、文件或管理他人沙箱的权限。更换身份源时，未实现 `canManageRuntimes` 的提供者默认拒绝管理请求。

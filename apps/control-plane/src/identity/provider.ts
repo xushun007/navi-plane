@@ -8,4 +8,6 @@ export interface IdentityProvider {
   authenticate(authorization: string | undefined): Promise<Identity | undefined>;
   // Also called inside the task admission transaction. No network I/O.
   isEnabled(actor: Identity): boolean;
+  // No grant by default, including on anonymous local installations.
+  canManageRuntimes?(actor: Identity): boolean;
 }

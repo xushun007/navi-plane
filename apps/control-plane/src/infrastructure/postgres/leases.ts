@@ -3,6 +3,7 @@ import { type NodeInfo, selectRuntime, workspaceFailure } from "../../domain/sch
 import { db } from "./database.ts";
 import { type Lease, leaseDeadline, writable } from "./guards.ts";
 import { concurrency } from "./queue.ts";
+import { lockDispatch, runtimeState } from "./runtime-admission.ts";
 
 const now = sql`extract(epoch from clock_timestamp())*1000`;
 const queueExpired = sql`started<=${now}-180000`;
@@ -19,12 +20,11 @@ export async function dispatch(lease: Lease, nodes: NodeInfo[], partial = false)
       JOIN runs r ON r."sessionId"=s.id WHERE r.id=${lease.id}
       AND (s.sandbox->>'state' IN ('running','paused') OR s.target->'cloud'->>'storage'='agenticfs')
       FOR UPDATE OF s`);
-    await tx.execute(sql`SELECT pg_advisory_xact_lock(4311007)`);
-    const load = await tx.execute<{
-      runtimeId: string;
-      active: number;
-    }>(sql`SELECT "runtimeId", count(*)::int AS active
-      FROM runs WHERE status='RUNNING' AND dispatched GROUP BY "runtimeId"`);
+    await lockDispatch(tx);
+    const states = await runtimeState(
+      nodes.map((node) => node.runtimeId),
+      tx,
+    );
     // Check the authoritative binding under the Session lock before granting a writer.
     const eligible = nodes.filter((node) => {
       if (
@@ -42,8 +42,8 @@ export async function dispatch(lease: Lease, nodes: NodeInfo[], partial = false)
       return pinned === node.storageScope || pinned === node.sandboxScope;
     });
     const selected = selectRuntime(
-      eligible,
-      new Map(load.map((row) => [row.runtimeId, row.active])),
+      eligible.filter((node) => states.get(node.runtimeId)?.paused === false),
+      new Map(Array.from(states, ([id, state]) => [id, state.reserved])),
     );
     // Check after reservation contention. A slot appearing after the deadline
     // must not revive an expired queue entry or interrupt an authorized run.

@@ -48,6 +48,7 @@ export { projectVersions, reviewProject } from "./infrastructure/postgres/projec
 export { claim } from "./infrastructure/postgres/queue.ts";
 export { loadInput } from "./infrastructure/postgres/run-input.ts";
 export { cancelRun, finish, saveFeedback } from "./infrastructure/postgres/runs.ts";
+export { runtimeState, setAdmission } from "./infrastructure/postgres/runtime-admission.ts";
 export {
   abandonSandbox,
   confirmSandbox,

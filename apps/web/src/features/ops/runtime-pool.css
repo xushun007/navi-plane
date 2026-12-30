@@ -1,0 +1,31 @@
+.pool .node {
+  gap: 8px;
+}
+.pool .node small {
+  white-space: nowrap;
+}
+.pool .node button {
+  font-size: 12px;
+  font-weight: 550;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--blue);
+  padding: 4px 8px;
+  white-space: nowrap;
+}
+.pool .node button:hover {
+  background: #eef4ff;
+}
+.pool .node button:disabled {
+  opacity: 0.55;
+}
+.pool .node-note {
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 6px;
+}
+@media (max-width: 420px) {
+  .pool .node svg {
+    display: none;
+  }
+}
