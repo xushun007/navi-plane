@@ -405,6 +405,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         expect((await call("", { ...single, ...invalid })).statusCode).toBe(400);
       }
       const retry = { ...single, maxRuns: 3, maxCorrections: 1 };
+      const beforeCorrection = await store.taskEventCursor(actor);
       const correctedTask = await create(retry);
       await tick();
       const original = await finishStage(correctedTask, "wrong");
@@ -427,6 +428,18 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         count: 2,
       });
 
+      expect(
+        (await store.taskEventPage(actor, beforeCorrection))
+          .filter((e) => e.taskId === correctedTask)
+          .map((e) => e.type),
+      ).toEqual([
+        "task.created",
+        "task.started",
+        "task.checking",
+        "task.started",
+        "task.checking",
+        "task.delivered",
+      ]);
       const stagedRetry = await create({
         ...retry,
         stages: policy.stages,

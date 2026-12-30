@@ -21,6 +21,9 @@ export {
   eventPageSize,
   listenRuns,
   listenSteering,
+  listenTasks,
+  taskEventCursor,
+  taskEventPage,
 } from "./infrastructure/postgres/events.ts";
 export type { Lease } from "./infrastructure/postgres/guards.ts";
 export { versions } from "./infrastructure/postgres/html.ts";

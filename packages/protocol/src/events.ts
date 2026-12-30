@@ -57,3 +57,28 @@ export function applyRunEvent(current: Run, event: RunEvent): Run {
       return { ...next, steps: event.steps };
   }
 }
+
+export const taskEvent = z.object({
+  sequence: z.number().int().positive(),
+  taskId: z.uuid(),
+  revision: count,
+  stage: z.number().int().positive(),
+  type: z.enum([
+    "task.created",
+    "task.started",
+    "task.blocked",
+    "task.checking",
+    "task.review",
+    "task.advanced",
+    "task.delivered",
+    "task.changes_requested",
+    "task.cancelled",
+    "task.advice_started",
+    "task.advice_finished",
+    "task.updated",
+  ]),
+  runId: z.uuid().nullable(),
+  runStatus: run.shape.status.nullable(),
+  createdAt: z.iso.datetime(),
+});
+export type TaskEvent = z.infer<typeof taskEvent>;

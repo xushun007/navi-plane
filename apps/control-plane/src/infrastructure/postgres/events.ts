@@ -1,8 +1,8 @@
-import { runEvent } from "@navi/protocol/events";
+import { runEvent, taskEvent } from "@navi/protocol/events";
 import { type Identity as Principal, run } from "@navi/protocol/public";
 import { sql } from "drizzle-orm";
 import { client, db } from "./database.ts";
-import { visible, visibleRun } from "./guards.ts";
+import { ownedBy, visible, visibleRun } from "./guards.ts";
 
 const cursor = run.pick({ sequence: true, status: true });
 export async function eventCursor(actor: Principal, id: string) {
@@ -30,3 +30,29 @@ export const eventPage = async (actor: Principal, id: string, after: number) => 
     runEvent.parse({ ...row.payload, runId: row.runId, sequence: row.sequence }),
   );
 };
+
+export const listenTasks = (notify: (key: string) => void) =>
+  client.listen("navi_task_events", (payload) => {
+    try {
+      notify(JSON.stringify(JSON.parse(payload)));
+    } catch {
+      // Ignore malformed wakeups. Subscribers also poll on each heartbeat.
+    }
+  });
+
+export async function taskEventCursor(actor: Principal) {
+  const [row] = await db.execute<{ sequence: string }>(
+    sql`SELECT sequence FROM task_event_heads WHERE ${ownedBy(actor)}`,
+  );
+  return Number(row?.sequence ?? 0);
+}
+
+export async function taskEventPage(actor: Principal, after: number) {
+  const rows =
+    await db.execute(sql`SELECT sequence::float8 AS sequence,task_id AS "taskId",revision,stage,
+    kind AS type,run_id AS "runId",run_status AS "runStatus",
+    to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt"
+    FROM task_events WHERE ${ownedBy(actor)} AND sequence>${after}
+    ORDER BY sequence LIMIT ${eventPageSize}`);
+  return rows.map((row) => taskEvent.parse(row));
+}

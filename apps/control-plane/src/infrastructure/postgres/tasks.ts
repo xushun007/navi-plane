@@ -423,6 +423,9 @@ export function tickTask(enabled: (actor: Identity) => boolean) {
           WHERE task_id=${id} AND run_id=${check_run}`);
         await tx.execute(sql`UPDATE tasks SET check_run=NULL,revision=revision+1,updated_at=now()
           WHERE id=${id}`);
+        await tx.execute(
+          sql`SELECT publish_task_event(t,'task.review',${check_run}) FROM tasks t WHERE id=${id}`,
+        );
         return true;
       }
       const [match] = await tx.execute(sql`SELECT 1 FROM runs r
@@ -461,6 +464,11 @@ export function tickTask(enabled: (actor: Identity) => boolean) {
           check_run,
         );
       }
+      // An admitted correction increments revision again and emits its own
+      // start event. Never advertise a transient review that cannot be acted on.
+      const kind = !match ? "task.review" : intermediate ? "task.advanced" : "task.delivered";
+      await tx.execute(sql`SELECT publish_task_event(t,${kind},${check_run}) FROM tasks t
+        WHERE id=${id} AND revision=${task.revision + 1}`);
       return true;
     }
     const instruction = task.spec.stages?.[task.stage - 1];
@@ -480,6 +488,9 @@ export function tickTask(enabled: (actor: Identity) => boolean) {
     if (!result || typeof result === "string") {
       await tx.execute(
         sql`UPDATE tasks SET due_at=NULL,dispatch_error=${result ?? "SESSION_UNAVAILABLE"},revision=revision+1,updated_at=now() WHERE id=${id}`,
+      );
+      await tx.execute(
+        sql`SELECT publish_task_event(t,'task.blocked') FROM tasks t WHERE id=${id}`,
       );
     }
     return true;

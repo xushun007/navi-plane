@@ -98,3 +98,32 @@ curl -N "$base/runs/$run_id/events" -H 'Last-Event-ID: 1'
 - 首次订阅可传 `?after=序号`，只读取严格大于该值的事件。省略时从首条可用事件开始。浏览器重连发送的 `Last-Event-ID` 优先。游标超过最新序号返回 400，已读到终态且没有新事件时返回 204。
 - 每帧的 `id` 等于数据中的 `sequence`。JSON 包含 `runId` 和 `type`。`run.created`、`run.finished` 和 `run.snapshot` 携带完整 Run。派发、正文、思考和工具更新分别使用 `run.started`、`message.delta`、`thinking.timing`、`thinking.delta` 和 `tool.updated`。外部旧客户端需按共享协议升级。
 - 订阅方先监听通知，再每页读取最多 64 条。LISTEN/NOTIFY 只发送 Run ID，每 10 秒心跳时补查遗漏。前端忽略重复序号，遇到无效增量从最后成功应用的序号重新订阅。关闭页面只断开订阅。
+
+## 订阅任务事件
+
+`GET /v1/tasks/events` 提供当前租户、当前用户的 SSE 流。一个连接覆盖该用户的全部 Task，单项任务交付后连接继续保留。默认从 0 开始，按 `sequence` 升序补读。只记录迁移 019 生效后的变化。
+
+```sh
+curl -N "$base/tasks/events?after=0"
+```
+
+```text
+id: 3
+data: {"sequence":3,"taskId":"cf1b7ca7-382d-4284-90e7-4536e339f699","revision":1,"stage":1,"type":"task.review","runId":"c1a49da7-4b3d-4342-99d2-2cb809030017","runStatus":"SUCCEEDED","createdAt":"2026-12-30T00:00:00.000Z"}
+```
+
+首次接入已有任务时，先调用 `GET /v1/tasks/events/cursor` 获取 `{"sequence":N}`，再分页读取 `GET /v1/tasks`，最后从 `?after=N` 补读。这样初始化期间的变更可能重复出现，可以按任务 ID 刷新。断线后传 `Last-Event-ID` 或 `after`，前者优先。负数、小数和超出当前游标的值返回 400。
+
+按租户、用户和 `sequence` 去重，业务处理成功后再保存游标。若处理包含外部写入，也要用同一组标识保证幂等。Run 结束时 Task 的 `revision` 可能不变，不能拿它当消费游标。
+
+| 事件 | 含义 |
+| --- | --- |
+| `task.created`、`task.updated` | 创建、重新指派或采纳计划 |
+| `task.started` | 一次执行已入队，含重试与自动纠错 |
+| `task.blocked` | 调度失败，或执行失败、中断、被停止 |
+| `task.checking`、`task.review` | 正在自动核验、等待人工验收 |
+| `task.changes_requested`、`task.advanced` | 要求修改、验收通过并进入下一阶段 |
+| `task.delivered`、`task.cancelled` | 最终验收通过、任务取消 |
+| `task.advice_started`、`task.advice_finished` | 顾问执行入队、结束 |
+
+`stage` 表示变更后的阶段。`runId` 可空，`runStatus` 仅在 Run 结束产生的事件中给出。事件不携带任务输入、结果正文、错误详情或日志。按需读取 `GET /v1/tasks/:id` 获取最新状态。依赖解锁、父任务进度等汇总变化由关联任务事件驱动刷新，不额外发送汇总事件。
