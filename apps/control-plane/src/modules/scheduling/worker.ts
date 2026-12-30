@@ -62,7 +62,7 @@ export async function work(
       while (!signal.aborted && active.size < 4) {
         const lease = await claim();
         if (!lease) break;
-        const task = execute(lease, log)
+        const task = execute(lease, log, enabled)
           .catch((err) => log.error({ err, runId: lease.id }, "run.persistence_failed"))
           .finally(() => active.delete(task));
         active.add(task);

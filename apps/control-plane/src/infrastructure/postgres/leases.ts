@@ -1,3 +1,4 @@
+import type { Identity } from "@navi/protocol/public";
 import { sql } from "drizzle-orm";
 import { type NodeInfo, selectRuntime, workspaceFailure } from "../../domain/scheduling.ts";
 import { db } from "./database.ts";
@@ -9,7 +10,12 @@ const now = sql`extract(epoch from clock_timestamp())*1000`;
 const queueExpired = sql`started<=${now}-180000`;
 
 // Serialize only the database reservation. Never hold a lock across network I/O.
-export async function dispatch(lease: Lease, nodes: NodeInfo[], partial = false) {
+export async function dispatch(
+  lease: Lease,
+  nodes: NodeInfo[],
+  partial = false,
+  enabled?: (actor: Identity) => boolean,
+) {
   return db.transaction(async (tx) => {
     // Workspace lifecycle operations also lock Workspace before Session.
     const [workspace] = await tx.execute(sql`SELECT w.id,w.storage_scope FROM workspaces w
@@ -51,14 +57,32 @@ export async function dispatch(lease: Lease, nodes: NodeInfo[], partial = false)
       await tx.execute(sql`UPDATE runs SET status='FAILED',failure='unavailable',finished=${now},sequence=sequence+1
       WHERE ${writable(lease)} AND NOT dispatched AND ${queueExpired} RETURNING id`);
     if (expired.length) return;
+    // Use the immutable Session owner, not a principal captured at submission
+    // or claim. Recheck after both dispatch and Run lock contention.
+    const [actor] =
+      await tx.execute<Identity>(sql`SELECT s.tenant_id AS "tenantId", s.owner_id AS "ownerId"
+      FROM sessions s JOIN runs r ON r."sessionId"=s.id
+      WHERE r.id=(SELECT id FROM runs WHERE ${writable(lease)} AND NOT dispatched)`);
+    if (!actor) return;
+    let denial: string | undefined;
+    try {
+      if (enabled && !enabled(actor)) denial = "authorization_revoked";
+    } catch {
+      denial = "identity_unavailable";
+    }
+    if (denial) {
+      // Persist the refusal on the original Run, including its fence and finish time.
+      await tx.execute(sql`UPDATE runs SET status='FAILED',failure=${denial},probing=false,finished=${now},sequence=sequence+1
+        WHERE ${writable(lease)} AND NOT dispatched`);
+      return;
+    }
     // A lease can straddle a restart or a limit change. Recheck under the
     // runtime reservation lock, including pre-existing dispatches.
     if (selected && (concurrency.owner || concurrency.global)) {
       const [capacity] = await tx.execute(sql`SELECT
-        count(*) FILTER (WHERE s.tenant_id=actor.tenant_id AND s.owner_id=actor.owner_id)::int AS used,
+        count(*) FILTER (WHERE s.tenant_id=${actor.tenantId} AND s.owner_id=${actor.ownerId})::int AS used,
         count(*)::int AS total
         FROM runs r JOIN sessions s ON s.id=r."sessionId"
-        CROSS JOIN (SELECT s.tenant_id,s.owner_id FROM sessions s JOIN runs x ON x."sessionId"=s.id WHERE x.id=${lease.id}) actor
         WHERE r.status='RUNNING' AND r.dispatched`);
       if (
         (concurrency.owner && Number(capacity.used) >= concurrency.owner) ||

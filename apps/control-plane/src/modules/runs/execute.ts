@@ -1,6 +1,13 @@
 import { agentFailureReason } from "@navi/protocol/internal";
-import { bodyLimit, type ContextReport, externalHarness, type Step } from "@navi/protocol/public";
+import {
+  bodyLimit,
+  type ContextReport,
+  externalHarness,
+  type Identity,
+  type Step,
+} from "@navi/protocol/public";
 import type { FastifyBaseLogger } from "fastify";
+import { identityProvider } from "../../identity/index.ts";
 import {
   append,
   attachTrace,
@@ -32,7 +39,11 @@ export function cancel(id: string) {
   running.get(id)?.abort();
 }
 
-export async function execute(lease: Lease, logger: FastifyBaseLogger) {
+export async function execute(
+  lease: Lease,
+  logger: FastifyBaseLogger,
+  enabled: (actor: Identity) => boolean = (actor) => identityProvider.isEnabled(actor),
+) {
   const { id } = lease;
   let log = logger.child({ runId: id, fence: lease.fence });
   let stage = "load";
@@ -86,7 +97,7 @@ export async function execute(lease: Lease, logger: FastifyBaseLogger) {
     for await (const batch of checkWorkspaces(candidates, input, controller.signal)) {
       if (controller.signal.aborted) return;
       const start = performance.now();
-      node = await dispatch(lease, batch.nodes, batch.partial);
+      node = await dispatch(lease, batch.nodes, batch.partial, enabled);
       dispatchMs += performance.now() - start;
       reservations++;
       early = batch.partial && !!node;
