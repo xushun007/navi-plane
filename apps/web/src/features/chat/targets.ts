@@ -3,6 +3,7 @@ import {
   type Capabilities,
   defaultHarness,
   externalHarness,
+  harnessCapabilities,
   type Target,
 } from "@navi/protocol/public";
 
@@ -100,6 +101,21 @@ export function boundTools(target: Option, history: boolean, project: boolean) {
   if (policy.bash) tools.push("bash");
   if (policy.review) tools.push("review_run");
   return tools;
+}
+
+export function interactionSummary(target: Option) {
+  const features = harnessCapabilities(target);
+  return [
+    features.steering && "追加指令",
+    features.resume === "native" && "原生续接",
+    features.resume === "history" && "历史补入",
+    features.reasoning === "text" && "思考文本",
+    features.reasoning === "status" && "思考状态",
+    features.usage && "用量统计",
+    features.rewindConversation && "对话回退",
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 export function capabilitySummary(target: Option, project: boolean) {

@@ -27,6 +27,15 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       if (!fake || typeof fake === "string") throw new Error("Missing demo");
       expect((await send(fake.data.id, first)).json()).toEqual({ code: "STEERING_UNSUPPORTED" });
       await store.cancelRun(localPrincipal, fake.data.id);
+      const unknown = await store.submit(
+        localPrincipal,
+        { ...target, harness: "Unknown engine" },
+        "unsupported",
+        randomUUID(),
+      );
+      if (!unknown || typeof unknown === "string") throw new Error("Missing unknown harness run");
+      expect((await send(unknown.data.id, first)).json()).toEqual({ code: "STEERING_UNSUPPORTED" });
+      await store.cancelRun(localPrincipal, unknown.data.id);
       const result = await store.submit(localPrincipal, target, "Analyze data", randomUUID());
       if (!result || typeof result === "string") throw new Error("Missing run");
       const initial = result.data;

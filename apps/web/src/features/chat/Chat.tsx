@@ -2,6 +2,7 @@ import { AssistantRuntimeProvider, ComposerPrimitive, ThreadPrimitive } from "@a
 import {
   type Capabilities,
   externalHarness,
+  harnessCapabilities,
   matchesTarget,
   type Target,
   totalTokens,
@@ -153,7 +154,7 @@ export function Chat({
   const steering = useSteering(
     runtime.thread.composer,
     latest,
-    Boolean(selected) && !taskOnly,
+    harnessCapabilities(selected).steering,
     available && !disconnected && !pending,
   );
 

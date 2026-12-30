@@ -75,6 +75,7 @@ export const agentProfile = z.object({
 });
 // Targets created before harness metadata was introduced all used Claude.
 export const externalHarness = "External HTTP";
+export const codexHarness = "Codex App Server";
 export const defaultHarness = "Claude Agent SDK";
 const modelTarget = z.object({
   extensions: extensions.optional(),
@@ -95,6 +96,50 @@ export const target = modelTarget.extend({ agent: agentProfile.optional() }).nul
 const agentTarget = modelTarget.extend({ agent: agentProfile });
 export type AgentTarget = z.infer<typeof agentTarget>;
 export type Target = z.infer<typeof target>;
+
+// Adapter support, not proof of a successful resume or a provider event.
+// Never accept feature flags from the browser or provider configuration.
+export interface HarnessCapabilities {
+  readonly steering: boolean;
+  readonly resume: "native" | "history" | "none";
+  readonly reasoning: "text" | "status" | "none";
+  readonly usage: boolean;
+  readonly rewindConversation: boolean;
+  readonly sdkTools: boolean;
+}
+
+const unsupported: HarnessCapabilities = Object.freeze({
+  steering: false,
+  resume: "none",
+  reasoning: "none",
+  usage: false,
+  rewindConversation: false,
+  sdkTools: false,
+});
+
+const profiles = new Map<string, HarnessCapabilities>([
+  [
+    defaultHarness,
+    {
+      ...unsupported,
+      steering: true,
+      resume: "native",
+      reasoning: "text",
+      usage: true,
+      sdkTools: true,
+    },
+  ],
+  [
+    codexHarness,
+    { ...unsupported, steering: true, resume: "history", reasoning: "status", usage: true },
+  ],
+  [externalHarness, { ...unsupported, usage: true }],
+]);
+
+export function harnessCapabilities(binding: Target | undefined): HarnessCapabilities {
+  if (!binding) return unsupported;
+  return profiles.get(binding.harness ?? defaultHarness) ?? unsupported;
+}
 
 // Both the catalog and execution derive eligibility from their own trusted configuration.
 export function builtinPolicy(

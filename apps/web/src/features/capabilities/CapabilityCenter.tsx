@@ -1,4 +1,4 @@
-import { type Capabilities, defaultHarness } from "@navi/protocol/public";
+import { type Capabilities, harnessCapabilities } from "@navi/protocol/public";
 import { Blocks, RefreshCw, X } from "lucide-react";
 import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -8,7 +8,7 @@ import {
   agentName,
   boundTools,
   effectiveTarget,
-  harness,
+  interactionSummary,
   type Option,
   summary,
   targets,
@@ -123,7 +123,8 @@ function Catalog({
       </>
     );
   const names = new Set([...boundTools(target, true, false), ...boundTools(target, true, true)]);
-  if (harness(target) === defaultHarness) {
+  const interactions = interactionSummary(target);
+  if (harnessCapabilities(target).sdkTools) {
     names.add("TodoWrite");
     if (profile?.mcp?.some((s) => s.toolSearch)) names.add("ToolSearch");
     if (profile?.skills?.some((s) => !config.disabledSkills?.includes(s.version)))
@@ -138,6 +139,7 @@ function Catalog({
         {names.has("save_file") && "。选中项目后，项目工具将替代文件生成工具"}
         {names.has("review_run") && "。本会话有已结束的任务后可回顾历史"}。
       </p>
+      {interactions && <p>引擎支持 · {interactions}</p>}
       {names.size ? (
         [...names].map((name) => (
           <article className="builtin" key={name}>

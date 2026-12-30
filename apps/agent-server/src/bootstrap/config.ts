@@ -5,6 +5,7 @@ import type { SandboxRequest } from "@navi/protocol/internal";
 import {
   type AgentTarget,
   agentProfile,
+  codexHarness,
   defaultHarness,
   externalHarness,
   matchesTarget,
@@ -26,7 +27,8 @@ import {
   volumeBacked,
 } from "../sandbox/config.ts";
 
-export const codexHarness = "Codex App Server";
+export { codexHarness };
+
 const reasoningEffort = z.enum(["low", "medium", "high", "xhigh", "max"]);
 
 export interface Provider {

@@ -1,5 +1,11 @@
 import type { Identity as Principal } from "@navi/protocol/public";
-import { externalHarness, type SteerInput, steerInput, steeringItem } from "@navi/protocol/public";
+import {
+  harnessCapabilities,
+  type SteerInput,
+  steerInput,
+  steeringItem,
+  target,
+} from "@navi/protocol/public";
 import { sql } from "drizzle-orm";
 import { db } from "./database.ts";
 import { type Lease, owned, visible, writable } from "./guards.ts";
@@ -10,8 +16,7 @@ const now = sql`extract(epoch from clock_timestamp())*1000`;
 // A retry may still read its committed receipt after the Run has ended.
 export function enqueueSteering(actor: Principal, runId: string, input: SteerInput) {
   return db.transaction(async (tx) => {
-    const [row] =
-      await tx.execute(sql`SELECT r.status,s.target IS NOT NULL AND s.target->>'harness' IS DISTINCT FROM ${externalHarness} AS supported,
+    const [row] = await tx.execute(sql`SELECT r.status,s.target,
       (SELECT item FROM jsonb_array_elements(r.steering) item WHERE item->>'id'=${input.id}) AS prior
       FROM runs r JOIN sessions s ON s.id=r."sessionId"
       WHERE r.id=${runId} AND ${visible(actor)} FOR UPDATE OF r`);
@@ -20,7 +25,8 @@ export function enqueueSteering(actor: Principal, runId: string, input: SteerInp
       const prior = steeringItem.parse(row.prior);
       return prior.text === input.text ? prior : ("KEY_CONFLICT" as const);
     }
-    if (!row.supported) return "STEERING_UNSUPPORTED" as const;
+    if (!harnessCapabilities(target.safeParse(row.target).data).steering)
+      return "STEERING_UNSUPPORTED" as const;
     if (row.status !== "RUNNING") return "RUN_CLOSED" as const;
     const [saved] = await tx.execute(sql`UPDATE runs SET steering=steering ||
       jsonb_build_object('id',${input.id}::text,'text',${input.text}::text,'status','queued','created',${now}),
