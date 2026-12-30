@@ -1,6 +1,7 @@
 import {
   gitEligible,
   type Identity,
+  type Session,
   session,
   type Target,
   target,
@@ -10,6 +11,7 @@ import {
 import { sql } from "drizzle-orm";
 import { db, type Transaction } from "./database.ts";
 import { ownedBy, visible } from "./guards.ts";
+import { ownsProject } from "./project-catalog.ts";
 import { snapshotSkills } from "./skills.ts";
 
 export function cloudWorkspace(selected: Target) {
@@ -58,18 +60,30 @@ export async function bindCloudSession(
  ON CONFLICT(session_id) DO NOTHING RETURNING id`);
   if (bound) await tx.execute(sql`UPDATE sessions SET workspace_id=${bound.id} WHERE id=${id}`);
 }
-async function insertSession(tx: Transaction, actor: Identity, selected: Target) {
+async function insertSession(
+  tx: Transaction,
+  actor: Identity,
+  selected: Target,
+  projectId?: string,
+) {
   return session.parse(
     (
       await tx.execute(
-        sql`INSERT INTO sessions(tenant_id,owner_id,title,target,personal_skills) VALUES (${actor.tenantId},${actor.ownerId},'新会话',${selected ? JSON.stringify(selected) : null}::jsonb,${snapshotSkills(actor, selected)}) RETURNING *, personal_skills AS "personalSkills"`,
+        sql`INSERT INTO sessions(tenant_id,owner_id,title,target,project_id,personal_skills) VALUES (${actor.tenantId},${actor.ownerId},'新会话',${selected ? JSON.stringify(selected) : null}::jsonb,${projectId ?? null},${snapshotSkills(actor, selected)}) RETURNING *, project_id AS "projectId",personal_skills AS "personalSkills"`,
       )
     )[0],
   );
 }
-export function createSession(actor: Identity, selected: Target) {
+export function createSession(actor: Identity, selected: Target): Promise<Session>;
+export function createSession(
+  actor: Identity,
+  selected: Target,
+  projectId: string | undefined,
+): Promise<Session | undefined>;
+export function createSession(actor: Identity, selected: Target, projectId?: string) {
   return db.transaction(async (tx) => {
-    const created = await insertSession(tx, actor, selected);
+    if (projectId && !(await ownsProject(tx, actor, projectId))) return;
+    const created = await insertSession(tx, actor, selected, projectId);
     await bindCloudSession(tx, actor, created.id, selected);
     return created;
   });
@@ -121,7 +135,7 @@ export function changeWorkspace(
         return session.parse(
           (
             await tx.execute(
-              sql`SELECT *,personal_skills AS "personalSkills" FROM sessions s WHERE id=${info.sessionId} AND ${visible(actor)}`,
+              sql`SELECT *,project_id AS "projectId",personal_skills AS "personalSkills" FROM sessions s WHERE id=${info.sessionId} AND ${visible(actor)}`,
             )
           )[0],
         );

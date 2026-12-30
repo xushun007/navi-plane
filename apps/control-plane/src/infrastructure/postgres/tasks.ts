@@ -16,6 +16,7 @@ import { checkResult } from "../../domain/task-result.ts";
 import { taskInput } from "./artifact-queries.ts";
 import { db, type Transaction } from "./database.ts";
 import { ownedBy, visible } from "./guards.ts";
+import { ownsProject } from "./project-catalog.ts";
 import { admit } from "./submission.ts";
 import { requestAdvice } from "./task-advice.ts";
 import { taskMessage } from "./task-message.ts";
@@ -129,10 +130,11 @@ export function createTask(actor: Identity, key: string, spec: TaskSpec, target?
   return db.transaction(async (tx) => {
     if (spec.sessionId) {
       const [session] = await tx.execute(
-        sql`SELECT 1 FROM sessions s WHERE s.id=${spec.sessionId} AND ${visible(actor)}`,
+        sql`SELECT project_id FROM sessions s WHERE s.id=${spec.sessionId} AND ${visible(actor)}`,
       );
-      if (!session) return;
-    }
+      if (!session || (spec.projectId && spec.projectId !== session.project_id)) return;
+      if (session.project_id) spec = { ...spec, projectId: String(session.project_id) };
+    } else if (spec.projectId && !(await ownsProject(tx, actor, spec.projectId))) return;
     if (spec.parentId) {
       const [parent] = await tx.execute(
         sql`SELECT id FROM tasks t WHERE t.id=${spec.parentId} AND ${ownedBy(actor, "t")}`,
@@ -333,6 +335,7 @@ async function applyTask(
       files.push(file);
     }
     const result = await admit(tx, actor, sessionId ?? target ?? null, {
+      projectId: task.spec.projectId,
       key: randomUUID(),
       continueFrom: input.continueFrom,
       correctionOf,

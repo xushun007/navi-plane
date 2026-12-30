@@ -48,6 +48,7 @@ import { registerEvents } from "./events.ts";
 import { registerHttpEvents } from "./http-events.ts";
 import { installIdentity } from "./identity.ts";
 import { registerPreview } from "./preview.ts";
+import { registerProjects } from "./project-catalog.ts";
 import { registerSandbox } from "./sandbox.ts";
 import { registerServices } from "./services.ts";
 import { registerTasks } from "./tasks.ts";
@@ -90,6 +91,7 @@ app.get("/v1/executions", (req, reply) => {
   );
 });
 registerTasks(app);
+registerProjects(app);
 registerCapabilities(app);
 const runtimeSlots = async () =>
   (await probe()).map((node, index) => ({
@@ -128,12 +130,13 @@ app.get("/v1/dashboard", async (req, reply) => {
     .send(dashboard.parse({ ...data, actor: req.principal, hours, nodes, canManageRuntimes }));
 });
 app.post("/v1/sessions", async (req, reply) => {
-  const { ref } = z.object({ ref: z.string().length(64).nullish() }).parse(req.body ?? {});
-  if (!ref) return createSession(req.principal, null);
-  const target = (await agentCapabilities(ref))?.target;
-  if (!target || target.ref !== ref) return reply.code(503).send();
-  if (target.harness === externalHarness) return reply.code(409).send({ code: "TASK_ONLY" });
-  return createSession(req.principal, target);
+  const { ref, projectId } = z
+    .object({ projectId: z.uuid().optional(), ref: z.string().length(64).nullish() })
+    .parse(req.body ?? {});
+  const target = ref ? (await agentCapabilities(ref))?.target : null;
+  if (target === undefined || (ref && target?.ref !== ref)) return reply.code(503).send();
+  if (target?.harness === externalHarness) return reply.code(409).send({ code: "TASK_ONLY" });
+  return (await createSession(req.principal, target, projectId)) ?? reply.code(404).send();
 });
 app.get(
   "/v1/sessions/:id/runs",
@@ -147,7 +150,7 @@ app.get("/v1/submission", async (req, reply) => {
   return reply.header("Cache-Control", "no-store").send(found?.data ?? null);
 });
 app.post("/v1/runs", async (req, reply) => {
-  const { ref, text, files } = firstPrompt.parse(req.body);
+  const { ref, text, files, projectId } = firstPrompt.parse(req.body);
   const key = z.uuid().parse(req.headers["idempotency-key"]);
   // A committed first message can be replayed even if its provider is now offline.
   const prior = await receipt(req.principal, key);
@@ -155,8 +158,17 @@ app.post("/v1/runs", async (req, reply) => {
     return reply.code(409).send({ code: "KEY_CONFLICT" });
   const target = prior ? prior.target : ref ? (await agentCapabilities(ref))?.target : null;
   if (target === undefined || (ref && !target)) return reply.code(503).send();
-  const result = await submit(req.principal, target, text, key, files);
-  if (!result) throw new Error("Missing session");
+  const result = await submit(
+    req.principal,
+    target,
+    text,
+    key,
+    files,
+    undefined,
+    undefined,
+    projectId,
+  );
+  if (!result) return reply.code(404).send();
   if (typeof result === "string") return reply.code(409).send({ code: result });
   req.log.info({ runId: result.data.id, sessionId: result.data.sessionId }, "run.accepted");
   return result.data;

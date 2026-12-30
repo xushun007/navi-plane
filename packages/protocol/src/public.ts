@@ -14,6 +14,7 @@ import {
 } from "./files.ts";
 
 export * from "./files.ts";
+export * from "./project-context.ts";
 export * from "./registry.ts";
 export * from "./verification.ts";
 export * from "./workspace-model.ts";
@@ -208,6 +209,10 @@ export const skillActivation = z.strictObject({ id: z.uuid(), previous: z.uuid()
 export type SkillRecord = z.infer<typeof skillRecord>;
 export const personalSkills = z.array(skillRecord).max(16);
 export const session = z.object({
+  projectId: z
+    .uuid()
+    .nullish()
+    .transform((id) => id ?? undefined),
   id: z.uuid(),
   title: z.string(),
   target,
@@ -314,11 +319,13 @@ export const run = z.object({
   finished: z.number().nullable(),
 });
 export const sessionPrompt = prompt.extend({
+  projectId: z.never().optional(),
   files: sessionInputs.optional(),
   continueFrom: z.uuid().optional(),
   artifact: artifactRef.optional(),
 });
 export const firstPrompt = prompt.extend({
+  projectId: z.uuid().toLowerCase().optional(),
   files: uploads
     .refine((items) => new Set(items.map((item) => item.name)).size === items.length)
     .optional(),
@@ -563,6 +570,7 @@ export const sourceRepository = z
 export const taskSpec = z
   .strictObject({
     goal: taskText(300),
+    projectId: z.uuid().toLowerCase().optional(),
     assigneeRef: modelTarget.shape.ref.optional(),
     parentId: z.uuid().toLowerCase().optional(),
     inputVersion: taskText(120),

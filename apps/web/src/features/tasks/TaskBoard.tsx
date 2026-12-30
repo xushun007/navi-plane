@@ -14,6 +14,7 @@ import { ArrowLeft, ChevronRight, ListChecks, Plus, RefreshCw, Search } from "lu
 import { useEffect, useRef, useState } from "react";
 import { api } from "../../shared/api/api";
 import { Button } from "../../shared/ui/Button";
+import { ProjectPicker, useProjects } from "../project-context/ProjectPicker";
 import { failureMessage } from "../runs/Execution";
 import { RunVerification } from "../verification/RunVerification";
 
@@ -124,7 +125,8 @@ function Create({
   created: (id: string) => void;
 }) {
   const { busy, error, send } = useMutation();
-  const [bound, bind] = useState(false);
+  const [bound, bind] = useState("");
+  const [projectId, setProjectId] = useState(parent?.spec.projectId);
   const [plan, setPlan] = useState("");
   const lines = plan
     .split("\n")
@@ -166,6 +168,7 @@ function Create({
               ? { name: data.get("name"), sha256: data.get("sha256") }
               : undefined,
           parentId: parent?.id,
+          projectId: bound ? undefined : projectId,
           assigneeRef: data.get("assigneeRef") || undefined,
           sessionId: data.get("sessionId") || undefined,
         });
@@ -199,7 +202,7 @@ function Create({
             aria-label="使用哪个会话"
             name="sessionId"
             disabled={busy}
-            onChange={(e) => bind(Boolean(e.target.value))}
+            onChange={(e) => bind(e.target.value)}
           >
             <option value="">首次执行时新建会话</option>
             {sessions.map((s) => (
@@ -209,6 +212,11 @@ function Create({
             ))}
           </select>
         </label>
+        {bound ? (
+          <ProjectPicker id={sessions.find((s) => s.id === bound)?.projectId} />
+        ) : (
+          <ProjectPicker id={projectId} onChange={setProjectId} disabled={busy} />
+        )}
         {!bound && <TaskAssignee busy={busy} />}
         <small>
           {bound && "沿用所选会话的历史消息和工作区。"}未设置定时启动时，保存后需手动执行。
@@ -625,12 +633,16 @@ export function TaskBoard({ sessions, target, select }: Props) {
   const [pages, move] = useState<string[]>([]);
   const cursor = pages.at(-1);
   const [page, show] = useState<ReturnType<typeof taskPage.parse>>();
+  const projects = useProjects();
   const shown = page?.items.filter(
     (task) =>
       (!status || task.status === status) &&
-      [task.spec.goal, task.spec.deliverable, task.executor?.agent?.name ?? ""].some((text) =>
-        text.toLowerCase().includes(query.trim().toLowerCase()),
-      ),
+      [
+        task.spec.goal,
+        task.spec.deliverable,
+        projects.find(task.spec.projectId)?.name ?? "",
+        task.executor?.agent?.name ?? "",
+      ].some((text) => text.toLowerCase().includes(query.trim().toLowerCase())),
   );
   const [item, set] = useState<TaskDetail>();
   // Attempts are ordered by descending task ordinal, independently of session messages.
@@ -760,6 +772,7 @@ export function TaskBoard({ sessions, target, select }: Props) {
                   </Button>
                 )}
                 <h3 className="task-goal">{item.spec.goal}</h3>
+                <ProjectPicker id={item.spec.projectId} />
                 <strong className="task-state" data-state={item.status}>
                   {labels[item.status]} · {item.count} 次执行
                 </strong>
@@ -1036,6 +1049,8 @@ export function TaskBoard({ sessions, target, select }: Props) {
                     <span className="task-name">
                       <strong>{task.spec.goal}</strong>
                       <small>
+                        {task.spec.projectId &&
+                          `${projects.find(task.spec.projectId)?.name ?? "关联项目"} · `}
                         {task.executor?.agent && `${task.executor.agent.name} · `}
                         {task.spec.deliverable}
                       </small>

@@ -10,6 +10,7 @@ import {
   previewInactive,
   previewPort,
   previewRequest,
+  projectInput,
   prompt,
   resultSchema,
   sandboxAction,
@@ -103,6 +104,7 @@ export const dispatchRejection = z.strictObject({
 
 export const execution = prompt
   .extend({
+    projectContext: projectInput.optional(),
     externalTask: z
       .strictObject({
         taskId: z.uuid(),

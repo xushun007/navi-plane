@@ -18,6 +18,7 @@ import "../../shared/ui/centers.css";
 import { ArtifactWorkspace, useArtifactPanel } from "../artifacts/ArtifactWorkspace";
 import { CapabilityCenter } from "../capabilities/CapabilityCenter";
 import { Chat } from "../chat/Chat";
+import { ProjectProvider, useProjects } from "../project-context/ProjectPicker";
 import { LivePreview } from "../sandbox/LivePreview";
 import { SandboxButton } from "../sandbox/SandboxButton";
 import { TaskCenter } from "../tasks/TaskCenter";
@@ -47,7 +48,9 @@ export function App() {
     );
   return (
     <ArtifactWorkspace>
-      <Workspace actor={actor} />
+      <ProjectProvider>
+        <Workspace actor={actor} />
+      </ProjectProvider>
     </ArtifactWorkspace>
   );
 }
@@ -168,10 +171,14 @@ function Workspace({ actor }: { actor: Identity }) {
     setActive(id);
     if (innerWidth <= 760) showSidebar(false);
   }
+  const projects = useProjects();
   const visible = sessions.filter((session) =>
-    [session.title, session.target?.agent?.name, session.target?.model].some((value) =>
-      value?.toLowerCase().includes(filter.trim().toLowerCase()),
-    ),
+    [
+      session.title,
+      projects.find(session.projectId)?.name,
+      session.target?.agent?.name,
+      session.target?.model,
+    ].some((value) => value?.toLowerCase().includes(filter.trim().toLowerCase())),
   );
   const current = sessions.find((item) => item.id === active);
   const title = current?.title || "新会话";
@@ -313,6 +320,7 @@ function Workspace({ actor }: { actor: Identity }) {
           delivery={delivery}
           key={active}
           pendingId={local ? active : JSON.stringify([actor.tenantId, actor.ownerId, active])}
+          boundProjectId={current?.projectId}
           pinned={current?.personalSkills ?? undefined}
           target={current?.target}
           configured={configured}
