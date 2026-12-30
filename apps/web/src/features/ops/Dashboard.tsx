@@ -17,6 +17,7 @@ import { createRoot } from "react-dom/client";
 import { sessionPath } from "../../shared/sessionPath";
 import { Plane } from "../../shared/ui/Plane";
 import "./dashboard.css";
+import { Incident } from "./Incident";
 import { RuntimePool } from "./RuntimePool";
 
 const ranges = [
@@ -32,13 +33,6 @@ const statuses = {
 } as const;
 const keys = ["succeeded", "failed", "interrupted", "cancelled"] as const;
 const phase = { active: "已派发", preparing: "准备中", queued: "排队中" };
-const reasons = {
-  timeout: "执行超时",
-  runtime: "实例不可用",
-  workspace: "工作区异常",
-  model: "模型请求异常",
-  other: "未分类",
-};
 const clock = new Intl.DateTimeFormat("zh-CN", {
   hour: "2-digit",
   minute: "2-digit",
@@ -160,21 +154,28 @@ function Records({ data }: { data: Snapshot }) {
           {live ? "当前没有排队或执行中的请求" : "此时段没有失败或中断的执行"}
         </div>
       ) : (
-        <div className="rows">
-          {rows.map((r) => (
-            <a key={r.id} href={sessionPath(r.sessionId)}>
-              <span className={"phase" in r ? "info" : "warn"}>
-                {"phase" in r ? phase[r.phase] : r.status === "FAILED" ? "失败" : "中断"}
-              </span>
-              <code title={r.id}>{r.id.slice(0, 8)}</code>
-              <span>{"reason" in r ? reasons[r.reason] : "执行请求"}</span>
-              <span>{duration(("finished" in r ? r.finished : data.at) - r.started)}</span>
-              <time>{day.format("finished" in r ? r.finished : r.started)}</time>
-              <span className="open-session">
-                打开会话 <ArrowUpRight size={14} />
-              </span>
-            </a>
-          ))}
+        <div className={live ? "rows" : "incidents"}>
+          {rows.map((r) =>
+            "reason" in r ? (
+              <Incident
+                key={r.id}
+                incident={r}
+                elapsed={duration(r.finished - r.started)}
+                finished={day.format(r.finished)}
+              />
+            ) : (
+              <a key={r.id} href={sessionPath(r.sessionId)}>
+                <span className="info">{phase[r.phase]}</span>
+                <code title={r.id}>{r.id.slice(0, 8)}</code>
+                <span>执行请求</span>
+                <span>{duration(data.at - r.started)}</span>
+                <time>{day.format(r.started)}</time>
+                <span className="open-session">
+                  打开会话 <ArrowUpRight size={14} />
+                </span>
+              </a>
+            ),
+          )}
         </div>
       )}
     </section>
