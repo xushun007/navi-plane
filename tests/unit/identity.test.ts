@@ -193,3 +193,31 @@ it("accepts a replacement provider, exposes only the principal and fails closed"
     await app.close();
   }
 });
+
+it("rotates credentials and withdraws grants without retaining the last readable file", async () => {
+  vi.stubEnv("NAVI_USERS_FILE", "/private/accounts.json");
+  expect(server).toThrow("Invalid NAVI_USERS_FILE configuration");
+  vi.stubEnv("NAVI_USERS", "");
+  vi.mocked(readFileSync).mockReturnValue(JSON.stringify([{ ...alice, manageRuntimes: true }]));
+  const provider = createLocalIdentity();
+  expect(provider.canManageRuntimes?.(alice)).toBe(true);
+  const replacement = { ...alice, password: bob.password };
+  vi.mocked(readFileSync).mockReturnValue(JSON.stringify([replacement]));
+  expect(await provider.authenticate(basic())).toBeUndefined();
+  expect(await provider.authenticate(basic(replacement))).toEqual({
+    tenantId: "team",
+    ownerId: "A",
+  });
+  expect(provider.canManageRuntimes?.(alice)).toBe(false);
+  vi.mocked(readFileSync).mockReturnValue(
+    JSON.stringify([{ ...alice, disabled: true, manageRuntimes: true }]),
+  );
+  expect(provider.isEnabled(alice)).toBe(false);
+  expect(provider.canManageRuntimes?.(alice)).toBe(false);
+  expect(await provider.authenticate(basic())).toBeUndefined();
+  vi.mocked(readFileSync).mockImplementation(() => {
+    throw Error(alice.password);
+  });
+  expect(() => provider.isEnabled(alice)).toThrow(/^Invalid NAVI_USERS configuration$/);
+  expect(server).toThrow(/^Invalid NAVI_USERS configuration$/);
+});

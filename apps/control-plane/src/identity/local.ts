@@ -1,5 +1,6 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { isAbsolute } from "node:path";
 import { parseEnv } from "node:util";
 import type { Identity as Principal } from "@navi/protocol/public";
 import { z } from "zod";
@@ -10,6 +11,7 @@ const users = z
   .array(
     z.strictObject({
       username: id,
+      disabled: z.boolean().optional(),
       manageRuntimes: z.boolean().optional(),
       password: z.string().refine((value) => [...value.trim()].length >= 16),
       tenantId: id.refine((value) => value !== localPrincipal.tenantId),
@@ -19,11 +21,11 @@ const users = z
   .min(1);
 
 function readUsers() {
-  if (process.env.NAVI_USERS !== undefined) return process.env.NAVI_USERS;
+  if (process.env.NAVI_USERS !== undefined || process.env.NAVI_USERS_FILE) return process.env;
   try {
-    return parseEnv(readFileSync(new URL("../../../../.env", import.meta.url), "utf8")).NAVI_USERS;
+    return parseEnv(readFileSync(new URL("../../../../.env", import.meta.url), "utf8"));
   } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") return;
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return {};
     throw new Error("Cannot read NAVI_USERS from .env");
   }
 }
@@ -32,24 +34,27 @@ function digest(credentials: string) {
   return createHash("sha256").update(credentials).digest();
 }
 
-function loadAccounts() {
-  const raw = readUsers();
-  if (raw === undefined || raw === "") return null;
+function loadAccounts(read: () => string) {
   const token = process.env.AGENT_TOKEN;
   if (!token || token === "local-demo" || !/^[!-~]{16,}$/.test(token))
     throw new Error("Set a strong AGENT_TOKEN for multi-user mode");
-  const accounts = new Map<string, { principal: Principal; hash: Buffer }>();
+  const usernames = new Set<string>();
+  const entries: { principal: Principal; hash: Buffer }[] = [];
   const principals = new Set<string>();
+  const enabled = new Set<string>();
   const operators = new Set<string>();
   try {
-    for (const { username, password, tenantId, ownerId, manageRuntimes } of users.parse(
-      JSON.parse(raw),
+    for (const { username, password, tenantId, ownerId, manageRuntimes, disabled } of users.parse(
+      JSON.parse(read()),
     )) {
       const key = `${tenantId}:${ownerId}`;
-      if (accounts.has(username) || principals.has(key)) throw new Error();
+      if (usernames.has(username) || principals.has(key)) throw new Error();
+      usernames.add(username);
       principals.add(key);
+      if (disabled) continue;
+      enabled.add(key);
       if (manageRuntimes) operators.add(key);
-      accounts.set(username, {
+      entries.push({
         principal: Object.freeze({ tenantId, ownerId }),
         hash: digest(Buffer.from(`${username}:${password}`).toString("base64")),
       });
@@ -58,26 +63,33 @@ function loadAccounts() {
     // Parser errors may include credentials.
     throw new Error("Invalid NAVI_USERS configuration");
   }
-  return { entries: [...accounts.values()], principals, operators };
+  return { entries, enabled, operators };
 }
 
 export function createLocalIdentity(): IdentityProvider {
-  const accounts = loadAccounts();
+  const { NAVI_USERS: raw, NAVI_USERS_FILE: file } = readUsers();
+  if (file && (raw || !isAbsolute(file))) throw new Error("Invalid NAVI_USERS_FILE configuration");
+  // Static deployments keep the startup snapshot. A local file must always be
+  // readable and valid. Never reuse stale credentials or downgrade to local.
+  const snapshot = raw ? loadAccounts(() => raw) : null;
+  const current = file ? () => loadAccounts(() => readFileSync(file, "utf8")) : () => snapshot;
   return {
-    challenge: accounts ? 'Basic realm="NaviPlane", charset="UTF-8"' : undefined,
+    challenge: current() ? 'Basic realm="NaviPlane", charset="UTF-8"' : undefined,
     async authenticate(authorization) {
+      const accounts = current();
       if (!accounts) return localPrincipal;
       const encoded = /^Basic +([A-Za-z0-9+/]+={0,2})$/i.exec(authorization ?? "")?.[1];
       const hash = digest(encoded ?? "");
       return accounts.entries.find((entry) => timingSafeEqual(entry.hash, hash))?.principal;
     },
     canManageRuntimes({ tenantId, ownerId }) {
-      return accounts?.operators.has(`${tenantId}:${ownerId}`) ?? false;
+      return current()?.operators.has(`${tenantId}:${ownerId}`) ?? false;
     },
     isEnabled({ tenantId, ownerId }) {
+      const accounts = current();
       if (!accounts)
         return tenantId === localPrincipal.tenantId && ownerId === localPrincipal.ownerId;
-      return accounts.principals.has(`${tenantId}:${ownerId}`);
+      return accounts.enabled.has(`${tenantId}:${ownerId}`);
     },
   };
 }

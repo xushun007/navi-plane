@@ -86,6 +86,7 @@ services:
       RUN_TENANT_DAILY_TOKENS: ${RUN_TENANT_DAILY_TOKENS:-0}
       RUN_TOKEN_RESERVATION: ${RUN_TOKEN_RESERVATION:-0}
       NAVI_USERS: "${NAVI_USERS:-}"
+      NAVI_USERS_FILE: "${NAVI_USERS_FILE:-}"
       DATABASE_URL: postgres://navi:${POSTGRES_PASSWORD:-demo}@db:5432/navi
       AGENT_URLS: http://agent:4312,http://agent-b:4312
       AGENT_TOKEN: ${AGENT_TOKEN:-local-demo}

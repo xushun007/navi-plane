@@ -1,4 +1,4 @@
 import { createLocalIdentity } from "./local.ts";
 
-// HTTP admission and scheduled work must see the same account snapshot.
+// HTTP, task admission and Run dispatch share one account source.
 export const identityProvider = createLocalIdentity();

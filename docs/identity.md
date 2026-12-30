@@ -6,7 +6,7 @@
 
 ## 身份模块边界
 
-Control Plane 在[启动时](../apps/control-plane/src/identity/index.ts)创建一次[本地身份源](../apps/control-plane/src/identity/local.ts)。HTTP 登录与定时任务共用同一份账号快照。每个实例修改配置后都要重启。移除账号会阻止新的登录和后续定时任务准入，不能据此保证已经运行的命令立即停止。
+Control Plane 在[启动时](../apps/control-plane/src/identity/index.ts)创建一次[本地身份源](../apps/control-plane/src/identity/local.ts)。HTTP 登录、定时任务和 Run 派发共用同一个身份源。默认使用启动时的账号快照，也可选择按次读取本机账号文件。
 
 [IdentityProvider](../apps/control-plane/src/identity/provider.ts) 负责认证、账号启用检查和可选的节点管理授权声明。HTTP 层校验认证结果，只向业务传递 `tenantId` 与 `ownerId`。凭据无效或账号停用返回 401，身份源抛出异常返回 503，两种情况都不会回退到单人身份。调度器在事务内同步检查账号，不能在此处发起远程请求。
 
@@ -28,7 +28,7 @@ NAVI_USERS='[{"username":"alice","password":"<密码A>","tenantId":"team","owner
 
 - 用户名和 `(tenantId, ownerId)` 组合分别唯一。三个标识符区分大小写，限 1–64 位，以英文字母或数字开头，其余可包含英文字母、数字、点、短横线和下划线。`local` 租户保留给单人模式。
 - 密码去除首尾空白后至少 16 个字符，登录时按原值匹配。使用 UTF-8 编码。无效 JSON、空数组、重复身份和无效字段会阻止 Control Plane 启动。
-- Control Plane 优先使用进程环境的 `NAVI_USERS`，未定义时才读取根目录 `.env`。显式设为 `NAVI_USERS=` 会关闭认证，即使文件中已有用户。改配置后重启服务。
+- Control Plane 优先使用进程环境中的身份配置。仅当未定义 `NAVI_USERS` 且没有非空的 `NAVI_USERS_FILE` 时才读取根目录 `.env`。若显式指定 `NAVI_USERS=` 且未设置账号文件，将关闭认证。切换模式、修改文件路径或静态账号后需重启全部控制面。
 
 还需为 **Control Plane 和所有 Agent Server** 配置同一个随机 `AGENT_TOKEN`，至少 16 个可打印的非空白 ASCII 字符。请使用单独生成的服务令牌，不与用户密码共用。
 
@@ -39,6 +39,15 @@ NAVI_USERS='[{"username":"alice","password":"<密码A>","tenantId":"team","owner
 export AGENT_TOKEN="$(openssl rand -hex 32)"
 pnpm dev:pool
 ```
+
+## 账号停用与凭据轮换
+
+需要在线更新账号时，将上方 JSON 数组写入仓库外、仅服务账号可读的本机文件。将 `NAVI_USERS` 留空，在控制面配置 `NAVI_USERS_FILE=/run/navi/users.json`。两个变量不能同时非空。容器中需自行将文件所在目录只读挂载到对应路径，默认 Compose 不挂载该目录。
+
+- 每次认证、权限检查和派发都重新读取文件。仅适合小规模本地账号，使用本地普通文件，避免网络挂载阻塞调度。先在同目录准备完整文件并校验，再原子替换，避免原地清空后写入。多个控制面需同步更新，未收到新配置的实例仍使用旧权限。
+- 修改密码会拒绝旧凭据的后续请求，已排队的 Run 按账号状态准入。要同时阻止派发，可在对应条目中增加 `"disabled":true` 或删除该用户。只有一个用户时使用停用字段，空数组是无效配置。已建立的长连接和已经通过派发复核的请求不会被强制中止。
+- 派发事务在获取锁后按 Session 的租户和用户复核。被拒绝的 Run 保留原问题，状态为 `FAILED`，原因是 `authorization_revoked`。账号文件不可读或校验失败时，启动会失败，运行中的登录返回 503，派发失败记为 `identity_unavailable`，定时任务准入事务回滚。修复配置后已失败的 Run 不会自动重放。
+- 运维可按 Run ID 在 `runs` 中核对 `failure`、`finished`、`fence` 和 `dispatched=false`，通过 `sessionId` 查对应会话归属。这里沿用执行记录，无独立审计保留期。参见[派发回归](../tests/integration/execution-authorization.test.ts)和[凭据轮换测试](../tests/unit/identity.test.ts)。
 
 ## 验证与切换
 
@@ -61,4 +70,4 @@ curl -i -u alice http://127.0.0.1:4173/v1/sessions
 
 ## 共享节点管理授权
 
-默认单人模式和普通账号均不能变更共享节点的接单状态。多用户部署中，仅在受信任运维账号的 `NAVI_USERS` 条目内增加 `"manageRuntimes":true`，再同步重启所有控制面实例。该授权影响整个共享节点池，包括其他租户的派发。它不授予查看他人会话、追踪、文件或管理他人沙箱的权限。更换身份源时，未实现 `canManageRuntimes` 的提供者默认拒绝管理请求。
+默认单人模式和普通账号均不能变更共享节点的接单状态。多用户部署中，仅在受信任运维账号的条目内增加 `"manageRuntimes":true`。使用静态配置时需同步重启所有控制面实例。该授权影响整个共享节点池，包括其他租户的派发。它不授予查看他人会话、追踪、文件或管理他人沙箱的权限。更换身份源时，未实现 `canManageRuntimes` 的提供者默认拒绝管理请求。
