@@ -80,6 +80,8 @@ services:
     environment:
       RUN_IDLE_TIMEOUT_MS: ${RUN_IDLE_TIMEOUT_MS:-300000}
       RUN_TOTAL_TIMEOUT_MS: ${RUN_TOTAL_TIMEOUT_MS:-0}
+      RUN_GLOBAL_CONCURRENCY: ${RUN_GLOBAL_CONCURRENCY:-0}
+      RUN_OWNER_CONCURRENCY: ${RUN_OWNER_CONCURRENCY:-0}
       NAVI_USERS: "${NAVI_USERS:-}"
       DATABASE_URL: postgres://navi:${POSTGRES_PASSWORD:-demo}@db:5432/navi
       AGENT_URLS: http://agent:4312,http://agent-b:4312

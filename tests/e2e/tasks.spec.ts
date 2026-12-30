@@ -54,7 +54,19 @@ test("lists owned executions, reconciles a lost cancellation and opens a verifie
       const items = [live, done].filter(
         (item) => scope === "all" || (scope === "active") === (item.status === "RUNNING"),
       );
-      return route.fulfill({ json: { items, more: false } });
+      return route.fulfill({
+        json: {
+          items,
+          more: false,
+          resources: {
+            active: 1,
+            ownerLimit: 1,
+            preparing: 0,
+            queued: live.status === "RUNNING" ? 1 : 0,
+            globalFull: false,
+          },
+        },
+      });
     }
     if (path === `/v1/runs/${live.id}/cancel`) {
       cancellations++;
@@ -73,6 +85,8 @@ test("lists owned executions, reconciles a lost cancellation and opens a verifie
   await expect(dialog.getByRole("alert")).toContainText("读取执行记录失败");
   await dialog.getByRole("button", { name: "刷新执行记录" }).click();
   await expect(dialog.getByText("排队中")).toBeVisible();
+  await expect(dialog.getByText(/我的并发 1 \/ 1/)).toBeVisible();
+  await expect(dialog.getByText(/账号并发已满 · 已等/)).toBeVisible();
   await dialog.getByText("取消执行").click();
   await expect(dialog.getByRole("article").getByText("已取消")).toBeVisible();
   expect(cancellations).toBe(1);

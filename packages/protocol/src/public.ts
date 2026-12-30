@@ -524,11 +524,24 @@ export const executionSummary = run
   })
   .extend({
     dispatched: z.boolean(),
+    preparing: z.boolean().optional(),
     steps: z.number().int().nonnegative(),
     title: z.string(),
   });
 export type ExecutionSummary = z.infer<typeof executionSummary>;
-export const executionPage = z.object({ items: executionSummary.array(), more: z.boolean() });
+export const executionPage = z.object({
+  items: executionSummary.array(),
+  more: z.boolean(),
+  resources: z
+    .object({
+      active: count,
+      preparing: count,
+      queued: count,
+      ownerLimit: count,
+      globalFull: z.boolean(),
+    })
+    .optional(),
+});
 
 const taskText = (max: number) =>
   z

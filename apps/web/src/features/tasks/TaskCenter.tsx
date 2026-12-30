@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../../shared/api/api";
 import { Button } from "../../shared/ui/Button";
+import { Elapsed } from "../runs/RunProgress";
 import { RunVerification } from "../verification/RunVerification";
 import { TaskBoard } from "./TaskBoard";
 import "./tasks.css";
@@ -108,6 +109,14 @@ function Feed({ scope, select }: { scope: ExecutionScope; select: Select }) {
     expand("");
     fail(false);
   }
+  const usage = data?.resources;
+  const used = usage ? usage.active + usage.preparing : 0;
+  const waiting =
+    usage?.ownerLimit && used >= usage.ownerLimit
+      ? "账号并发已满"
+      : usage?.globalFull
+        ? "平台并发已满"
+        : "等待可用实例";
   return (
     <>
       <div className="task-nav">
@@ -117,6 +126,13 @@ function Feed({ scope, select }: { scope: ExecutionScope; select: Select }) {
           刷新执行记录
         </Button>
       </div>
+      {usage && (used > 0 || usage.queued > 0) && (
+        <small>
+          我的并发 {used}
+          {usage.ownerLimit ? ` / ${usage.ownerLimit}` : ""} · 准备 {usage.preparing} · 执行{" "}
+          {usage.active} · 排队 {usage.queued}
+        </small>
+      )}
       {unknown && (
         <p role="alert">
           执行 {unknown.slice(0, 8)} 的取消结果未确认，请核对最新状态，系统不会自动重试。
@@ -139,11 +155,22 @@ function Feed({ scope, select }: { scope: ExecutionScope; select: Select }) {
                   {execution.status === "RUNNING"
                     ? execution.dispatched
                       ? "已派发"
-                      : "排队中"
+                      : execution.preparing
+                        ? "准备中"
+                        : "排队中"
                     : labels[execution.status]}
                 </strong>
                 <small>
-                  {date.format(execution.started)} · {execution.steps} 步
+                  {active && !execution.dispatched ? (
+                    <>
+                      {execution.preparing ? "正在分配实例" : waiting} · 已等{" "}
+                      <Elapsed compact started={execution.started} />
+                    </>
+                  ) : (
+                    <>
+                      {date.format(execution.started)} · {execution.steps} 步
+                    </>
+                  )}
                 </small>
               </div>
               <div className="task-prompt">{execution.text}</div>

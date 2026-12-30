@@ -10,6 +10,7 @@ import {
 import { sql } from "drizzle-orm";
 import { db } from "./database.ts";
 import { visible, visibleRun } from "./guards.ts";
+import { probing, resources } from "./queue.ts";
 
 export const listSessions = async (actor: Principal) =>
   session
@@ -58,11 +59,18 @@ export async function listExecutions(
   const cursor = before
     ? sql`AND (r.started,r.id)<(${before.started}::double precision,${before.id}::uuid)`
     : sql``;
+  const live = scope !== "history";
   const rows =
     await db.execute(sql`SELECT r.id,r."sessionId",s.title,left(r.text,160) AS text,r.status,r.started,r.finished,
-   r.dispatched,r.sequence,jsonb_array_length(r.steps) AS steps
+   r.dispatched,r.sequence,jsonb_array_length(r.steps) AS steps,
+   (${probing}) AS preparing ${live ? sql`,to_jsonb(q) AS resources` : sql``}
    FROM sessions s JOIN runs r ON r."sessionId"=s.id
+   ${live ? sql`CROSS JOIN (${resources(actor)}) q` : sql``}
    WHERE ${visible(actor)} ${status} ${cursor}
    ORDER BY r.started DESC,r.id DESC LIMIT ${limit + 1}`);
-  return executionPage.parse({ items: rows.slice(0, limit), more: rows.length > limit });
+  return executionPage.parse({
+    items: rows.slice(0, limit),
+    more: rows.length > limit,
+    resources: rows[0]?.resources,
+  });
 }

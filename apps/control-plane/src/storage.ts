@@ -29,7 +29,6 @@ export type { Lease } from "./infrastructure/postgres/guards.ts";
 export { versions } from "./infrastructure/postgres/html.ts";
 export {
   authorizeMount,
-  claim,
   dispatch,
   reconcile,
   rejectDispatch,
@@ -45,6 +44,7 @@ export {
   updateSteps,
 } from "./infrastructure/postgres/progress.ts";
 export { projectVersions, reviewProject } from "./infrastructure/postgres/projects.ts";
+export { claim } from "./infrastructure/postgres/queue.ts";
 export { loadInput } from "./infrastructure/postgres/run-input.ts";
 export { cancelRun, finish, saveFeedback } from "./infrastructure/postgres/runs.ts";
 export {

@@ -1,21 +1,11 @@
 import { sql } from "drizzle-orm";
 import { type NodeInfo, selectRuntime, workspaceFailure } from "../../domain/scheduling.ts";
 import { db } from "./database.ts";
-import { type Lease, writable } from "./guards.ts";
+import { type Lease, leaseDeadline, writable } from "./guards.ts";
+import { concurrency } from "./queue.ts";
 
 const now = sql`extract(epoch from clock_timestamp())*1000`;
 const queueExpired = sql`started<=${now}-180000`;
-const deadline = sql`clock_timestamp()+interval '15 seconds'`;
-export async function claim(id?: string): Promise<Lease | undefined> {
-  const [row] = await db.execute(sql`WITH candidate AS (
- SELECT id FROM runs WHERE status='RUNNING' AND NOT dispatched
- AND (lease_until IS NULL OR lease_until<=clock_timestamp())
- ${id ? sql`AND id=${id}` : sql.raw("")}
- ORDER BY started,id LIMIT 1 FOR UPDATE SKIP LOCKED
- ) UPDATE runs r SET fence=fence+1,lease_until=${deadline}
- FROM candidate WHERE r.id=candidate.id RETURNING r.id,r.fence::text,greatest(0,round(${now}-r.started)) AS age`);
-  if (row) return { id: String(row.id), fence: String(row.fence), queueAgeMs: Number(row.age) };
-}
 
 // Serialize only the database reservation. Never hold a lock across network I/O.
 export async function dispatch(lease: Lease, nodes: NodeInfo[], partial = false) {
@@ -61,6 +51,27 @@ export async function dispatch(lease: Lease, nodes: NodeInfo[], partial = false)
       await tx.execute(sql`UPDATE runs SET status='FAILED',failure='unavailable',finished=${now},sequence=sequence+1
       WHERE ${writable(lease)} AND NOT dispatched AND ${queueExpired} RETURNING id`);
     if (expired.length) return;
+    // A lease can straddle a restart or a limit change. Recheck under the
+    // runtime reservation lock, including pre-existing dispatches.
+    if (selected && (concurrency.owner || concurrency.global)) {
+      const [capacity] = await tx.execute(sql`SELECT
+        count(*) FILTER (WHERE s.tenant_id=actor.tenant_id AND s.owner_id=actor.owner_id)::int AS used,
+        count(*)::int AS total
+        FROM runs r JOIN sessions s ON s.id=r."sessionId"
+        CROSS JOIN (SELECT s.tenant_id,s.owner_id FROM sessions s JOIN runs x ON x."sessionId"=s.id WHERE x.id=${lease.id}) actor
+        WHERE r.status='RUNNING' AND r.dispatched`);
+      if (
+        (concurrency.owner && Number(capacity.used) >= concurrency.owner) ||
+        (concurrency.global && Number(capacity.total) >= concurrency.global)
+      ) {
+        if (!partial) await defer();
+        return;
+      }
+    }
+    async function defer() {
+      await tx.execute(sql`UPDATE runs SET fence=fence+1,probing=false,lease_until=clock_timestamp()+interval '1 second'
+ WHERE ${writable(lease)} AND NOT dispatched`);
+    }
     if (!selected) {
       // Pending probes may still find capacity. Keep this lease for the final pass.
       if (partial) return;
@@ -71,12 +82,11 @@ export async function dispatch(lease: Lease, nodes: NodeInfo[], partial = false)
         return;
       }
       // No authorization was granted. Yield the slot so unrelated runs can progress.
-      await tx.execute(sql`UPDATE runs SET fence=fence+1,lease_until=clock_timestamp()+interval '1 second'
- WHERE ${writable(lease)} AND NOT dispatched`);
+      await defer();
       return;
     }
     const rows = await tx.execute(
-      sql`UPDATE runs SET dispatched=true,"runtimeId"=${selected.runtimeId},sequence=sequence+1 WHERE ${writable(lease)} AND NOT dispatched RETURNING id`,
+      sql`UPDATE runs SET dispatched=true,probing=false,"runtimeId"=${selected.runtimeId},sequence=sequence+1 WHERE ${writable(lease)} AND NOT dispatched RETURNING id`,
     );
     if (!rows.length) return;
     if (guest?.storage === "agenticfs" && workspace.storage_scope !== selected.storageScope) {
@@ -133,7 +143,7 @@ export async function rejectDispatch(lease: Lease, runtimeId: string) {
 
 export async function renew(lease: Lease) {
   const rows = await db.execute(
-    sql`UPDATE runs SET lease_until=${deadline} WHERE ${writable(lease)} RETURNING id`,
+    sql`UPDATE runs SET lease_until=${leaseDeadline} WHERE ${writable(lease)} RETURNING id`,
   );
   return rows.length === 1;
 }
