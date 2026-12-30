@@ -4,6 +4,25 @@
 
 本页用于架构评审和选择下一步改动。每轮评审回答三个问题：哪些边界已经稳定？替换一个实现会影响哪些模块？下一步用什么测试证明耦合已经解除？
 
+## ARCH-039
+
+### 2026-12-30 · Codex 隔离线程能否原生续聊
+
+**维持 Harness 调用 Sandbox。保留隔离工具和数据库恢复。** Codex 的临时线程在同一进程中可以多次执行和压缩，重启后无法凭 ID 恢复。[当前适配器](../apps/agent-server/src/harness/codex/codex.ts#L84-L100)每轮结束关闭 App Server 并清理临时目录，因此每轮都要重建线程。这一生命周期由 NaviPlane 选择。
+
+核对 GitHub 与 npm 的稳定版 0.180.0 及 [main 快照](https://github.com/openai/codex/blob/cfbdbdcc4a6308425c91e70d30fca332f1bdd530/codex-rs/core/src/thread_manager.rs#L628-L662)。[核心启动策略](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/core/src/thread_manager.rs#L626-L660)规定显式隔离或仅允许固定动态工具时必须使用全新临时线程。[恢复处理器](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/src/request_processors/thread_processor.rs#L5056-L5060)另行拒绝已加载的显式隔离线程。[官方说明](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/README.md#L438-L453)将该实验能力定位于独立评审，工具与托管钩子在整个线程内保持固定。[TypeScript SDK](https://github.com/openai/codex/blob/rust-v0.180.0/sdk/typescript/src/exec.ts#L97-L220)通过 CLI exec resume 续接，未提供等价的隔离持久化组合。
+
+用真实 CLI 0.180.0、本地模拟 Responses 服务、独立 CODEX_HOME 和单个测试工具，沿用 Navi 的模型提供方与工具开关，显式传空环境及两组指令。观察发送给模型的请求，不调用真实模型。
+
+| 操作 | 结果 |
+| --- | --- |
+| 隔离开启，要求持久化 | thread/start 返回 -32600 |
+| 隔离开启，临时线程 | 仅暴露测试工具。连续两次 turn/start，第二次上游输入包含首轮标记。thread/compact/start 完成，随后第三次 turn/start 成功 |
+| 复用原 ID 调用 thread/resume | 进程内和重启后均返回 -32600，提示没有 rollout。重启后 thread/read 也未找到线程 |
+| 关闭隔离，持久化对照 | 上游额外收到 message_user 和 view_image。重启后 thread/read 可读到一轮。普通线程 resume 因本机套接字目录权限检查返回 -32603，未验证成功续接 |
+
+如后续测得重建显著影响首字延迟，可试验同一会话短时保留进程。仅限同一身份、会话、执行节点与工具权限配置，逐轮重新绑定工作区和工具。取消、失败、权限变化、切换工作区或进程失效即丢弃线程，下一轮走数据库恢复。压缩测试仅验证协议链路，未评估摘要质量、成本或性能收益。
+
 ## ARCH-038
 
 ### 2026-12-30 · Claude 与 Codex 同上游验收
