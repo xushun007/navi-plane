@@ -1,3 +1,4 @@
+import { useAuiState } from "@assistant-ui/react";
 import { type CodeHeaderProps, MarkdownTextPrimitive } from "@assistant-ui/react-markdown";
 import { memo } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
@@ -5,6 +6,7 @@ import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
 import { HighlightedCode } from "../code/HighlightedCode";
 import { CopyText } from "./CopyText";
+import { Mermaid } from "./Mermaid";
 import "./markdown.css";
 
 function CodeHeader({ language, code }: CodeHeaderProps) {
@@ -23,6 +25,13 @@ function SyntaxHighlighter({ language, code }: CodeHeaderProps) {
     </pre>
   );
 }
+function MermaidFence({ code }: CodeHeaderProps) {
+  const running = useAuiState((s) => s.message.status?.type === "running");
+  return <Mermaid key={code} code={code} running={running} />;
+}
+
+const diagrams = { mermaid: { CodeHeader: () => null, SyntaxHighlighter: MermaidFence } };
+
 const safeComponents = {
   a: ({ href, children }) =>
     href && /^https?:\/\//i.test(href) ? (
@@ -45,6 +54,7 @@ export const Markdown = memo(function Markdown() {
     <MarkdownTextPrimitive
       className="markdown"
       defer
+      componentsByLanguage={diagrams}
       remarkPlugins={[remarkGfm, remarkBreaks]}
       skipHtml
       components={{
@@ -63,6 +73,19 @@ export const MarkdownDocument = memo(function MarkdownDocument({ source }: { sou
       skipHtml
       components={{
         ...safeComponents,
+        pre: ({ node, children }) => {
+          const block = node?.children[0];
+          if (
+            block?.type === "element" &&
+            block.tagName === "code" &&
+            Array.isArray(block.properties.className) &&
+            block.properties.className.includes("language-mermaid")
+          ) {
+            const text = block.children[0];
+            if (text?.type === "text") return <Mermaid key={text.value} code={text.value} />;
+          }
+          return <pre>{children}</pre>;
+        },
         code: ({ className, children }) => {
           const name = className?.match(/(?:^|\s)language-(\S+)/)?.[1];
           return name && typeof children === "string" ? (

@@ -129,3 +129,57 @@
   background: white;
   color: #202c40;
 }
+.mermaid-block {
+  margin: 1em 0;
+  border: 1px solid #e1e7f0;
+  border-radius: 12px;
+}
+.mermaid-block .code-bar,
+.mermaid-block pre {
+  margin: 0;
+}
+.mermaid-block .code-bar {
+  gap: 14px;
+}
+.mermaid-block .code-bar span {
+  margin-right: auto;
+}
+.mermaid-block small {
+  display: block;
+  padding: 8px 14px;
+  color: #80500a;
+}
+.mermaid-block > img {
+  display: block;
+  width: 100%;
+  max-height: 440px;
+  object-fit: contain;
+  padding: 12px;
+}
+.mermaid-block dialog {
+  margin: auto;
+  width: 96vw;
+  max-width: 96vw;
+  background: white;
+  border: 0;
+  border-radius: 12px;
+  padding: 12px;
+}
+.mermaid-block dialog::backdrop {
+  background: #10182880;
+}
+.markdown .mermaid-block dialog button {
+  display: block;
+  margin-left: auto;
+  padding: 8px;
+}
+.mermaid-block dialog div {
+  max-height: 80dvh;
+  overflow: auto;
+}
+.mermaid-block dialog img {
+  display: block;
+  width: 100%;
+  min-width: 720px;
+  max-width: none;
+}
