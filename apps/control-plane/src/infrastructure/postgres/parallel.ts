@@ -22,7 +22,7 @@ export async function listPairs(
   const rows = await tx.execute(sql`SELECT p.request_key AS key,${task("a")} AS a,${task("b")} AS b
  FROM workspace_pairs p JOIN workspaces w ON w.id=p.source_id
  JOIN runs a ON a.id=p.run_a JOIN runs b ON b.id=p.run_b
- JOIN workspaces wa ON wa.session_id=a."sessionId" JOIN workspaces wb ON wb.session_id=b."sessionId"
+ JOIN sessions sa ON sa.id=a."sessionId" JOIN sessions sb ON sb.id=b."sessionId" JOIN workspaces wa ON wa.id=sa.workspace_id JOIN workspaces wb ON wb.id=sb.workspace_id
  WHERE w.id=${source} AND ${ownedBy(actor, "w")}
  AND (wa.tenant_id,wa.owner_id)=(w.tenant_id,w.owner_id)
  AND (wb.tenant_id,wb.owner_id)=(w.tenant_id,w.owner_id)

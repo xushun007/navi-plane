@@ -40,7 +40,7 @@ export function registerServices(app: FastifyInstance) {
     const nodes = await candidatesFor(row.target, sandboxScope);
     if (command.action === "list" || command.action === "logs") {
       const request = {
-        sessionId,
+        sessionId: row.workspaceKey,
         sandboxScope,
         id: command.id,
         command,
@@ -69,7 +69,7 @@ export function registerServices(app: FastifyInstance) {
       command,
       sandboxScope: claim.request.sandboxScope,
       id,
-      sessionId,
+      sessionId: claim.workspaceKey,
       target,
       workCheckpoint,
       workspaceVersion,

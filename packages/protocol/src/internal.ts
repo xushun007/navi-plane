@@ -126,6 +126,8 @@ export const execution = prompt
     storageScope: sandboxScope,
     sandboxId: sandboxAction.shape.id.optional(),
     sessionId: z.uuid(),
+    workspaceKey: z.uuid().optional(),
+    transcriptVersion: z.uuid().optional(),
     target,
     workspaceVersion: z.uuid().nullable(),
     harnessState,
@@ -197,7 +199,7 @@ export function agentFailureReason(event: Extract<AgentEvent, { type: "error" }>
   return event.reason === "model" ? (event.modelFailure ?? event.reason) : event.reason;
 }
 
-export const executionProtocol = "workspace-v6-preflight";
+export const executionProtocol = "workspace-v7-shared";
 export const runtimeHealth = capabilities.extend({
   storageScope: sandboxScope,
   pinnedSource: z.literal(true).optional(),
@@ -218,7 +220,10 @@ const workRef = z.strictObject({
   workspaceVersion: z.uuid().nullable(),
   workCheckpoint: z.uuid().nullable(),
 });
-export const workspaceProbe = workRef.extend({ runtimeId: z.uuid() });
+export const workspaceProbe = workRef.extend({
+  transcriptVersion: z.uuid().optional(),
+  runtimeId: z.uuid(),
+});
 export const workspaceProbeResult = z.strictObject({
   runtimeId: z.uuid(),
   state: z.enum(["ready", "workspace_missing", "workspace_invalid", "workspace_unavailable"]),

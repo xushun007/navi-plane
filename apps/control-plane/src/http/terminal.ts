@@ -69,7 +69,7 @@ async function relay(client: WebSocket, claim: TerminalClaim, endpoint: string) 
     if (closing || client.readyState !== WebSocket.OPEN) return agent.terminate();
     renewedAt = now;
     started = true;
-    agent.send(JSON.stringify(claim.request));
+    agent.send(JSON.stringify({ ...claim.request, sessionId: claim.workspaceKey }));
   });
   client.on("message", (raw, binary) => {
     if (closing || client.readyState !== WebSocket.OPEN) return;

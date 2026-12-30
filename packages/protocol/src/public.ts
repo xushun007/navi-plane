@@ -331,6 +331,7 @@ export const submissionConflict = z.object({
   code: z.enum([
     "INVALID_INPUTS",
     "WORKSPACE_ARCHIVED",
+    "WORKSPACE_INACTIVE",
     "KEY_CONFLICT",
     "SESSION_BUSY",
     "SANDBOX_UNCONFIRMED",

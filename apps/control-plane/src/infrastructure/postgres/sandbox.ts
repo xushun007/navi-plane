@@ -79,12 +79,13 @@ export async function recordSandbox(lease: Lease, info: SandboxInfo) {
 
 export async function readSandbox(actor: Principal, sessionId: string) {
   const [row] =
-    await db.execute(sql`SELECT s.sandbox,s.target,s.sandbox_writer,(SELECT storage_scope FROM workspaces WHERE session_id=s.id) AS storage_scope,${clock} AS ms,
+    await db.execute(sql`SELECT s.sandbox,s.target,s.sandbox_writer,(SELECT storage_key FROM workspaces WHERE session_id=s.id) AS workspace_key,(SELECT storage_scope FROM workspaces WHERE session_id=s.id) AS storage_scope,${clock} AS ms,
     NOT (${idle} AND ${free}) AS busy FROM sessions s WHERE s.id=${sessionId} AND ${visible(actor)}`);
   if (!row) return;
   const selected = target.parse(row.target);
   if (!selected?.cloud) return;
   return {
+    workspaceKey: String(row.workspace_key ?? sessionId),
     saved: binding.nullable().parse(row.sandbox),
     storageScope: typeof row.storage_scope === "string" ? row.storage_scope : undefined,
     target: selected,
@@ -108,7 +109,7 @@ async function claimSandbox(
 ) {
   return db.transaction(async (tx) => {
     const [row] =
-      await tx.execute(sql`SELECT s.sandbox,s.target,s.sandbox_writer,s.workspace_version,s.work_checkpoint FROM sessions s
+      await tx.execute(sql`SELECT s.sandbox,s.target,s.sandbox_writer,(SELECT storage_key FROM workspaces WHERE session_id=s.id) AS workspace_key,s.workspace_version,s.work_checkpoint FROM sessions s
     WHERE s.id=${sessionId} ${manual ? sql`AND ${visible(manual.actor)}` : sql`AND s.sandbox_due<=now()`} FOR UPDATE`);
     if (!row) return 404;
     const selected = target.parse(row.target);
@@ -159,7 +160,7 @@ export async function reserveSandbox(
     manual?.command.action ??
     (!saved.sandboxScope || saved.pending ? "inspect" : expired ? "destroy" : "pause");
   const request: SandboxRequest = {
-    sessionId,
+    sessionId: String(claim.row.workspace_key ?? sessionId),
     target: selected,
     id: saved.id,
     action,
@@ -186,7 +187,7 @@ export async function reserveTerminal(actor: Principal, sessionId: string, expec
     workspaceVersion: row.workspace_version,
     workCheckpoint: row.work_checkpoint,
   });
-  return { token, saved, request };
+  return { token, saved, request, workspaceKey: String(row.workspace_key ?? sessionId) };
 }
 
 export type TerminalClaim = Exclude<Awaited<ReturnType<typeof reserveTerminal>>, number>;

@@ -51,9 +51,12 @@ export async function bindCloudSession(
   selected: Target,
 ) {
   if (!cloudWorkspace(selected)) return;
-  await tx.execute(sql`INSERT INTO workspaces(tenant_id,owner_id,target,session_id)
- VALUES (${actor.tenantId},${actor.ownerId},${JSON.stringify(selected)}::jsonb,${id})
- ON CONFLICT(session_id) DO NOTHING`);
+  const [bound] =
+    await tx.execute(sql`INSERT INTO workspaces(tenant_id,owner_id,target,session_id,storage_key)
+ SELECT ${actor.tenantId},${actor.ownerId},${JSON.stringify(selected)}::jsonb,${id},${id}
+ WHERE EXISTS (SELECT FROM sessions WHERE id=${id} AND workspace_id IS NULL)
+ ON CONFLICT(session_id) DO NOTHING RETURNING id`);
+  if (bound) await tx.execute(sql`UPDATE sessions SET workspace_id=${bound.id} WHERE id=${id}`);
 }
 async function insertSession(tx: Transaction, actor: Identity, selected: Target) {
   return session.parse(
@@ -83,6 +86,7 @@ export function changeWorkspace(
   actor: Identity,
   id: string,
   action: "archive" | "resume" | "sessions" | WorkspaceGit,
+  swap?: { fromSessionId: string; requestId: string; sessionId?: string },
 ) {
   return db.transaction(async (tx) => {
     const [row] = await tx.execute(
@@ -90,7 +94,28 @@ export function changeWorkspace(
     );
     if (!row) return;
     const info = describeWorkspace(row);
-    if (action === "sessions") {
+    if (swap) {
+      if (info.status === "archived") return "WORKSPACE_ARCHIVED";
+      const [prior] = await tx.execute(
+        sql`SELECT * FROM workspace_switches WHERE workspace_id=${id} AND request_id=${swap.requestId}`,
+      );
+      if (prior) {
+        if (
+          prior.previous_id !== swap.fromSessionId ||
+          prior.created !== !swap.sessionId ||
+          (swap.sessionId && prior.next_id !== swap.sessionId) ||
+          prior.next_id !== info.sessionId
+        )
+          return "STALE_VERSION";
+        swap = undefined;
+      } else if (
+        !info.sessionId ||
+        info.sessionId !== swap.fromSessionId ||
+        info.sessionId === swap.sessionId
+      )
+        return "STALE_VERSION";
+    }
+    if (action === "sessions" && !swap) {
       if (info.status === "archived") return "WORKSPACE_ARCHIVED";
       if (info.sessionId)
         return session.parse(
@@ -102,8 +127,9 @@ export function changeWorkspace(
         );
       const created = await insertSession(tx, actor, target.parse(row.target));
       await tx.execute(
-        sql`UPDATE workspaces SET session_id=${created.id},updated_at=now() WHERE id=${id}`,
+        sql`UPDATE workspaces SET session_id=${created.id},storage_key=${created.id},updated_at=now() WHERE id=${id}`,
       );
+      await tx.execute(sql`UPDATE sessions SET workspace_id=${id} WHERE id=${created.id}`);
       return created;
     }
     if (typeof action === "object") {
@@ -111,17 +137,40 @@ export function changeWorkspace(
       if (!info.gitEligible) return "GIT_UNAVAILABLE";
       if (info.git)
         return JSON.stringify(info.git) === JSON.stringify(action) ? info : "GIT_ALREADY_BOUND";
-    } else if (info.status === (action === "archive" ? "archived" : "active")) return info;
+    } else if (!swap && info.status === (action === "archive" ? "archived" : "active")) return info;
     if (info.sessionId) {
       // Recheck writers in a fresh snapshot after waiting for concurrent admission.
       const [locked] = await tx.execute(
-        sql`SELECT id FROM sessions s WHERE id=${info.sessionId} AND ${visible(actor)} FOR UPDATE`,
+        sql`SELECT id,sandbox->>'state' AS guest FROM sessions s WHERE id=${info.sessionId} AND ${visible(actor)} FOR UPDATE`,
       );
       if (!locked) return;
       const [busy] = await tx.execute(
         sql`SELECT 1 FROM sessions s WHERE id=${info.sessionId} AND (sandbox_writer IS NOT NULL OR sandbox->'pending' IS NOT NULL OR sandbox_until>clock_timestamp() OR EXISTS (SELECT FROM runs WHERE "sessionId"=s.id AND status='RUNNING'))`,
       );
       if (busy) return "SESSION_BUSY";
+      if (swap) {
+        // Never transfer a live guest, its processes or private /input files.
+        if (locked.guest && locked.guest !== "released") return "SANDBOX_ACTIVE";
+        const next =
+          swap.sessionId ?? (await insertSession(tx, actor, target.parse(row.target))).id;
+        const [member] = await tx.execute(
+          sql`SELECT id FROM sessions s WHERE id=${next} AND ${visible(actor)} AND (workspace_id=${id} OR (${!swap.sessionId} AND workspace_id IS NULL)) FOR UPDATE`,
+        );
+        if (!member) return;
+        // A Claude transcript belongs to one conversation, even when the working tree advances.
+        const [saved] = await tx.execute(sql`UPDATE sessions s SET workspace_id=${id},
+ transcript_version=CASE WHEN s.harness_state IS NOT NULL THEN coalesce(s.transcript_version,s.workspace_version) END,
+ sandbox=prev.sandbox,workspace_version=prev.workspace_version,work_checkpoint=prev.work_checkpoint,updated=now()
+ FROM sessions prev WHERE prev.id=${info.sessionId} AND s.id=${next}
+ RETURNING s.*,s.personal_skills AS "personalSkills"`);
+        await tx.execute(
+          sql`UPDATE workspaces SET session_id=${next},updated_at=now() WHERE id=${id}`,
+        );
+        await tx.execute(
+          sql`INSERT INTO workspace_switches(workspace_id,request_id,previous_id,next_id,created) VALUES (${id},${swap.requestId},${info.sessionId},${next},${!swap.sessionId})`,
+        );
+        return session.parse(saved);
+      }
     }
     const update =
       typeof action === "object"
@@ -132,4 +181,12 @@ export function changeWorkspace(
     );
     return describeWorkspace(saved);
   });
+}
+
+export async function inactive(tx: Transaction, id: string) {
+  return !!(
+    await tx.execute(
+      sql`SELECT 1 FROM sessions s JOIN workspaces w ON w.id=s.workspace_id WHERE s.id=${id} AND w.session_id IS DISTINCT FROM s.id`,
+    )
+  )[0];
 }

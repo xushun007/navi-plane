@@ -75,7 +75,7 @@ export async function readVolume(
       redirect: "error",
       signal: AbortSignal.timeout(29000),
       body: JSON.stringify({
-        sessionId,
+        sessionId: row.workspaceKey,
         id,
         sandboxScope,
         storageScope: mounted ? row.storageScope : undefined,
@@ -132,7 +132,7 @@ export async function importVolume(
       headers,
       redirect: "error",
       signal: AbortSignal.timeout(12000),
-      body: JSON.stringify({ sessionId, id, target, sandboxScope }),
+      body: JSON.stringify({ sessionId: claim.workspaceKey, id, target, sandboxScope }),
     })
       .then(async (res) => {
         if (!res.ok) {
@@ -156,7 +156,14 @@ export async function importVolume(
     headers,
     redirect: "error",
     signal: AbortSignal.timeout(40000),
-    body: JSON.stringify({ sessionId, id, target, sandboxScope, file, version }),
+    body: JSON.stringify({
+      sessionId: claim.workspaceKey,
+      id,
+      target,
+      sandboxScope,
+      file,
+      version,
+    }),
   })
     .then(async (res) =>
       res.ok ? volumeImportResult.parse(await res.json()) : ("unknown" as const),

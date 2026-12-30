@@ -66,7 +66,7 @@ const projection = sql`t.id,CASE WHEN t.session_id IS NULL THEN assigned.target 
 const source = sql`FROM tasks t
  LEFT JOIN sessions bound ON bound.id=t.session_id AND bound.tenant_id=t.tenant_id AND bound.owner_id=t.owner_id
  LEFT JOIN LATERAL (SELECT target FROM task_assignments WHERE task_id=t.id ORDER BY revision DESC LIMIT 1) assigned ON t.session_id IS NULL
- LEFT JOIN workspaces w ON w.session_id=t.session_id
+ LEFT JOIN workspaces w ON w.id=bound.workspace_id
  AND w.tenant_id=t.tenant_id AND w.owner_id=t.owner_id
  LEFT JOIN LATERAL (SELECT * FROM task_runs WHERE task_id=t.id ORDER BY ordinal DESC LIMIT 1) last_run ON true
  LEFT JOIN runs r ON r.id=last_run.run_id ${dependencies}`;

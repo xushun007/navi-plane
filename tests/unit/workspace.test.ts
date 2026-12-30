@@ -230,3 +230,30 @@ it("probes both committed references without allocating an attempt or following 
   expect(await probeWorkspace(both)).toBe("workspace_invalid");
   expect(await readdir(join(root, sessionId))).not.toContain("attempts");
 });
+
+it("shares working files while keeping the original conversation's native transcript private", async () => {
+  const workspaceKey = randomUUID();
+  const { input, base, project } = await fixture(workspaceKey);
+  const transcript = `${input.harnessState.ref}.jsonl`;
+  await writeFile(join(project, transcript), "private");
+  await writeFile(join(base, "workspace", "shared.txt"), "a");
+  const fresh = await prepareWorkspace({
+    sessionId: randomUUID(),
+    workspaceKey,
+    workspaceVersion: input.workspaceVersion,
+    harnessState: null,
+  });
+  expect(await readdir(fresh.config)).toEqual([]);
+  expect(await readFile(join(fresh.cwd, "shared.txt"), "utf8")).toBe("a");
+  await writeFile(join(fresh.cwd, "shared.txt"), "b");
+  const updated = await fresh.snapshot(randomUUID(), false);
+  await fresh.discard();
+  const back = await prepareWorkspace({
+    ...input,
+    transcriptVersion: input.workspaceVersion,
+    workspaceVersion: updated.workspaceVersion,
+  });
+  expect(await readFile(join(back.cwd, "shared.txt"), "utf8")).toBe("b");
+  expect(await readFile(join(back.config, "projects", "test", transcript), "utf8")).toBe("private");
+  await back.discard();
+});

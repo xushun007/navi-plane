@@ -61,7 +61,7 @@ export async function succeed(
       await insertRevision(tx, revision.original, revision.version, revision.file);
     if (completed && publication) {
       await tx.execute(
-        sql`UPDATE sessions SET workspace_version=${publication.workspaceVersion},
+        sql`UPDATE sessions SET transcript_version=NULL,workspace_version=${publication.workspaceVersion},
         harness_state=${publication.harnessState ? JSON.stringify(publication.harnessState) : null}::jsonb,
         work_checkpoint=CASE WHEN target->'cloud'->>'workRoot'='volume' THEN work_checkpoint END,sandbox_writer=NULL WHERE id=${completed.sessionId}`,
       );

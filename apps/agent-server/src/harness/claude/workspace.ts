@@ -41,7 +41,15 @@ async function copyTranscript(source: string, target: string, id: string, device
   return false;
 }
 
-type Input = Pick<Execution, "sessionId" | "workspaceVersion" | "workCheckpoint" | "harnessState">;
+type Input = Pick<
+  Execution,
+  | "workspaceKey"
+  | "transcriptVersion"
+  | "sessionId"
+  | "workspaceVersion"
+  | "workCheckpoint"
+  | "harnessState"
+>;
 export async function prepareClaudeWorkspace(input: Input, signal?: AbortSignal) {
   const resume = claudeSession(input.harnessState);
   const attempt = await prepareWorkspace(input, signal);

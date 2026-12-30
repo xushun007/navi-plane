@@ -61,7 +61,8 @@ async function probeAll(
           signal: timeout,
           body: JSON.stringify({
             runtimeId: node.runtimeId,
-            sessionId: input.sessionId,
+            sessionId: input.workspaceKey ?? input.sessionId,
+            transcriptVersion: input.transcriptVersion,
             workspaceVersion: input.workspaceVersion,
             workCheckpoint: input.workCheckpoint ?? null,
           }),

@@ -50,7 +50,7 @@ export async function loadInput(lease: Lease) {
   WHERE tr.run_id=r.id AND t.session_id=s.id AND t.tenant_id=s.tenant_id AND t.owner_id=s.owner_id
   AND t.spec ? 'inputRepository') AS pinned_source,(SELECT git FROM workspaces WHERE session_id=s.id) AS workspace_git,
  CASE WHEN s.target->'cloud'->>'storage'='agenticfs' THEN
- COALESCE((SELECT storage_scope FROM workspaces WHERE session_id=s.id),s.sandbox->>'sandboxScope') END AS storage_scope,s.target,s.personal_skills,s.workspace_version,s.harness_state,
+ COALESCE((SELECT storage_scope FROM workspaces WHERE session_id=s.id),s.sandbox->>'sandboxScope') END AS storage_scope,s.target,s.personal_skills,s.transcript_version,(SELECT storage_key FROM workspaces WHERE session_id=s.id) AS workspace_key,s.workspace_version,s.harness_state,
  CASE WHEN s.target->'cloud'->>'workRoot' IS DISTINCT FROM 'volume' THEN s.work_checkpoint END AS work_checkpoint,
  CASE WHEN s.sandbox->>'state' IN ('running','paused') THEN s.sandbox->>'id' END AS sandbox_id,s.sandbox->>'sandboxScope' AS sandbox_scope,s.tenant_id,s.owner_id FROM
  (SELECT * FROM runs WHERE ${owned(lease)} AND NOT dispatched) r
@@ -83,6 +83,8 @@ export async function loadInput(lease: Lease) {
     text: data.text,
     target: row.target,
     workspaceVersion: row.workspace_version,
+    workspaceKey: row.workspace_key ?? undefined,
+    transcriptVersion: row.transcript_version ?? undefined,
     pinnedSource: row.pinned_source ?? undefined,
     workspaceGit: row.workspace_git ?? undefined,
     harnessState: row.harness_state,

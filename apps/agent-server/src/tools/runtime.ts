@@ -46,7 +46,7 @@ export async function openRuntime(
   const downloads = transfers();
   const cloud = provider.cloud
     ? cloudSession(provider.cloud, signal, undefined, {
-        sessionId: input.sessionId,
+        sessionId: input.workspaceKey ?? input.sessionId,
         workspaceGit: input.workspaceGit,
         authorizeMount: provider.cloud.agenticFS ? () => requestMount(input.runId) : undefined,
         id: input.sandboxId,

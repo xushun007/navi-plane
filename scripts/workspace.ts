@@ -98,6 +98,13 @@ async function plan(
     const [row] =
       await tx`SELECT workspace_version,harness_state,work_checkpoint FROM sessions WHERE id=${id}
       ${apply ? tx`FOR UPDATE SKIP LOCKED` : tx``}`;
+    // Shared trees retain multiple sessions' SDK snapshots and run histories.
+    if (
+      (
+        await tx`SELECT FROM workspaces w JOIN workspace_switches x ON x.workspace_id=w.id WHERE w.storage_key=${id} LIMIT 1`
+      ).length
+    )
+      return { reason: "shared", items: [] };
     const pointer = row?.workspace_version;
     const transcript = row?.harness_state?.format === "claude-v1" ? row.harness_state.ref : null;
     const verified = versions.some((v) => v.version === pointer && v.transcript === transcript);

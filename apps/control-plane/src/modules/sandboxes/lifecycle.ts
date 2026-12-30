@@ -53,7 +53,7 @@ export async function inspectSandbox(actor: Principal, sessionId: string) {
   if (!saved || saved.state === "released" || busy)
     return resource(saved, now, busy, false, !busy && !!writer);
   const request: SandboxRequest = {
-    sessionId,
+    sessionId: row.workspaceKey,
     target,
     id: saved.id,
     action: "inspect",

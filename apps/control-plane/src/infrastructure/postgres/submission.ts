@@ -25,7 +25,7 @@ import { insertFiles, persistFiles, prepareFile } from "./files.ts";
 import { visible } from "./guards.ts";
 import { snapshotSkills } from "./skills.ts";
 
-import { archived, bindCloudSession } from "./workspace-catalog.ts";
+import { archived, bindCloudSession, inactive } from "./workspace-catalog.ts";
 export function submit(
   actor: Principal,
   destination: string | Target,
@@ -160,6 +160,7 @@ export async function admit(
       return "KEY_CONFLICT" as const;
     return { data };
   }
+  if (await inactive(tx, id)) return "WORKSPACE_INACTIVE" as const;
   if (await archived(tx, id)) return "WORKSPACE_ARCHIVED" as const;
   if (managingSandbox) return "SESSION_BUSY" as const;
   if (hasWriter) {

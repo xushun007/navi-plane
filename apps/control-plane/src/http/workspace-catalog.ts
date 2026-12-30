@@ -49,11 +49,22 @@ export function registerWorkspaceCatalog(app: FastifyInstance) {
   for (const action of ["archive", "resume", "sessions", "git"] as const) {
     app.post(`${base}/:id/${action}`, async (req, reply) => {
       const { id } = params.parse(req.params);
-      if (action !== "git") z.strictObject({}).parse(req.body ?? {});
+      const swap =
+        action === "sessions" && req.body && Object.keys(req.body).length
+          ? z
+              .strictObject({
+                requestId: z.uuid(),
+                fromSessionId: z.uuid(),
+                sessionId: z.uuid().optional(),
+              })
+              .parse(req.body)
+          : undefined;
+      if (!swap && action !== "git") z.strictObject({}).parse(req.body ?? {});
       const result = await changeWorkspace(
         req.principal,
         id,
         action === "git" ? workspaceGit.parse(req.body) : action,
+        swap,
       );
       if (typeof result === "string") return reply.code(409).send({ code: result });
       return result ?? reply.code(404).send();

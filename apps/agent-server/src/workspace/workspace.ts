@@ -82,7 +82,10 @@ export async function optionalEntry(path: string, device: number) {
   }
 }
 
-type Input = Pick<Execution, "sessionId" | "workspaceVersion" | "workCheckpoint">;
+type Input = Pick<
+  Execution,
+  "workspaceKey" | "transcriptVersion" | "sessionId" | "workspaceVersion" | "workCheckpoint"
+>;
 
 async function snapshotSource(snapshots: string, version: string, device: number) {
   const source = join(snapshots, version);
@@ -95,7 +98,10 @@ async function snapshotSource(snapshots: string, version: string, device: number
 // Check accessibility without copying a snapshot, reading a large checkpoint or
 // creating any directories. Execution still validates and reads the full data.
 export async function probeWorkspace(
-  input: Pick<WorkspaceRequest, "sessionId" | "workspaceVersion" | "workCheckpoint">,
+  input: { transcriptVersion?: string } & Pick<
+    WorkspaceRequest,
+    "sessionId" | "workspaceVersion" | "workCheckpoint"
+  >,
 ): Promise<WorkspaceProbeState> {
   try {
     const root = resolve(process.env.NAVI_DATA_DIR || ".local/sessions");
@@ -108,6 +114,8 @@ export async function probeWorkspace(
       const snapshots = join(base, "snapshots");
       if (!(await checkedEntry(snapshots, device)).isDirectory()) throw new WorkspaceError();
       const source = await snapshotSource(snapshots, uuid(input.workspaceVersion), device);
+      if (input.transcriptVersion)
+        await snapshotSource(snapshots, uuid(input.transcriptVersion), device);
       const cwd = join(source, "workspace");
       if (!(await checkedEntry(cwd, device)).isDirectory()) throw new WorkspaceError();
       const dir = await open(
@@ -209,7 +217,7 @@ export async function openWorkState(input: WorkspaceRequest, { allowEmpty = fals
 }
 
 export async function prepareWorkspace(input: Input, signal?: AbortSignal) {
-  const id = uuid(input.sessionId);
+  const id = uuid(input.workspaceKey ?? input.sessionId);
   const version = input.workspaceVersion === null ? null : uuid(input.workspaceVersion);
   signal?.throwIfAborted();
   const root = resolve(process.env.NAVI_DATA_DIR || ".local/sessions");
@@ -238,7 +246,17 @@ export async function prepareWorkspace(input: Input, signal?: AbortSignal) {
       await writeFile(state, bytes, { flag: "wx", mode: 0o600, signal });
       lastDigest = digest(bytes);
     }
-    return { home, cwd, source, device, discard, snapshot, checkpoint };
+    return {
+      home,
+      cwd,
+      source: input.transcriptVersion
+        ? await snapshotSource(snapshots, uuid(input.transcriptVersion), device)
+        : source,
+      device,
+      discard,
+      snapshot,
+      checkpoint,
+    };
   } catch (error) {
     await discard();
     throw error;

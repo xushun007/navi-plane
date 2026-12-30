@@ -233,6 +233,46 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         expect(changed).toMatchObject({ status: "archived" });
         expect(admitted).toBe("WORKSPACE_ARCHIVED");
       }
+      const swap = { fromSessionId: sid, requestId: randomUUID() };
+      const switchUrl = `${path}/sessions`;
+      expect((await post(switchUrl, swap)).json().code).toBe("WORKSPACE_ARCHIVED");
+      await post(`${path}/resume`);
+      expect(
+        await store.changeWorkspace({ ...actor, ownerId: "other" }, id, "sessions", swap),
+      ).toBeUndefined();
+      const switched = await Promise.all([post(switchUrl, swap), post(switchUrl, swap)]);
+      const next = switched[0].json().id;
+      expect(next).toBeTruthy();
+      expect(next).not.toEqual(sid);
+      expect(switched[1].json().id).toEqual(next);
+      expect((await app.inject(files)).json().workspace.sessionId).toBe(next);
+      expect((await app.inject(`/v1/sessions/${next}/workspace`)).json().entries).toEqual(
+        snapshot.entries,
+      );
+      expect(await store.submit(actor, sid, "inactive", randomUUID())).toBe("WORKSPACE_INACTIVE");
+      expect(
+        (
+          await post(`${files}/upload`, { version: snapshot.version, name: "a.txt", content: "x" })
+        ).json().code,
+      ).toBe("WORKSPACE_INACTIVE");
+      const back = { fromSessionId: next, sessionId: sid, requestId: randomUUID() };
+      expect((await post(switchUrl, { ...back, sessionId: automatic.id })).statusCode).toBe(404);
+      const active = await store.submit(actor, next, "new conversation", randomUUID());
+      if (!active || typeof active === "string") throw Error("missing run");
+      expect((await post(switchUrl, back)).json().code).toBe("SESSION_BUSY");
+      const nextLease = await store.claim(active.data.id);
+      if (!nextLease) throw Error("missing lease");
+      expect(await store.loadInput(nextLease)).toMatchObject({
+        sessionId: next,
+        workspaceKey: sid,
+        workspaceGit: git,
+        harnessState: null,
+        history: { total: 0 },
+      });
+      await store.finish(nextLease, "INTERRUPTED");
+      expect((await post(switchUrl, back)).json().id).toBe(sid);
+      expect((await post(switchUrl, swap)).json().code).toBe("STALE_VERSION");
+      await post(`${path}/archive`);
       await storage.close();
       expect((await app.inject(files)).statusCode).toBe(503);
       expect((await app.inject(path)).json().status).toBe("archived");

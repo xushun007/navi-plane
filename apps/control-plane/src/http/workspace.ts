@@ -73,7 +73,10 @@ export function registerWorkspace(app: FastifyInstance) {
     if (!state) return reply.code(404).send();
     if (state.workspace?.workRoot === "volume") {
       reply.header("Cache-Control", "private, no-store");
-      const result = await readVolume(req.principal, state.ref.sessionId);
+      const result = await readVolume(
+        req.principal,
+        state.workspace?.sessionId ?? state.ref.sessionId,
+      );
       if (typeof result !== "string" && !Buffer.isBuffer(result))
         return {
           ...result,
@@ -83,7 +86,7 @@ export function registerWorkspace(app: FastifyInstance) {
       if (result === "overflow") return reply.code(413).send();
       const saved =
         (result === "offline" || result === "unavailable") && state.ref.workCheckpoint
-          ? await access({ ...state.ref, action: "list" })
+          ? await access({ ...state.storage, action: "list" })
           : undefined;
       if (saved !== undefined && (typeof saved === "number" || saved.action !== "list"))
         return reply.code(503).send();
@@ -95,7 +98,7 @@ export function registerWorkspace(app: FastifyInstance) {
         volumeState: saved ? "snapshot" : result === "offline" ? "offline" : "unavailable",
       };
     }
-    const result = await access({ ...state.ref, action: "list" });
+    const result = await access({ ...state.storage, action: "list" });
     if (typeof result === "number") return reply.code(result).send();
     if (result.action !== "list") return reply.code(503).send();
     return {
@@ -129,6 +132,8 @@ export function registerWorkspace(app: FastifyInstance) {
     if (!state) return reply.code(404).send();
     if (state.workspace?.workRoot === "volume")
       return reply.code(409).send({ code: "VOLUME_DIRECT" });
+    if (state.workspace && state.workspace.sessionId !== id)
+      return reply.code(409).send({ code: "WORKSPACE_INACTIVE" });
     if (state.workspace?.status === "archived")
       return reply.code(409).send({ code: "WORKSPACE_ARCHIVED" });
     if (state.running) return reply.code(409).send({ code: "SESSION_BUSY" });
@@ -164,6 +169,8 @@ export function registerWorkspace(app: FastifyInstance) {
     const state = await getWorkspace(req.principal, id);
     if (!state) return reply.code(404).send();
     const direct = state.workspace?.workRoot === "volume";
+    if (state.workspace && state.workspace.sessionId !== id)
+      return reply.code(409).send({ code: "WORKSPACE_INACTIVE" });
     if (state.workspace?.status === "archived")
       return reply.code(409).send({ code: "WORKSPACE_ARCHIVED" });
     if (state.running) return reply.code(409).send({ code: "SESSION_BUSY" });
@@ -193,7 +200,7 @@ export function registerWorkspace(app: FastifyInstance) {
       return reply.code(503).send({ code: "IMPORT_UNCONFIRMED" });
     }
     const result = await access({
-      ...state.ref,
+      ...state.storage,
       action: "import",
       file,
       cloud: !!state.workspace,
@@ -215,14 +222,18 @@ export function registerWorkspace(app: FastifyInstance) {
       state.workspace?.workRoot === "volume" &&
       (!state.ref.workCheckpoint || workspaceVersion(state.ref) !== file.version)
     ) {
-      const result = await readVolume(req.principal, state.ref.sessionId, file);
+      const result = await readVolume(
+        req.principal,
+        state.workspace?.sessionId ?? state.ref.sessionId,
+        file,
+      );
       if (typeof result === "string") return reply.code(volumeStatus[result]).send();
       if (!Buffer.isBuffer(result)) return reply.code(503).send();
       return sendDownload(reply, file.path.slice(file.path.lastIndexOf("/") + 1), result);
     }
     if (workspaceVersion(state.ref) !== file.version)
       return reply.code(409).send({ code: "STALE_VERSION" });
-    const result = await access({ ...state.ref, path: file.path, action: "read" });
+    const result = await access({ ...state.storage, path: file.path, action: "read" });
     if (typeof result === "number") return reply.code(result).send();
     if (result.action !== "read") return reply.code(503).send();
     return sendDownload(
