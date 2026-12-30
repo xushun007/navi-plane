@@ -110,7 +110,7 @@ export async function dispatch(
       await defer();
       return;
     }
-    const reservation = await tokenReservation(tx, lease);
+    const reservation = await tokenReservation(tx, lease, actor);
     if (!reservation) return;
     const rows = await tx.execute(
       sql`UPDATE runs SET ${reservation} dispatched=true,probing=false,"runtimeId"=${selected.runtimeId},sequence=sequence+1 WHERE ${writable(lease)} AND NOT dispatched RETURNING id`,

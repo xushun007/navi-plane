@@ -16,6 +16,8 @@ NAVI_TEST_DATABASE_URL=postgres://navi@127.0.0.1:55437/navi_test pnpm test:relia
 | 诊断信息越权 | 账号之间隔离会话、事件和看板数据，只展示已核实的执行记录 | [身份](../tests/integration/identity.test.ts)、[看板](../tests/integration/dashboard.test.ts)、[诊断](../tests/integration/incident-diagnostics.test.ts) |
 | 长会话遗漏首轮内容 | Claude SDK 连续 21 轮，验证本机 Messages 请求中的首轮标记，最后一轮写回文件 | [本机验收](../tests/provider/offline-probe.test.ts) |
 | 工具执行后模型连接断开 | 分开统计 SDK 上游重试和工具实际调用次数，已批准的工具只执行一次 | [直连断流](../tests/gateway/sdk.test.ts) |
+| 排队期间停用账号或账号文件无效 | 等待派发锁结束后复核，拒绝时无执行请求且不占用 Token。已授权的请求可以完成 | [撤权](../tests/integration/execution-authorization.test.ts) |
+| 多个控制面争用同一份额度 | 按账号和租户限制预留。明确拒绝启动时释放，取消和用量异常保留待核对记录 | [配额](../tests/integration/token-quota.test.ts)、[升级](../tests/integration/schema-migrations.test.ts) |
 | Agent 进程中途退出、节点排空 | 保留已落库正文，区分完成与中断，拒绝新派发 | [T07](../tests/integration/acceptance.test.ts)、[排空](../tests/integration/drain.test.ts) |
 | 控制面重启、并发领取 | 两个控制面竞争时，未派发的队列任务成功执行一次，已授权且结果不明的执行进入中断 | [T09](../tests/integration/acceptance.test.ts)、[租约](../apps/control-plane/src/infrastructure/postgres/leases.test.ts) |
 | 工具成功、正文完整，但最终确认帧被截断 | 本地代理先核实执行器发出了完成帧，再截断该帧。控制面保留工具结果和正文，状态为 INTERRUPTED。重启后用同一幂等键重试只返回原记录 | [截断测试](../tests/integration/acceptance.test.ts) |

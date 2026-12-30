@@ -46,6 +46,9 @@ it.skipIf(!database)(
     vi.stubEnv("AGENT_URLS", `http://127.0.0.1:${addr.port}`);
     vi.stubEnv("NAVI_USERS", "");
     vi.stubEnv("NAVI_USERS_FILE", file);
+    vi.stubEnv("RUN_OWNER_DAILY_TOKENS", "10");
+    vi.stubEnv("RUN_TENANT_DAILY_TOKENS", "10");
+    vi.stubEnv("RUN_TOKEN_RESERVATION", "10");
     vi.stubEnv("LOG_LEVEL", "silent");
     const sql = postgres(database);
     const { app } = await import("../../apps/control-plane/src/http/app.ts");
@@ -63,7 +66,7 @@ it.skipIf(!database)(
     }
     async function read(id: string) {
       const [row] =
-        await sql`SELECT status, dispatched, "runtimeId", failure, finished IS NOT NULL AS terminal FROM runs WHERE id=${id}`;
+        await sql`SELECT status, token_reservation, dispatched, "runtimeId", failure, finished IS NOT NULL AS terminal FROM runs WHERE id=${id}`;
       return row;
     }
     try {
@@ -89,6 +92,7 @@ it.skipIf(!database)(
         status: "FAILED",
         failure: "authorization_revoked",
         dispatched: false,
+        token_reservation: null,
         runtimeId: null,
         terminal: true,
       });
@@ -100,6 +104,7 @@ it.skipIf(!database)(
         status: "FAILED",
         failure: "identity_unavailable",
         dispatched: false,
+        token_reservation: null,
         terminal: true,
       });
       expect(received).toEqual([]);
@@ -112,6 +117,7 @@ it.skipIf(!database)(
       expect(await read(active.id)).toMatchObject({
         status: "SUCCEEDED",
         dispatched: true,
+        token_reservation: 10,
         runtimeId: node.runtimeId,
         terminal: true,
       });
