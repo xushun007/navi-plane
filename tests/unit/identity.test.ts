@@ -1,5 +1,7 @@
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { installIdentity } from "../../apps/control-plane/src/http/identity.ts";
 import { createLocalIdentity } from "../../apps/control-plane/src/identity/local.ts";
@@ -194,30 +196,41 @@ it("accepts a replacement provider, exposes only the principal and fails closed"
   }
 });
 
-it("rotates credentials and withdraws grants without retaining the last readable file", async () => {
-  vi.stubEnv("NAVI_USERS_FILE", "/private/accounts.json");
+it("reuses parsed accounts until rotation and fails closed on damage or removal", async ({
+  onTestFinished,
+}) => {
+  const dir = mkdtempSync(join(tmpdir(), "identity-"));
+  onTestFinished(() => rmSync(dir, { recursive: true }));
+  const file = join(dir, "users.json");
+  vi.stubEnv("NAVI_USERS_FILE", file);
   expect(server).toThrow("Invalid NAVI_USERS_FILE configuration");
   vi.stubEnv("NAVI_USERS", "");
-  vi.mocked(readFileSync).mockReturnValue(JSON.stringify([{ ...alice, manageRuntimes: true }]));
+  const fs = await vi.importActual<typeof import("node:fs")>("node:fs");
+  vi.mocked(readFileSync).mockImplementation(fs.readFileSync);
+  const first = { ...alice, manageRuntimes: true };
+  writeFileSync(file, JSON.stringify([first]));
   const provider = createLocalIdentity();
+  for (let i = 0; i < 100; i++) expect(provider.isEnabled(alice)).toBe(true);
   expect(provider.canManageRuntimes?.(alice)).toBe(true);
-  const replacement = { ...alice, password: bob.password };
-  vi.mocked(readFileSync).mockReturnValue(JSON.stringify([replacement]));
+  expect(readFileSync).toHaveBeenCalledTimes(1);
+  const replacement = { ...first, password: bob.password };
+  writeFileSync(`${file}.new`, JSON.stringify([replacement]));
+  renameSync(`${file}.new`, file);
   expect(await provider.authenticate(basic())).toBeUndefined();
   expect(await provider.authenticate(basic(replacement))).toEqual({
     tenantId: "team",
     ownerId: "A",
   });
-  expect(provider.canManageRuntimes?.(alice)).toBe(false);
-  vi.mocked(readFileSync).mockReturnValue(
-    JSON.stringify([{ ...alice, disabled: true, manageRuntimes: true }]),
-  );
+  expect(readFileSync).toHaveBeenCalledTimes(2);
+  writeFileSync(file, JSON.stringify([{ ...first, disabled: true }]));
   expect(provider.isEnabled(alice)).toBe(false);
   expect(provider.canManageRuntimes?.(alice)).toBe(false);
   expect(await provider.authenticate(basic())).toBeUndefined();
-  vi.mocked(readFileSync).mockImplementation(() => {
-    throw Error(alice.password);
-  });
+  writeFileSync(file, alice.password);
   expect(() => provider.isEnabled(alice)).toThrow(/^Invalid NAVI_USERS configuration$/);
   expect(server).toThrow(/^Invalid NAVI_USERS configuration$/);
+  writeFileSync(file, users);
+  expect(provider.isEnabled(alice)).toBe(true);
+  rmSync(file);
+  expect(() => provider.isEnabled(alice)).toThrow(/^Invalid NAVI_USERS configuration$/);
 });

@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { parseEnv } from "node:util";
 import type { Identity as Principal } from "@navi/protocol/public";
@@ -66,6 +66,35 @@ function loadAccounts(read: () => string) {
   return { entries, enabled, operators };
 }
 
+// Reopen on every check so permission changes and atomic rotations are visible.
+// Inspect and read the same descriptor, never cache a failed or torn read.
+function fileAccounts(path: string) {
+  let cached: { version: string; accounts: ReturnType<typeof loadAccounts> } | undefined;
+  function version(fd: number) {
+    const stat = fstatSync(fd, { bigint: true });
+    if (!stat.isFile()) throw Error();
+    return [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(":");
+  }
+  return () => {
+    try {
+      const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
+      try {
+        const before = version(fd);
+        if (cached?.version === before) return cached.accounts;
+        const accounts = loadAccounts(() => readFileSync(fd, "utf8"));
+        if (before !== version(fd)) throw Error();
+        cached = { version: before, accounts };
+        return accounts;
+      } finally {
+        closeSync(fd);
+      }
+    } catch {
+      cached = undefined;
+      throw Error("Invalid NAVI_USERS configuration");
+    }
+  };
+}
+
 export function createLocalIdentity(): IdentityProvider {
   if (process.env.NODE_ENV === "production" && !process.env.NAVI_USERS_FILE)
     throw Error("Set NAVI_USERS_FILE for production");
@@ -74,7 +103,7 @@ export function createLocalIdentity(): IdentityProvider {
   // Static deployments keep the startup snapshot. A local file must always be
   // readable and valid. Never reuse stale credentials or downgrade to local.
   const snapshot = raw ? loadAccounts(() => raw) : null;
-  const current = file ? () => loadAccounts(() => readFileSync(file, "utf8")) : () => snapshot;
+  const current = file ? fileAccounts(file) : () => snapshot;
   return {
     challenge: current() ? 'Basic realm="NaviPlane", charset="UTF-8"' : undefined,
     async authenticate(authorization) {
