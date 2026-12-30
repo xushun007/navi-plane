@@ -70,3 +70,5 @@ Compose 可在根目录 `.env` 中设置，等待在途任务结束后运行 `do
 仅在批准付费并确认目标地址后，在同一 shell 安全注入专用的 `MODEL_API_KEY`、`MODEL_NAME` 和 HTTPS `MODEL_BASE_URL`，运行 `NAVI_LIVE_PROVIDER=1 pnpm test:provider`。默认跳过。测试使用 Claude SDK，发出两轮合成提示，包含随机标记、工具定义和工具结果，可能产生多次计费请求。使用独立临时会话，不加载业务历史，不启用 Bash。测试结束清理本地临时目录，远端数据保留由供应商控制。
 
 通过条件为首轮收到多个正文片段，下一轮通过 SDK 续接并调用 save_file 写出上一轮的随机标记。验收只记录日期、提交、模型名和通过情况。禁止上传凭证、完整对话或原始日志。失败后先核实费用与执行状态，禁止自动重试。
+
+同样需要预先批准费用。运行 `NAVI_LIVE_PROVIDER=1 NAVI_LIVE_TURNS=21 pnpm test:provider` 可验证 [21 轮 SDK 续接](../tests/fixtures/provider-turns.ts)。默认仍为两轮。长模式在首尾之间插入 19 次独立提问，逐轮核对回复编号和 SDK 恢复标记。最后一轮只要求保存首轮代码，不再次提供代码。21 轮可能发出超过 21 个计费请求。该验收覆盖原生 SDK 历史，工作区迁移和上下文降级另验。
