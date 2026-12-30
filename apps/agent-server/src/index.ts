@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isAbsolute } from "node:path";
 import { Readable } from "node:stream";
 import websocket from "@fastify/websocket";
 import {
@@ -41,6 +42,15 @@ import { importVolumeFile } from "./sandbox/volume-import.ts";
 import { workspaceHandler } from "./workspace/api.ts";
 import { probeWorkspace } from "./workspace/workspace.ts";
 
+if (process.env.NODE_ENV === "production") {
+  if (!/^[!-~]{16,}$/.test(process.env.AGENT_TOKEN ?? ""))
+    throw Error("Set a strong AGENT_TOKEN for production");
+  if (process.env.HOST && process.env.HOST !== "127.0.0.1")
+    throw Error("Production Agent must bind to loopback");
+  if (!isAbsolute(process.env.NAVI_DATA_DIR ?? "")) throw Error("Set an absolute NAVI_DATA_DIR");
+  const { target, agents } = loadRegistry().capabilities;
+  if (!target && !agents.length) throw Error("Configure a production model or agent");
+}
 // Validate the experimental isolation contract before advertising the adapter.
 if (loadRegistry().capabilities.agents.some((a) => a.harness === codexHarness)) await checkCodex();
 const runtimeId = randomUUID();

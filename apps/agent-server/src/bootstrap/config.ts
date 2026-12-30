@@ -73,6 +73,7 @@ export function parseProvider(env: NodeJS.ProcessEnv): Provider | null {
 
 // Never combine an endpoint override with credentials from another source.
 function environment(): NodeJS.ProcessEnv {
+  if (process.env.NODE_ENV === "production") return process.env;
   if (
     ["MODEL_NAME", "MODEL_API_KEY", "MODEL_BASE_URL"].some(
       (name) => process.env[name] !== undefined,

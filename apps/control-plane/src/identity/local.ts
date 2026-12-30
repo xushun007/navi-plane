@@ -67,6 +67,8 @@ function loadAccounts(read: () => string) {
 }
 
 export function createLocalIdentity(): IdentityProvider {
+  if (process.env.NODE_ENV === "production" && !process.env.NAVI_USERS_FILE)
+    throw Error("Set NAVI_USERS_FILE for production");
   const { NAVI_USERS: raw, NAVI_USERS_FILE: file } = readUsers();
   if (file && (raw || !isAbsolute(file))) throw new Error("Invalid NAVI_USERS_FILE configuration");
   // Static deployments keep the startup snapshot. A local file must always be

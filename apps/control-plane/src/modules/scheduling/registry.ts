@@ -19,6 +19,12 @@ export function addresses(value: string) {
       url.hash
     )
       throw new Error("Invalid agent origin");
+    if (
+      process.env.NODE_ENV === "production" &&
+      url.protocol === "http:" &&
+      url.hostname !== "127.0.0.1"
+    )
+      throw Error("Use HTTPS for remote agents");
     return url.origin;
   });
   if (new Set(list).size !== list.length) throw new Error("Duplicate agent origin");

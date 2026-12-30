@@ -1,3 +1,6 @@
+// Validate production settings before importing the database and running migrations.
+import "./identity/index.ts";
+import "./http/production.ts";
 import { z } from "zod";
 import { app } from "./http/app.ts";
 import { identityProvider } from "./identity/index.ts";

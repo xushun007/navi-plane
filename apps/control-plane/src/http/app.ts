@@ -48,6 +48,7 @@ import { registerEvents } from "./events.ts";
 import { registerHttpEvents } from "./http-events.ts";
 import { installIdentity } from "./identity.ts";
 import { registerPreview } from "./preview.ts";
+import { entry } from "./production.ts";
 import { registerProjects } from "./project-catalog.ts";
 import { registerSandbox } from "./sandbox.ts";
 import { registerServices } from "./services.ts";
@@ -56,6 +57,7 @@ import { registerTerminal } from "./terminal.ts";
 import { registerWorkspace } from "./workspace.ts";
 
 export const app = Fastify({
+  ...(entry && { https: entry.https }),
   bodyLimit,
   logController: new Fastify.LogController({ disableRequestLogging: true }),
   ...serviceLogger("control-plane"),
@@ -65,6 +67,7 @@ await app.register(websocket, {
   errorHandler: (_error, socket) => socket.terminate(),
 });
 installIdentity(app, identityProvider);
+entry?.register(app);
 const params = z.object({ id: z.uuid() });
 app.setErrorHandler((error, _req, reply) => {
   if (error instanceof Error && "statusCode" in error && error.statusCode === 413)
