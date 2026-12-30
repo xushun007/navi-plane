@@ -75,6 +75,7 @@ it.skipIf(!url)(
       expect(JSON.parse(stdout)).toMatchObject({
         mode: "dry-run",
         snapshotBytes: 10,
+        sdkBytes: 10,
         eligibleBytes: 2,
         deleted: 0,
         sessions: [{ id, eligible: [old] }],
@@ -131,6 +132,16 @@ it.skipIf(!url)(
         eligibleBytes: state.length,
         sessions: [{ eligible: [`work-checkpoints/${keys[1]}`] }],
       });
+      // Historical diff references must survive retirement of the session pointers.
+      await db`UPDATE runs SET work_base=${recent},work_start=${keys[1]},work_end=${keys[0]} WHERE id=${lease.id}`;
+      expect(await maintain(db, root, 1)).toMatchObject({
+        eligibleBytes: 0,
+        sessions: [{ reason: "retained" }],
+      });
+      await db`UPDATE runs SET work_start=${keys[0]},work_end=${keys[1]} WHERE id=${lease.id}`;
+      expect((await maintain(db, root, 1)).eligibleBytes).toBe(0);
+      expect((await maintain(db, root, 1, true)).deleted).toBe(0);
+      await db`UPDATE runs SET work_base=NULL,work_start=NULL,work_end=NULL WHERE id=${lease.id}`;
       const bad = join(drafts, randomUUID());
       await symlink(join(drafts, keys[0]), bad);
       expect(await apply()).toMatchObject({ deleted: 0, skipped: 1 });
