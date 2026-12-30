@@ -44,7 +44,8 @@ const suites = [
 
 // A renamed file may otherwise silently disappear from Vitest's filters.
 const sdk = "tests/gateway/sdk.test.ts";
-const load = process.argv[2] === "--load";
+const capacity = process.argv[2] === "--capacity";
+const load = capacity || process.argv[2] === "--load";
 const groups = load
   ? [["tests/load/scheduler.test.ts"]]
   : [[sdk, "-t", "direct-disconnect"], suites];
@@ -95,6 +96,7 @@ try {
             RUN_TOKEN_RESERVATION: "0",
             NAVI_USERS: "",
             NAVI_USERS_FILE: "",
+            ...(capacity && { NAVI_CAPACITY_TEST: "1" }),
             LOG_LEVEL: "silent",
           },
         },

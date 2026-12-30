@@ -77,7 +77,10 @@ export async function cluster(truncateCompletion = false) {
   });
   const proxyPort = await listen(proxy);
 
-  async function start(service: "agent-server" | "control-plane") {
+  async function start(
+    service: "agent-server" | "control-plane",
+    accounts?: { file: string; authorization: string },
+  ) {
     const reservation = createServer();
     const port = await listen(reservation);
     await new Promise<void>((resolve) => reservation.close(() => resolve()));
@@ -85,7 +88,7 @@ export async function cluster(truncateCompletion = false) {
     const child = spawn(process.execPath, ["--import", "tsx", `apps/${service}/src/index.ts`], {
       env: {
         NAVI_USERS: "",
-        NAVI_USERS_FILE: "",
+        NAVI_USERS_FILE: accounts?.file ?? "",
         NAVI_ARTIFACT_DIR: process.env.NAVI_ARTIFACT_DIR,
         NAVI_DATA_DIR: process.env.NAVI_DATA_DIR,
         RUN_OWNER_DAILY_TOKENS: "0",
@@ -120,7 +123,7 @@ export async function cluster(truncateCompletion = false) {
       .poll(
         async () => {
           const res = await fetch(base + endpoint, {
-            headers: { authorization: `Bearer ${token}` },
+            headers: { authorization: accounts?.authorization ?? `Bearer ${token}` },
             signal: AbortSignal.timeout(1500),
           }).catch(() => null);
           if (!res?.ok) return false;
@@ -144,10 +147,19 @@ export async function cluster(truncateCompletion = false) {
   };
 }
 
-export async function submit(base: string, text: string, key = crypto.randomUUID()) {
+export async function submit(
+  base: string,
+  text: string,
+  key = crypto.randomUUID(),
+  authorization?: string,
+) {
   const response = await fetch(`${base}/v1/runs`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", "Idempotency-Key": key },
+    headers: {
+      "Content-Type": "application/json",
+      "Idempotency-Key": key,
+      ...(authorization && { authorization }),
+    },
     body: JSON.stringify({ text }),
   });
   expect(response.status).toBe(200);
