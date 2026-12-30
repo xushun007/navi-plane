@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 import { db } from "./database.ts";
 import { visible } from "./guards.ts";
 import { probing, resources } from "./queue.ts";
+import { sandboxSnapshot } from "./sandbox.ts";
 
 // One snapshot for live slots, durations and the chart. Only aggregate completed
 // Runs in the window. Never project prompts, tool output or raw failure strings.
@@ -40,6 +41,7 @@ export async function dashboardMetrics(actor: Identity, hours: DashboardHours) {
    WHERE ${visible(actor)} AND r.status='RUNNING' ORDER BY started,r.id LIMIT 10
  )
  SELECT stamp AS at,to_jsonb(q) AS resources,
+   (${sandboxSnapshot(actor)}) AS sandboxes,
    (SELECT jsonb_agg(h ORDER BY bucket) FROM histogram h) AS buckets,
    (SELECT round(percentile_cont(0.95) WITHIN GROUP (ORDER BY greatest(0,finished-started)))
       FROM completed WHERE status='SUCCEEDED') AS "p95Ms",

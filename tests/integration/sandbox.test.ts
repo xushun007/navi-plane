@@ -210,6 +210,18 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         payload: action ? { action, id } : undefined,
       });
     }
+    async function inventory(i = 0) {
+      const user = users[i];
+      const res = await app.inject({
+        url: "/v1/dashboard",
+        headers: {
+          authorization: `Basic ${Buffer.from(`${user.username}:${user.password}`).toString("base64")}`,
+        },
+      });
+      expect(res.statusCode).toBe(200);
+      expect(res.body).not.toContain(sandboxScope);
+      return res.json().sandboxes;
+    }
     const submit = () => store.submit(users[0], session.id, "test", randomUUID());
     async function start() {
       const result = await submit();
@@ -235,6 +247,23 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       await execute(lease, app.log);
       expect(await recordSandbox(lease, { ...info, id: "other" })).toBe(false);
       expect(ids).toEqual([undefined]);
+      expect(await inventory()).toMatchObject({
+        running: 1,
+        paused: 0,
+        total: 1,
+        uncertain: 0,
+        items: [
+          {
+            id: info.id,
+            sessionId: session.id,
+            scoped: true,
+            dueAt: expect.any(Number),
+            busy: false,
+          },
+        ],
+      });
+      expect(await inventory(1)).toMatchObject({ total: 0, items: [] });
+      expect(await inventory(2)).toMatchObject({ total: 0, items: [] });
       for (const i of [1, 2]) {
         expect((await call(undefined, i)).statusCode).toBe(404);
         expect((await call("destroy", i)).statusCode).toBe(404);
@@ -243,6 +272,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       expect(actions).toEqual([]);
       // An unscoped legacy row needs an exact match before it can be upgraded.
       await sql`UPDATE sessions SET sandbox=sandbox-'sandboxScope' WHERE id=${session.id}`;
+      expect(await inventory()).toMatchObject({ uncertain: 1, items: [{ scoped: false }] });
       state = "released";
       expect((await call()).json().state).toBe("unknown");
       expect((await readSandbox(users[0], session.id))?.saved?.state).toBe("running");
@@ -269,11 +299,15 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       ).toBeUndefined();
       const pause = call("pause").then((r) => r);
       await vi.waitFor(() => expect(actions.at(-1)).toBe("pause"));
+      expect(await inventory()).toMatchObject({
+        items: [{ busy: true, pending: "pause", uncertain: false }],
+      });
       expect(await submit()).toBe("SESSION_BUSY");
       expect((await call("destroy")).statusCode).toBe(409);
       unblock();
       const paused = (await pause).json();
       expect(paused).toMatchObject({ state: "paused", lastUsedAt: initial.lastUsedAt });
+      expect(await inventory()).toMatchObject({ paused: 1, running: 0 });
       expect(await confirmSandbox(session.id, snapshot.saved, info, false)).toBeUndefined();
       expect((await call()).json().activeMs).toBe(paused.activeMs);
       expect((await call("pause")).statusCode).toBe(409);
@@ -322,6 +356,10 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         wrongState = action === "resume";
         offline = action === "pause";
         expect((await call(action)).statusCode).toBe(503);
+        expect(await inventory()).toMatchObject({
+          uncertain: 1,
+          items: [{ busy: false, pending: action }],
+        });
         expect(actions.slice(count)).toEqual([action]);
         expect((await call()).json()).toMatchObject({ state: "unknown", unconfirmed: true });
         offline = false;
@@ -394,6 +432,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       expect(actions.slice(priorActions).filter((a) => a === "destroy")).toHaveLength(1);
       expect((await call()).json().state).toBe("released");
       expect(await reserveSandbox(session.id)).toBe(404);
+      expect(await inventory()).toMatchObject({ total: 0, items: [] });
       retired = false;
       const last = await start();
       expect((await store.loadInput(last))?.sandboxId).toBeUndefined();
@@ -435,6 +474,11 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
           data: { id: writer.id },
         });
         expect(await submit()).toBe("SANDBOX_UNCONFIRMED");
+        expect(await inventory()).toMatchObject({
+          items: expect.arrayContaining([
+            expect.objectContaining({ writer: true, uncertain: true }),
+          ]),
+        });
         expect((await call()).json()).toMatchObject({ unconfirmed: true });
         expect((await call("pause")).statusCode).toBe(200);
         expect((await call("resume")).statusCode).toBe(409);
@@ -495,6 +539,11 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       expect(await store.authorizeMount(writer, runtimeId, sandboxScope)).toBe(true);
       expect(await store.authorizeMount(writer, runtimeId, sandboxScope)).toBe(false);
       await store.cancelRun(users[0], writer.id);
+      const afterLostMount = await inventory();
+      expect(afterLostMount.items).toContainEqual(
+        expect.objectContaining({ sessionId: mounted.id, id: null, writer: true, uncertain: true }),
+      );
+      expect(JSON.stringify(afterLostMount)).not.toContain(writer.id);
       expect(await store.submit(users[0], mounted.id, "next", randomUUID())).toBe(
         "SANDBOX_UNCONFIRMED",
       );

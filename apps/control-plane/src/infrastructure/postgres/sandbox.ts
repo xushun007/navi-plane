@@ -11,6 +11,35 @@ const clock = sql`floor(extract(epoch FROM clock_timestamp())*1000)::float8`;
 const idle = sql`NOT EXISTS(SELECT FROM runs WHERE "sessionId"=s.id AND status='RUNNING')`;
 const free = sql`(s.sandbox_until IS NULL OR s.sandbox_until<=clock_timestamp())`;
 
+// The dashboard reads saved observations only. No credentials, operation tokens
+// or writer IDs leave this projection. A missing binding may still have a writer.
+export function sandboxSnapshot(actor: Principal) {
+  return sql`WITH owned_guests AS (
+    SELECT s.id AS "sessionId", s.sandbox->>'id' AS id, s.sandbox->>'state' AS state,
+      s.sandbox->'lastUsedAt' AS "lastUsedAt", s.sandbox->'observedAt' AS "observedAt",
+      s.sandbox->'retentionSeconds' AS "retentionSeconds",
+      floor(extract(epoch FROM s.sandbox_due)*1000)::float8 AS "dueAt",
+      NOT (${idle} AND ${free}) AS busy,
+      s.sandbox_writer IS NOT NULL AS writer,
+      s.sandbox#>>'{pending,action}' AS pending,
+      s.sandbox->>'sandboxScope' IS NOT NULL AS scoped
+    FROM sessions s WHERE ${visible(actor)} AND s.target->'cloud' IS NOT NULL
+      AND (s.sandbox IS NOT NULL OR s.sandbox_writer IS NOT NULL)
+  ), candidates AS (
+    SELECT *, (NOT busy AND (writer OR pending IS NOT NULL OR NOT scoped)) AS uncertain
+    FROM owned_guests WHERE state IN ('running','paused') OR writer OR pending IS NOT NULL
+  ), top AS (
+    SELECT * FROM candidates ORDER BY uncertain DESC,"dueAt","sessionId" LIMIT 20
+  )
+  SELECT jsonb_build_object(
+    'running', count(*) FILTER (WHERE state='running'),
+    'paused', count(*) FILTER (WHERE state='paused'),
+    'uncertain', count(*) FILTER (WHERE uncertain),
+    'total',count(*),
+    'items',coalesce((SELECT jsonb_agg(t ORDER BY uncertain DESC,"dueAt","sessionId") FROM top t),'[]')
+  ) FROM candidates`;
+}
+
 function persist(current: Binding) {
   const ttl =
     current.state === "running"
