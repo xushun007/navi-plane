@@ -5,6 +5,7 @@ import {
   executionPage,
   identity,
   mcpResult,
+  projectRecord,
   type Run,
   registryPage,
   run,
@@ -110,6 +111,19 @@ export const api = {
     executionPage.parse(await request(`executions?${query}`, { signal, cache: "no-store" })),
   execution: async (id: string, signal: AbortSignal) =>
     run.parse(await request(`runs/${id}`, { signal, cache: "no-store" })),
+  projects: async () =>
+    projectRecord
+      .array()
+      .parse(await request("projects", { cache: "no-store", signal: AbortSignal.timeout(10000) })),
+  saveProject: async (body: string, key: string, id?: string) =>
+    projectRecord.parse(
+      await request(id ? `projects/${id}` : "projects", {
+        method: id ? "PUT" : "POST",
+        headers: { "Content-Type": "application/json", "Idempotency-Key": key },
+        body,
+        signal: AbortSignal.timeout(10000),
+      }),
+    ),
   me: async () => identity.parse(await request("me")),
   list: async () => session.array().parse(await request("sessions")),
   capabilities: async () => capabilities.parse(await request("capabilities")),
@@ -130,11 +144,12 @@ export const api = {
     key: string,
     continueFrom?: string,
     artifact?: ArtifactRef,
+    projectId?: string,
   ) => {
     if (!id && !ref) throw new Error("请先选择可用的 Agent");
     const path = id ? `sessions/${id}/runs` : "runs";
     const body = JSON.stringify(
-      id ? { text, files, continueFrom, artifact } : { ref, text, files },
+      id ? { text, files, continueFrom, artifact } : { ref, text, files, projectId },
     );
     const post = () =>
       request(path, {

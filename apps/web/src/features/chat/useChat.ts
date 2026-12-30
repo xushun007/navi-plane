@@ -34,6 +34,7 @@ export function useChat(
   available: boolean,
   onSent: (id: string) => void,
   draft: ArtifactDraft,
+  projectId?: string,
 ) {
   const [runs, setRuns] = useState<Run[]>([]);
   const sending = useRef(false);
@@ -145,8 +146,25 @@ export function useChat(
         selected.map((item) => (item instanceof File ? encode(item) : { fileId: item.fileId })),
       );
       const message = text.trim() || "请分析附件";
-      key = await submissionKey(pendingId, choice, message, payload, continueFrom, artifact);
-      const item = await api.send(id, choice, message, payload, key, continueFrom, artifact);
+      key = await submissionKey(
+        pendingId,
+        choice,
+        message,
+        payload,
+        continueFrom,
+        artifact,
+        projectId,
+      );
+      const item = await api.send(
+        id,
+        choice,
+        message,
+        payload,
+        key,
+        continueFrom,
+        artifact,
+        projectId,
+      );
       acknowledge(pendingId, key);
       if (artifact) draft.clear();
       setRuns((prev) => (prev.some((r) => r.id === item.id) ? prev : [...prev, item]));

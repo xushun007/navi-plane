@@ -23,6 +23,7 @@ export async function submissionKey(
   files: SessionInput[],
   continueFrom?: string,
   artifact?: ArtifactRef,
+  projectId?: string,
 ) {
   const bytes = new TextEncoder().encode(
     JSON.stringify([
@@ -30,6 +31,7 @@ export async function submissionKey(
       ref,
       text,
       files,
+      ...(projectId ? [{ projectId }] : []),
       ...(continueFrom ? [continueFrom] : []),
       ...(artifact ? [artifact.fileId, artifact.baseId] : []),
       ...(artifact?.projectVersion ? [artifact.projectVersion] : []),

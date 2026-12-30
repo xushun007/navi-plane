@@ -13,6 +13,7 @@ import { Hero } from "../../shared/ui/Plane";
 import { ArtifactInput, useArtifactDraft } from "../artifacts/ArtifactDraft";
 import { useArtifactPanel } from "../artifacts/ArtifactWorkspace";
 import { FilePicker, PendingFiles } from "../attachments/Files";
+import { ProjectPicker } from "../project-context/ProjectPicker";
 import { ContextDetails } from "../runs/ContextReport";
 import { runActivity } from "../runs/runActivity";
 import { AgentCapabilities } from "./AgentCapabilities";
@@ -57,6 +58,7 @@ interface Props {
   pinned?: Capabilities["personalSkills"];
   id: string;
   pendingId: string;
+  boundProjectId?: string;
   details: boolean;
   onSent: (id: string) => void;
 }
@@ -64,6 +66,7 @@ export function Chat({
   delivery,
   id,
   pendingId,
+  boundProjectId,
   details,
   onSent,
   target,
@@ -71,6 +74,7 @@ export function Chat({
   pinned,
 }: Props) {
   const options = useMemo(() => targets(configured), [configured]);
+  const [projectId, setProjectId] = useState<string>();
   const [choice, choose] = useState<string>();
   const defaults = options.filter((t) => !role(t));
   const initial = preferred(defaults.length ? defaults : options);
@@ -115,6 +119,7 @@ export function Chat({
     available && !draft.blocked,
     onSent,
     draft,
+    projectId,
   );
   const { sync, syncBash } = useArtifactPanel();
   const cloud = !!selected?.cloud;
@@ -329,6 +334,11 @@ export function Chat({
                     disabled={pending}
                     choose={choose}
                   />
+                )}
+                {id ? (
+                  <ProjectPicker id={boundProjectId} />
+                ) : (
+                  <ProjectPicker id={projectId} onChange={setProjectId} disabled={pending} />
                 )}
                 {steering.active && (
                   <SteerButton
