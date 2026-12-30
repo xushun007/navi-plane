@@ -772,3 +772,37 @@ export const taskDetail = taskSummary.extend({
   ),
 });
 export type TaskDetail = z.infer<typeof taskDetail>;
+
+export const dashboardHours = z.enum(["1", "24", "168"]);
+export type DashboardHours = z.infer<typeof dashboardHours>;
+const observedRun = run.pick({ id: true, sessionId: true, started: true });
+export const dashboard = z.object({
+  actor: identity,
+  at: count,
+  hours: dashboardHours,
+  resources: executionPage.shape.resources.unwrap(),
+  nodes: z.array(
+    z.object({
+      slot: count,
+      healthy: z.boolean(),
+      runtimeId: z.uuid().nullable(),
+      active: count.nullable(),
+      capacity: count.nullable(),
+    }),
+  ),
+  buckets: z
+    .array(z.object({ succeeded: count, failed: count, interrupted: count, cancelled: count }))
+    .min(1),
+  p95Ms: count.nullable(),
+  tokens: count,
+  metered: count,
+  incidents: z.array(
+    observedRun.extend({
+      finished: z.number(),
+      status: z.enum(["FAILED", "INTERRUPTED"]),
+      reason: z.enum(["timeout", "runtime", "workspace", "model", "other"]),
+    }),
+  ),
+  live: z.array(observedRun.extend({ phase: z.enum(["active", "preparing", "queued"]) })),
+});
+export type Dashboard = z.infer<typeof dashboard>;

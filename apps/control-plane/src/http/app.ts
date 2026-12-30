@@ -3,6 +3,8 @@ import { serviceLogger } from "@navi/protocol/logging";
 import {
   approvalDecision,
   bodyLimit,
+  dashboard,
+  dashboardHours,
   executionScope,
   externalHarness,
   feedback,
@@ -21,6 +23,7 @@ import { agentCapabilities, headers, probe } from "../modules/scheduling/registr
 import {
   cancelRun,
   createSession,
+  dashboardMetrics,
   download,
   enqueueSteering,
   getApprovalReceipt,
@@ -85,15 +88,22 @@ app.get("/v1/executions", (req, reply) => {
 });
 registerTasks(app);
 registerCapabilities(app);
-app.get("/v1/runtimes", async () =>
+const runtimeSlots = async () =>
   (await probe()).map((node, index) => ({
     slot: index + 1,
     healthy: !!node,
     runtimeId: node?.runtimeId ?? null,
     active: node?.active ?? null,
     capacity: node?.capacity ?? null,
-  })),
-);
+  }));
+app.get("/v1/runtimes", runtimeSlots);
+app.get("/v1/dashboard", async (req, reply) => {
+  const { hours } = z.strictObject({ hours: dashboardHours.default("24") }).parse(req.query);
+  const [data, nodes] = await Promise.all([dashboardMetrics(req.principal, hours), runtimeSlots()]);
+  return reply
+    .header("Cache-Control", "private, no-store")
+    .send(dashboard.parse({ ...data, actor: req.principal, hours, nodes }));
+});
 app.post("/v1/sessions", async (req, reply) => {
   const { ref } = z.object({ ref: z.string().length(64).nullish() }).parse(req.body ?? {});
   if (!ref) return createSession(req.principal, null);

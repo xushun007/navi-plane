@@ -14,6 +14,7 @@ export {
   setSkillPreference,
 } from "./infrastructure/postgres/capabilities.ts";
 export { succeed } from "./infrastructure/postgres/completion.ts";
+export { dashboardMetrics } from "./infrastructure/postgres/dashboard.ts";
 export { closeStore } from "./infrastructure/postgres/database.ts";
 export {
   eventCursor,
