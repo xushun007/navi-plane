@@ -13,18 +13,19 @@ import { visible, visibleRun } from "./guards.ts";
 import { probing, resources } from "./queue.ts";
 
 export const listSessions = async (actor: Principal) =>
-  session
-    .array()
-    .parse(
-      await db.execute(
-        sql`SELECT id,title,target,project_id AS "projectId",personal_skills AS "personalSkills" FROM sessions s WHERE ${visible(actor)} ORDER BY updated DESC`,
-      ),
-    );
+  session.array().parse(
+    await db.execute(
+      sql`SELECT id,title,target,project_id AS "projectId",personal_skills AS "personalSkills",
+          (SELECT jsonb_build_object('id',r.id,'status',r.status) FROM runs r
+           WHERE r."sessionId"=s.id ORDER BY r.started DESC,r.id DESC LIMIT 1) AS latest
+        FROM sessions s WHERE ${visible(actor)} ORDER BY updated DESC`,
+    ),
+  );
 
 export async function history(actor: Principal, id: string) {
   const rows =
     await db.execute(sql`SELECT r.* FROM sessions s LEFT JOIN runs r ON s.id=r."sessionId"
-    WHERE s.id=${id} AND ${visible(actor)} ORDER BY r.started`);
+    WHERE s.id=${id} AND ${visible(actor)} ORDER BY r.started,r.id`);
   if (!rows.length) return null;
   return rows[0].id === null ? [] : run.array().parse(rows);
 }

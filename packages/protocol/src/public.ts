@@ -253,7 +253,9 @@ export const skillInstall = z.union([
 export const skillActivation = z.strictObject({ id: z.uuid(), previous: z.uuid().nullable() });
 export type SkillRecord = z.infer<typeof skillRecord>;
 export const personalSkills = z.array(skillRecord).max(16);
+const runStatus = z.enum(["RUNNING", "SUCCEEDED", "FAILED", "CANCELLED", "INTERRUPTED"]);
 export const session = z.object({
+  latest: z.object({ id: z.uuid(), status: runStatus }).nullish(),
   projectId: z
     .uuid()
     .nullish()
@@ -379,7 +381,7 @@ export const run = z.object({
     .extend({ text: z.string().default("") })
     .nullable()
     .default(null),
-  status: z.enum(["RUNNING", "SUCCEEDED", "FAILED", "CANCELLED", "INTERRUPTED"]),
+  status: runStatus,
   sequence: z.number().int(),
   started: z.number(),
   finished: z.number().nullable(),

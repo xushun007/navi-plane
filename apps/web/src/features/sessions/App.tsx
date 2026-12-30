@@ -3,7 +3,6 @@ import {
   Activity,
   FolderOpen,
   ListChecks,
-  MessageSquare,
   PanelLeft,
   Search,
   SquarePen,
@@ -22,6 +21,8 @@ import { ProjectProvider, useProjects } from "../project-context/ProjectPicker";
 import { LivePreview } from "../sandbox/LivePreview";
 import { SandboxButton } from "../sandbox/SandboxButton";
 import { TaskCenter } from "../tasks/TaskCenter";
+
+import { SessionIcon, useAttention } from "./attention";
 
 export function App() {
   const [actor, setActor] = useState<Identity | null>();
@@ -64,6 +65,7 @@ function Workspace({ actor }: { actor: Identity }) {
   const [delivery, focusDelivery] = useState<{ runId: string }>();
   const [active, setActive] = useState(activeSession);
   const [tasks, showTasks] = useState(false);
+  const { seen, onDisplayed, initialize } = useAttention(actor);
   const [sidebar, showSidebar] = useState(innerWidth > 760);
   useEffect(() => {
     const compact = matchMedia("(max-width: 760px)");
@@ -107,16 +109,22 @@ function Workspace({ actor }: { actor: Identity }) {
     const next = await api.capabilities().catch(() => ({ target: null }));
     if (request === revision.current) setConfigured(next);
   }, []);
+  const listing = useRef(0);
   const refresh = useCallback(() => {
+    const request = ++listing.current;
     void refreshCapabilities();
     api
       .list()
       .then((data) => {
+        if (request !== listing.current) return;
+        initialize(data);
         setSessions(data);
         setOnline(true);
       })
-      .catch(() => setOnline(false));
-  }, [refreshCapabilities]);
+      .catch(() => {
+        if (request === listing.current) setOnline(false);
+      });
+  }, [refreshCapabilities, initialize]);
   useEffect(() => {
     refresh();
     const timer = setInterval(refresh, 15000);
@@ -246,7 +254,7 @@ function Workspace({ actor }: { actor: Identity }) {
                   className={item.id === active ? "selected" : ""}
                   onClick={() => select(item.id)}
                 >
-                  <MessageSquare size={16} />
+                  <SessionIcon latest={item.latest} seen={seen?.[item.id]} online={online} />
                   <span>{item.title}</span>
                 </Button>
               ))}
@@ -317,6 +325,8 @@ function Workspace({ actor }: { actor: Identity }) {
           )}
         </header>
         <Chat
+          listedRun={current?.latest?.id}
+          onDisplayed={tasks || overlay || (sidebar && innerWidth <= 760) ? undefined : onDisplayed}
           delivery={delivery}
           key={active}
           pendingId={local ? active : JSON.stringify([actor.tenantId, actor.ownerId, active])}

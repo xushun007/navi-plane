@@ -108,12 +108,9 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         true,
       );
       for (const i of [1, 2]) {
-        expect(
-          session
-            .array()
-            .parse((await call(i, "/sessions")).json())
-            .map((s) => s.id),
-        ).toEqual([created[i].sessionId]);
+        const sessions = session.array().parse((await call(i, "/sessions")).json());
+        expect(sessions.map((s) => s.id)).toEqual([created[i].sessionId]);
+        expect(sessions[0].latest).toEqual({ id: created[i].id, status: "RUNNING" });
         expect((await call(i, `/submission?sessionId=${first.sessionId}`)).json()).toBeNull();
         expect((await call(i, `${path}/runs`, "POST", { text: "new" })).statusCode).toBe(404);
         expect((await call(i, `${task}/cancel`, "POST")).statusCode).toBe(404);
@@ -188,6 +185,11 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       } finally {
         await store.cancelRun(accounts[0], submitted.data.id);
       }
+      const latest = session
+        .array()
+        .parse((await call(0, "/sessions")).json())
+        .find((s) => s.id === bound.id)?.latest;
+      expect(latest).toEqual({ id: submitted.data.id, status: "CANCELLED" });
       const past = (await call(0, "/executions?scope=history")).json();
       expect(past.items).toMatchObject([
         { id: submitted.data.id, status: "CANCELLED" },
