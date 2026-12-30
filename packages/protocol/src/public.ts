@@ -248,8 +248,12 @@ export const contextReport = z.strictObject({
   truncatedAnswers: count,
   transcriptMissing: z.boolean(),
   lastInputTokens: count.optional(),
+  modelContextWindow: count.positive().optional(),
+  reasoningOutputTokens: count.optional(),
+  modelPhase: z.enum(["active", "compacting", "finalizing"]).optional(),
+  compacted: z.boolean().optional(),
   modelProgress: tokenCounts
-    .extend({ calls: count.positive(), limitHits: count })
+    .extend({ calls: count.positive().optional(), limitHits: count.optional() })
     .strict()
     .optional(),
   compaction: z

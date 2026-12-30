@@ -83,6 +83,23 @@ it("distinguishes skill loading, MCP calls, preparing arguments and lost connect
   expect(runActivity(current, false)).toBe("调用 MCP 工具 catalog.lookup");
   current.steps[0].phase = "preparing";
   expect(runActivity(current, false)).toBe("正在准备工具参数");
+  current.context = {
+    source: "new",
+    priorTurns: 0,
+    missingTurns: 0,
+    recoveredTurns: 0,
+    omittedTurns: 0,
+    truncatedAnswers: 0,
+    transcriptMissing: false,
+    modelPhase: "active",
+  };
+  expect(runActivity(current, false)).toBe("正在准备工具参数");
+  current.steps = [];
+  expect(runActivity(current, false)).toBe("模型处理中");
+  current.context.modelPhase = "compacting";
+  expect(runActivity(current, false)).toBe("正在压缩上下文");
+  current.context.modelPhase = "finalizing";
+  expect(runActivity(current, false)).toBe("正在完成本轮");
   expect(runActivity(current, true)).toBe("等待重新连接");
 });
 

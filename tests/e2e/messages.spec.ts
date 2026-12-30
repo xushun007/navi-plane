@@ -618,7 +618,11 @@ test("keeps long-session recovery limits visible after reload", async ({ page })
       truncatedAnswers: 15,
       transcriptMissing: false,
       lastInputTokens: 349,
+      modelContextWindow: 258400,
+      compacted: true,
+      reasoningOutputTokens: 27,
     },
+    usage: { input: 298, output: 51, read: 51, write: 0, cost: null },
   };
   await page.setViewportSize({ width: 360, height: 740 });
   await page.route("**/v1/**", (route) => {
@@ -633,6 +637,8 @@ test("keeps long-session recovery limits visible after reload", async ({ page })
   await page.goto(`/c/${sessionId}`);
   await expect(page.getByText(run.answer, { exact: true })).toBeVisible();
   await page.reload();
+  await page.getByRole("button", { name: "400 tokens" }).click();
+  await expect(page.locator(".usage")).toContainText("其中推理27");
   await page.locator('[aria-controls="execution-info"]').click();
   const context = page.getByRole("region", { name: "本轮上下文" });
   for (const label of [
@@ -642,6 +648,8 @@ test("keeps long-session recovery limits visible after reload", async ({ page })
     "未补入 2 条追加指令",
     "15 条历史回复未完整补入",
     "最近一次调用输入 349 tokens",
+    "模型上下文窗口 258,400 tokens",
+    "本轮已压缩上下文",
   ]) {
     await expect(context.getByText(label)).toBeVisible();
   }
@@ -678,4 +686,53 @@ test("shows distinct model rejection reasons after refresh", async ({ page }) =>
   for (const label of ["拒绝访问", "报告计费问题", "已限流", "暂时不可用", "未接受请求"])
     await expect(page.getByText(new RegExp(`模型服务${label}`))).toBeVisible();
   await expect(page.getByRole("textbox")).toBeEnabled();
+});
+
+test("reports cumulative usage without inventing request counts during Codex compaction", async ({
+  page,
+}) => {
+  const sessionId = crypto.randomUUID();
+  const turn = {
+    id: crypto.randomUUID(),
+    sessionId,
+    started: Date.now(),
+    finished: null,
+    status: "RUNNING",
+    sequence: 1,
+    text: "继续",
+    answer: "",
+    context: {
+      source: "postgres",
+      priorTurns: 1,
+      missingTurns: 0,
+      recoveredTurns: 1,
+      omittedTurns: 0,
+      truncatedAnswers: 0,
+      transcriptMissing: false,
+      modelPhase: "compacting",
+      modelProgress: { input: 310, output: 80, read: 10, write: 0 },
+      reasoningOutputTokens: 20,
+    },
+  };
+  await page.route("**/v1/sessions", (route) =>
+    route.fulfill({ json: [{ id: sessionId, title: "会话", target: null }] }),
+  );
+  await page.route(`**/v1/sessions/${sessionId}/runs`, (route) => route.fulfill({ json: [turn] }));
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(`**/v1/runs/${turn.id}/events?after=*`, async (route) => {
+    await gate;
+    await route.fulfill({ status: 204 });
+  });
+  try {
+    await page.goto(`/c/${sessionId}`, { waitUntil: "domcontentloaded" });
+    const panel = page.locator(".run-progress");
+    await expect(panel).toContainText("正在压缩上下文");
+    await expect(panel).toContainText("本轮累计 400 tokens");
+    await expect(panel).not.toContainText("次模型请求");
+  } finally {
+    release();
+  }
 });

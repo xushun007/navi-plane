@@ -62,10 +62,11 @@ export function ModelProgress({ run }: { run: Run }) {
   if (!progress) return null;
   return (
     <>
-      <span title="仅统计已结束且返回用量的模型请求，含缓存读写">
-        已统计 {progress.calls} 次模型请求 · {totalTokens(progress).toLocaleString()} tokens
+      <span title="本轮已报告的用量，含缓存读写">
+        {progress.calls ? `已统计 ${progress.calls} 次模型请求 · ` : "本轮累计 "}
+        {totalTokens(progress).toLocaleString()} tokens
       </span>
-      {progress.limitHits > 0 && <span>已触及单次输出上限 {progress.limitHits} 次</span>}
+      {!!progress.limitHits && <span>已触及单次输出上限 {progress.limitHits} 次</span>}
     </>
   );
 }

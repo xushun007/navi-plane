@@ -1,7 +1,7 @@
 import { contextWindow, type Execution } from "@navi/protocol/internal";
 import type { ContextReport } from "@navi/protocol/public";
-export function recoverContext(
-  { history, text, projectContext }: Execution,
+export function prepareHistory(
+  { history }: Execution,
   native: string | null = null,
   resume: string | null = null,
 ) {
@@ -25,6 +25,22 @@ export function recoverContext(
     truncatedAnswers,
     transcriptMissing: Boolean(native && !resume),
   };
+  return { stats, turns };
+}
+
+export function recoverContext(
+  input: Execution,
+  native: string | null = null,
+  resume: string | null = null,
+) {
+  const { text, projectContext } = input;
+  const { stats, turns } = prepareHistory(input, native, resume);
+  const {
+    priorTurns: total,
+    omittedTurns: omitted,
+    omittedSteering = 0,
+    recoveredTurns: recovered,
+  } = stats;
   if (!recovered && !projectContext) return { resume, prompt: text, stats };
   const prompt = [
     ...(recovered

@@ -25,6 +25,10 @@ export function ContextDetails({ report }: { report: ContextReport }) {
       {lastInputTokens !== undefined && (
         <div>最近一次调用输入 {lastInputTokens.toLocaleString()} tokens</div>
       )}
+      {report.modelContextWindow && (
+        <div>模型上下文窗口 {report.modelContextWindow.toLocaleString()} tokens</div>
+      )}
+      {report.compacted && !compaction && <div>本轮已压缩上下文</div>}
       {compaction && (
         <div>
           最近一次{compaction.trigger === "auto" ? "自动" : "手动"}压缩前{" "}

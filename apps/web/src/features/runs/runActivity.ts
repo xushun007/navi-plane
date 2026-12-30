@@ -32,8 +32,11 @@ export function runActivity(run: Run, disconnected: boolean) {
     const step = active[0];
     return step.tool === "skill" || step.tool === "mcp" ? toolTitle(step) : toolLabels[step.tool];
   }
+  if (run.context?.modelPhase === "compacting") return "正在压缩上下文";
+  if (run.context?.modelPhase === "finalizing") return "正在完成本轮";
   if (run.thinking?.durationMs === null) return "思考中";
   if (run.answer) return "已收到正文";
   if (run.steps.length || run.thinking) return "等待后续响应";
+  if (run.context?.modelPhase === "active") return "模型处理中";
   return run.runtimeId ? "等待响应" : "等待分配实例";
 }

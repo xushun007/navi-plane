@@ -122,6 +122,10 @@ it("bridges Codex to Anthropic through LiteLLM with scoped tools, history, steer
         .join(""),
     ).toBe("hello world");
     expect(done?.usage).toMatchObject({ input: 20, output: 10 });
+    const reports = events.filter((e) => e.type === "context").map((e) => e.context);
+    expect(reports.some((r) => r.modelPhase === "active")).toBe(true);
+    expect(reports.at(-1)?.modelProgress).toEqual({ input: 20, output: 10, read: 0, write: 0 });
+    expect(reports.at(-1)?.reasoningOutputTokens).toBe(2);
     expect(events.findLast((e) => e.type === "context")?.context.lastInputTokens).toBe(10);
     expect(events).toContainEqual({ type: "steering", status: "accepted", id: correction.id });
     expect(requests[1]).toContain(correction.text);
@@ -175,7 +179,17 @@ it("bridges Codex to Anthropic through LiteLLM with scoped tools, history, steer
     });
     const report = history[0];
     if (report.type !== "context") throw Error("Missing recovery report");
-    const prompt = JSON.stringify(JSON.parse(requests[initial]).messages);
+    const messages = JSON.parse(requests[initial]).messages as { role: string; content: unknown }[];
+    const prompt = JSON.stringify(messages);
+    expect(
+      messages.some(
+        (m) => m.role === "assistant" && JSON.stringify(m.content).includes("reply-21-"),
+      ),
+    ).toBe(true);
+    expect(messages.at(-1)?.role).toBe("user");
+    expect(JSON.stringify(messages.at(-1)?.content)).toContain("continue");
+    expect(JSON.stringify(messages.at(-1)?.content)).not.toContain("question-21-");
+    expect(prompt.split("question-21-")).toHaveLength(2);
     for (const turn of resumed.history.turns) expect(prompt).toContain(turn.text);
     const omitted = resumed.history.turns.filter((t) => !prompt.includes(t.answer));
     expect(prompt).toContain("reply-21-");

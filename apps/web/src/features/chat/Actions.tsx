@@ -89,6 +89,12 @@ export function Actions({ run, rate }: { run: Run; rate: Rate }) {
             <dt>输出</dt>
             <dd>{usage.output}</dd>
           </div>
+          {run.context?.reasoningOutputTokens !== undefined && (
+            <div>
+              <dt>其中推理</dt>
+              <dd>{run.context.reasoningOutputTokens}</dd>
+            </div>
+          )}
           <div>
             <dt>缓存读取</dt>
             <dd>{usage.read}</dd>
