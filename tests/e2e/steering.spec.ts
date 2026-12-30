@@ -55,6 +55,7 @@ async function task(page: Page, sdk: boolean | string = true, approvalId?: strin
     const req = route.request();
     const path = new URL(req.url()).pathname;
     if (path === "/v1/me") return route.fulfill({ json: { tenantId: "local", ownerId: "local" } });
+    if (path === "/v1/projects" && req.method() === "GET") return route.fulfill({ json: [] });
     if (path === "/v1/capabilities") return route.fulfill({ json: { target } });
     if (path === "/v1/sessions")
       return route.fulfill({ json: [{ id: sessionId, title: run.text, target }] });
