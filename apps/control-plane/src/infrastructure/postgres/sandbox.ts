@@ -95,9 +95,11 @@ export async function readSandbox(actor: Principal, sessionId: string) {
   };
 }
 
+// Skip contention before LIMIT. These locks end with the query, so automated
+// claims must also skip rows locked since selection. Manual actions still wait.
 export async function dueSandboxes() {
   return db.execute<{ id: string }>(sql`SELECT id FROM sessions s WHERE s.sandbox_due<=now()
-    AND ${free} AND ${idle} ORDER BY s.sandbox_due LIMIT 16`);
+    AND ${free} AND ${idle} ORDER BY s.sandbox_due,s.id LIMIT 16 FOR UPDATE OF s SKIP LOCKED`);
 }
 
 import { archived } from "./workspace-catalog.ts";
@@ -110,7 +112,7 @@ async function claimSandbox(
   return db.transaction(async (tx) => {
     const [row] =
       await tx.execute(sql`SELECT s.sandbox,s.target,s.sandbox_writer,(SELECT storage_key FROM workspaces WHERE session_id=s.id) AS workspace_key,s.workspace_version,s.work_checkpoint FROM sessions s
-    WHERE s.id=${sessionId} ${manual ? sql`AND ${visible(manual.actor)}` : sql`AND s.sandbox_due<=now()`} FOR UPDATE`);
+    WHERE s.id=${sessionId} ${manual ? sql`AND ${visible(manual.actor)}` : sql`AND s.sandbox_due<=now()`} FOR UPDATE ${manual ? sql`` : sql`SKIP LOCKED`}`);
     if (!row) return 404;
     const selected = target.parse(row.target);
     if (!selected?.cloud) return 404;

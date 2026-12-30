@@ -193,8 +193,14 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
     vi.stubEnv("LOG_LEVEL", "silent");
     const { app } = await import("../../apps/control-plane/src/http/app.ts");
     const store = await import("../../apps/control-plane/src/storage.ts");
-    const { recordSandbox, reserveSandbox, reserveTerminal, confirmSandbox, readSandbox } =
-      await import("../../apps/control-plane/src/infrastructure/postgres/sandbox.ts");
+    const {
+      dueSandboxes,
+      recordSandbox,
+      reserveSandbox,
+      reserveTerminal,
+      confirmSandbox,
+      readSandbox,
+    } = await import("../../apps/control-plane/src/infrastructure/postgres/sandbox.ts");
     const { sweepSandboxes } = await import(
       "../../apps/control-plane/src/modules/sandboxes/lifecycle.ts"
     );
@@ -453,6 +459,28 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       });
       await store.finish(nextLease, "INTERRUPTED");
       await age(1900, running.id);
+      // A row may be locked before selection or between selection and reservation.
+      await sql.begin(async (tx) => {
+        await tx`SELECT id FROM sessions WHERE id=${running.id} FOR UPDATE`;
+        const attempt = Promise.all([dueSandboxes(), reserveSandbox(running.id)]);
+        let timer: NodeJS.Timeout | undefined;
+        try {
+          await expect(
+            Promise.race([
+              attempt,
+              new Promise((resolve) => {
+                timer = setTimeout(() => resolve("blocked"), 2000);
+              }),
+            ]),
+          ).resolves.toEqual([
+            expect.not.arrayContaining([expect.objectContaining({ id: running.id })]),
+            404,
+          ]);
+        } finally {
+          clearTimeout(timer);
+        }
+      });
+      expect(actions).toHaveLength(priorCount);
       await Promise.all([sweepSandboxes(), sweepSandboxes()]);
       expect(actions.slice(priorCount)).toEqual(["pause"]);
       const pausedBinding = await bindingState(running.id);
