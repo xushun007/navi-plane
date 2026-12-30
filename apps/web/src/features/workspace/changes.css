@@ -86,7 +86,7 @@
   overflow: auto;
 }
 .work-split,
-.work-diff-heading + .change-review {
+.work-feedback-tools ~ .change-review {
   flex: 1;
   min-height: 0;
   overflow: auto;
@@ -120,4 +120,80 @@
 .work-restore .confirm {
   color: #a52821;
   border-color: #e4b6ae;
+}
+.work-feedback-tools,
+.work-notes,
+.work-comment {
+  font: 13px / 1.5 system-ui;
+  padding: 6px 12px;
+  color: #44546b;
+  border-block: 1px solid var(--line);
+}
+.work-feedback-tools,
+.work-notes div,
+.work-comment form > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.artifact-dialog :is(.work-notes, .work-comment, .work-feedback-tools) button {
+  padding: 5px 8px;
+  border-radius: 6px;
+  color: #154eb9;
+}
+.work-comment {
+  width: min(420px, 92vw);
+  padding: 16px;
+  border: none;
+  border-radius: 12px;
+}
+.work-comment::backdrop {
+  background: #19243f55;
+}
+.work-comment form {
+  display: grid;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.work-comment code,
+.work-notes {
+  white-space: pre-wrap;
+  overflow: auto;
+  max-height: 22dvh;
+  overflow-wrap: anywhere;
+  background: #f8fafc;
+}
+.work-comment :is(input, textarea, select) {
+  border: 1px solid var(--line);
+  padding: 6px;
+  border-radius: 6px;
+  color: inherit;
+  font: inherit;
+  min-width: 0;
+}
+.work-comment input {
+  width: 6em;
+}
+.work-comment button:disabled {
+  opacity: 0.55;
+}
+.work-notes span {
+  flex: 1;
+}
+.work-notes [role="alert"] {
+  color: #a52821;
+}
+.work-feedback-tools ~ * .cm-lineNumbers .cm-gutterElement:hover,
+.artifact-dialog :is(.work-notes, .work-comment, .work-feedback-tools) button:hover:enabled {
+  color: #154eb9;
+  background: #edf3ff;
+  cursor: pointer;
+}
+.work-comment form > div:last-child {
+  justify-content: end;
+}
+.work-feedback-tools span:first-child {
+  margin-left: auto;
+  order: 1;
 }

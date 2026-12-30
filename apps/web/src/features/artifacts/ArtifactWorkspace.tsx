@@ -23,10 +23,12 @@ export type ArtifactSelection = Document & {
   latest: boolean;
 };
 
+type Comparison = { url: string; path?: string; appendDraft: (text: string) => string | undefined };
+
 const Selection = createContext<ArtifactSelection | null>(null);
 const Panel = createContext<{
   visible: boolean;
-  changes: (url: string, path?: string) => void;
+  changes: (value: Comparison) => void;
   workspace?: string;
   live?: string;
   requestedPort?: { port: number };
@@ -58,7 +60,7 @@ export function ArtifactWorkspace({ children }: { children: ReactNode }) {
   const [selection, select] = useState<ArtifactSelection | null>(null);
   const [navigation, navigate] = useState(0);
   const [workspace, browse] = useState<string>();
-  const [comparison, compare] = useState<{ url: string; path?: string }>();
+  const [comparison, compare] = useState<Comparison>();
   const [requestedPort, requestPort] = useState<{ port: number }>();
   const [live, preview] = useState<string>();
   const [lastBash, syncBash] = useState<{ session: string; step: string }>();
@@ -89,9 +91,9 @@ export function ArtifactWorkspace({ children }: { children: ReactNode }) {
   return (
     <Panel.Provider
       value={{
-        changes: (url, path) => {
+        changes: (value) => {
           close();
-          compare({ url, path });
+          compare(value);
         },
         visible: !!(comparison || document || workspace || live) && !minimized,
         live,

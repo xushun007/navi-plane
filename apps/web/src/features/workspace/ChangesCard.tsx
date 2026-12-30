@@ -1,3 +1,4 @@
+import { useAui } from "@assistant-ui/react";
 import { type WorkChange, workComparison } from "@navi/protocol/public";
 import { ChevronRight, Files } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -42,6 +43,7 @@ export function ChangeLabel({ item }: { item: WorkChange }) {
   );
 }
 export function ChangesCard({ url }: { url: string }) {
+  const aui = useAui();
   const { changes } = useArtifactPanel();
   const host = useRef<HTMLDivElement>(null);
   const [items, set] = useState<WorkChange[] | null | "missing">();
@@ -65,11 +67,26 @@ export function ChangesCard({ url }: { url: string }) {
       abort.abort();
     };
   }, [url]);
+  function open(path?: string) {
+    changes({
+      url,
+      path,
+      appendDraft(feedback) {
+        if (!host.current || aui.thread().getState().isDisabled)
+          return "对话暂不可用，反馈已保留在面板中。";
+        const composer = aui.thread.composer();
+        const draft = composer.getState().text;
+        const next = draft ? `${draft}\n\n${feedback}` : feedback;
+        if (next.length > 1000) return "合并后超过 1000 个字符，请精简草稿或分批添加反馈。";
+        composer.setText(next);
+      },
+    });
+  }
   if (items === "missing") return <small>本轮工作区快照已不可用</small>;
   if (items?.length === 0) return null;
   return (
     <div className="work-changes" ref={host}>
-      <button type="button" onClick={() => changes(url)}>
+      <button type="button" onClick={() => open()}>
         <Files size={16} />
         {items
           ? `${items.length} 项工作区变更`
@@ -80,12 +97,12 @@ export function ChangesCard({ url }: { url: string }) {
         <ChevronRight size={16} />
       </button>
       {items?.slice(0, 3).map((item) => (
-        <button type="button" key={item.path} onClick={() => changes(url, item.path)}>
+        <button type="button" key={item.path} onClick={() => open(item.path)}>
           <ChangeLabel item={item} />
         </button>
       ))}
       {items && items.length > 3 && (
-        <button type="button" onClick={() => changes(url)}>
+        <button type="button" onClick={() => open()}>
           查看全部 {items.length} 项
         </button>
       )}
