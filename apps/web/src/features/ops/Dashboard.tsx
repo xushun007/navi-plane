@@ -1,4 +1,9 @@
-import { type DashboardHours, dashboard, type Dashboard as Snapshot } from "@navi/protocol/public";
+import {
+  type DashboardHours,
+  dashboard,
+  type Dashboard as Snapshot,
+  timingKeys,
+} from "@navi/protocol/public";
 import {
   Activity,
   ArrowUpRight,
@@ -16,6 +21,7 @@ import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { sessionPath } from "../../shared/sessionPath";
 import { Plane } from "../../shared/ui/Plane";
+import { timingLabels } from "../timings";
 import { SandboxPanel } from "./SandboxPanel";
 import "./dashboard.css";
 import { Incident } from "./Incident";
@@ -241,6 +247,30 @@ function Summary({
         <Trend key={data.hours} data={data} />
         <RuntimePool data={data} stale={stale} refresh={refresh} />
       </div>
+      {data.phaseTimings.length > 0 && (
+        <section className="box phases">
+          <h2>分阶段耗时</h2>
+          <small>
+            仅统计成功执行，每项独立采样。首次模型事件包括推理、工具或正文，耗时不可相加。
+          </small>
+          <dl>
+            {timingKeys.map((key) => {
+              const item = data.phaseTimings.find((row) => row.key === key);
+              return (
+                item && (
+                  <div key={key}>
+                    <dt>{timingLabels[key]}</dt>
+                    <dd>P95 {duration(item.p95Ms)}</dd>
+                    <small>
+                      P50 {duration(item.p50Ms)} · {number(item.samples)} 次
+                    </small>
+                  </div>
+                )
+              );
+            })}
+          </dl>
+        </section>
+      )}
       <Records data={data} />
     </>
   );

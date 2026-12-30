@@ -236,8 +236,25 @@ export const traceRef = z.object({
   project: z.string().regex(/^[0-9a-f]{64}$/),
 });
 export const traceLink = z.object({ url: z.url({ protocol: /^https?$/ }) });
-// Only counts and the recovery method can leave the Agent. No prompt or SDK path.
+export const timingKeys = [
+  "queueMs",
+  "historyReadMs",
+  "workspacePrepareMs",
+  "contextRestoreMs",
+  "harnessInitMs",
+  "modelFirstEventMs",
+  "llmTtftMs",
+  "firstOutputMs",
+] as const;
+// Only counts, durations and the recovery method can leave the Agent. No prompt or SDK path.
 export const contextReport = z.strictObject({
+  queueMs: count.optional(),
+  historyReadMs: count.optional(),
+  workspacePrepareMs: count.optional(),
+  harnessInitMs: count.optional(),
+  contextRestoreMs: count.optional(),
+  modelFirstEventMs: count.optional(),
+  llmTtftMs: count.optional(),
   firstOutputMs: count.optional(),
   source: z.enum(["new", "sdk", "sdk+postgres", "postgres"]),
   priorTurns: count,
@@ -841,6 +858,11 @@ export const dashboard = z.object({
     .array(z.object({ succeeded: count, failed: count, interrupted: count, cancelled: count }))
     .min(1),
   p95Ms: count.nullable(),
+  phaseTimings: z
+    .array(
+      z.object({ key: z.enum(timingKeys), samples: count.positive(), p50Ms: count, p95Ms: count }),
+    )
+    .default([]),
   tokens: count,
   metered: count,
   incidents: z.array(

@@ -1,4 +1,4 @@
-import type { DashboardHours, Identity } from "@navi/protocol/public";
+import { type DashboardHours, type Identity, timingKeys } from "@navi/protocol/public";
 import { sql } from "drizzle-orm";
 import { db } from "./database.ts";
 import { visible } from "./guards.ts";
@@ -13,7 +13,7 @@ export async function dashboardMetrics(actor: Identity, hours: DashboardHours) {
   const [data] = await db.execute(sql`WITH bounds AS (
    SELECT floor(extract(epoch FROM statement_timestamp())*1000)::float8 AS stamp
  ), completed AS (
-   SELECT r.id,r."sessionId",r.started,r.finished,r.status,
+   SELECT r.id,r."sessionId",r.started,r.finished,r.status,r.context,
      floor((r.finished-(stamp-${span}))/${span / buckets})::int AS bucket,
      CASE WHEN r.failure IN ('idle_timeout','total_timeout') THEN 'timeout'
           WHEN r.failure IN ('unavailable','not_started') THEN 'runtime'
@@ -24,6 +24,16 @@ export async function dashboardMetrics(actor: Identity, hours: DashboardHours) {
      (r.usage->>'read')::bigint+(r.usage->>'write')::bigint AS tokens
    FROM runs r JOIN sessions s ON s.id=r."sessionId" CROSS JOIN bounds
    WHERE ${visible(actor)} AND r.status<>'RUNNING' AND r.finished>=stamp-${span} AND r.finished<stamp
+ ), phases AS (
+   SELECT key,count(*)::int AS samples,
+     round(percentile_cont(0.5) WITHIN GROUP (ORDER BY (context->>key)::float8)) AS "p50Ms",
+     round(percentile_cont(0.95) WITHIN GROUP (ORDER BY (context->>key)::float8)) AS "p95Ms"
+   FROM completed CROSS JOIN unnest(ARRAY[${sql.join(
+     timingKeys.map((k) => sql`${k}`),
+     sql`,`,
+   )}]::text[]) AS keys(key)
+   WHERE status='SUCCEEDED' AND jsonb_typeof(context->key)='number'
+   GROUP BY key
  ), histogram AS (
    SELECT bucket,count(*) FILTER(WHERE status='SUCCEEDED') AS succeeded,
      count(*) FILTER(WHERE status='FAILED') AS failed,
@@ -50,6 +60,7 @@ export async function dashboardMetrics(actor: Identity, hours: DashboardHours) {
    WHERE ${visible(actor)} AND r.status='RUNNING' ORDER BY started,r.id LIMIT 10
  )
  SELECT stamp AS at,to_jsonb(q) AS resources,
+   coalesce((SELECT jsonb_agg(phases ORDER BY key) FROM phases),'[]') AS "phaseTimings",
    (${sandboxSnapshot(actor)}) AS sandboxes,
    (SELECT jsonb_agg(h ORDER BY bucket) FROM histogram h) AS buckets,
    (SELECT round(percentile_cont(0.95) WITHIN GROUP (ORDER BY greatest(0,finished-started)))

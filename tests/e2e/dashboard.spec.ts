@@ -34,6 +34,7 @@ test("isolates the dashboard, switches windows and handles stale and revoked dat
           cancelled: i === 0 ? 4 : 0,
         })),
         p95Ms: 1330,
+        phaseTimings: [{ key: "modelFirstEventMs", samples: 7, p50Ms: 300, p95Ms: 558 }],
         tokens: 125,
         metered: 1,
         incidents: [{ ...run, status: "FAILED", reason: "model", finished: now - 1000 }],
@@ -42,6 +43,9 @@ test("isolates the dashboard, switches windows and handles stale and revoked dat
     });
   });
   await page.goto("/dashboard");
+  await expect(page.locator(".phases")).toContainText("P95 558 ms");
+  await expect(page.locator(".phases")).toContainText("P50 300 ms · 7 次");
+  await expect(page.locator(".phases")).not.toContainText("SDK 首 Token");
   await expect(page.getByText("75.0%")).toBeVisible();
   await expect(page.getByText("1 / 2 在线")).toBeVisible();
   await expect(page.getByText("模型请求异常")).toBeVisible();

@@ -50,6 +50,8 @@ export async function execute(
   const claimedAt = performance.now();
   let dispatchedAt: number | undefined;
   let firstOutputMs: number | undefined;
+  let historyReadMs: number | undefined;
+  let context: ContextReport | undefined;
   const controller = new AbortController();
   running.set(id, controller);
   const deltas = deltaBatch(controller, async (text, type) => {
@@ -72,7 +74,9 @@ export async function execute(
     }
   }, 2000);
   try {
-    const input = await loadInput(lease);
+    const input = await loadInput(lease, (ms) => {
+      historyReadMs = ms;
+    });
     if (!input || controller.signal.aborted) return;
     log = log.child({ sessionId: input.sessionId });
     stage = "schedule";
@@ -136,11 +140,10 @@ export async function execute(
     let currentItem: string | undefined;
     let hasAnswer = false;
     let mountedAllowed = false;
-    let context: ContextReport | undefined;
 
     async function recordContext(report: ContextReport) {
       // Measure at the control plane. Later usage and compaction reports must retain this value.
-      context = { ...report, firstOutputMs };
+      context = { ...report, queueMs: lease.queueAgeMs, historyReadMs, firstOutputMs };
       return updateContext(lease, context);
     }
     for await (const event of response.events) {
@@ -275,7 +278,22 @@ export async function execute(
     clearInterval(timer);
     if (dispatchedAt !== undefined)
       log.info(
-        { executionMs: Math.round(performance.now() - dispatchedAt), firstOutputMs, stage },
+        {
+          executionMs: Math.round(performance.now() - dispatchedAt),
+          firstOutputMs,
+          stage,
+          queueMs: lease.queueAgeMs,
+          historyReadMs,
+          totalMs:
+            lease.queueAgeMs === undefined
+              ? undefined
+              : Math.round(lease.queueAgeMs + performance.now() - claimedAt),
+          workspacePrepareMs: context?.workspacePrepareMs,
+          harnessInitMs: context?.harnessInitMs,
+          contextRestoreMs: context?.contextRestoreMs,
+          modelFirstEventMs: context?.modelFirstEventMs,
+          llmTtftMs: context?.llmTtftMs,
+        },
         "run.execution",
       );
     controller.abort();

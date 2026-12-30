@@ -198,6 +198,14 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         .at(-1);
       expect(completed?.thinking?.text).toHaveLength(128010);
       expect(completed?.answer).toBe("hello world");
+      expect(completed?.context).toMatchObject({
+        queueMs: expect.any(Number),
+        historyReadMs: expect.any(Number),
+        modelFirstEventMs: expect.any(Number),
+        workspacePrepareMs: expect.any(Number),
+        contextRestoreMs: expect.any(Number),
+        harnessInitMs: expect.any(Number),
+      });
       expect(completed?.context?.firstOutputMs).toBeGreaterThanOrEqual(0);
       const review = run.parse(await api(path, { text: "review-record-request" }));
       await status(review.id, "SUCCEEDED");

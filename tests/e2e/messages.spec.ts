@@ -621,6 +621,8 @@ test("keeps long-session recovery limits visible after reload", async ({ page })
       modelContextWindow: 258400,
       compacted: true,
       reasoningOutputTokens: 27,
+      modelFirstEventMs: 412,
+      queueMs: 0,
     },
     usage: { input: 298, output: 51, read: 51, write: 0, cost: null },
   };
@@ -639,6 +641,9 @@ test("keeps long-session recovery limits visible after reload", async ({ page })
   await page.reload();
   await page.getByRole("button", { name: "400 tokens" }).click();
   await expect(page.locator(".usage")).toContainText("其中推理27");
+  await expect(page.locator(".usage")).toContainText("首次模型事件412 ms");
+  await expect(page.locator(".usage")).toContainText("排队0 ms");
+  await expect(page.locator(".usage")).not.toContainText("SDK 首 Token");
   await page.locator('[aria-controls="execution-info"]').click();
   const context = page.getByRole("region", { name: "本轮上下文" });
   for (const label of [

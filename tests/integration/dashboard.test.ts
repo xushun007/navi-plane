@@ -32,6 +32,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       expect((await get("48")).statusCode).toBe(400);
       const blank = dashboard.parse((await get()).json());
       expect(blank.p95Ms).toBeNull();
+      expect(blank.phaseTimings).toEqual([]);
       expect(blank.nodes).toMatchObject([{ healthy: false, capacity: null }]);
       const ok = await submit();
       const lease = await store.claim(ok.id);
@@ -40,7 +41,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       expect(
         await store.succeed(lease, null, { input: 2, output: 3, read: 5, write: 7, cost: null }),
       ).toBe(true);
-      await client`UPDATE runs SET started=started-7200000,finished=started-7198766 WHERE id=${ok.id}`;
+      await client`UPDATE runs SET context='{"queueMs":0,"modelFirstEventMs":120}'::jsonb,started=started-7200000,finished=started-7198766 WHERE id=${ok.id}`;
       const failed = await submit();
       const dead = await store.claim(failed.id);
       if (!dead) throw Error();
@@ -65,6 +66,10 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         incidents: [{ id: failed.id, reason: "other" }],
         live: [{ id: waiting.id, phase: "queued" }],
       });
+      expect(summary.phaseTimings).toEqual([
+        { key: "modelFirstEventMs", samples: 1, p50Ms: 120, p95Ms: 120 },
+        { key: "queueMs", samples: 1, p50Ms: 0, p95Ms: 0 },
+      ]);
       expect(summary.buckets).toHaveLength(24);
       expect(summary.buckets.reduce((n, b) => n + b.cancelled, 0)).toBe(0);
       expect(summary.buckets.reduce((n, b) => n + b.succeeded, 0)).toBe(1);
@@ -73,6 +78,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       expect(short.buckets).toHaveLength(12);
       expect(short.metered).toBe(0);
       expect(short.p95Ms).toBeNull();
+      expect(short.phaseTimings).toEqual([]);
       expect(dashboard.parse((await get("168")).json()).buckets).toHaveLength(28);
       await store.cancelRun(actor, waiting.id);
     } finally {

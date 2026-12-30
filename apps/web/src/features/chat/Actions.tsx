@@ -1,5 +1,5 @@
 import { ActionBarPrimitive, useAuiState } from "@assistant-ui/react";
-import { type Run, totalTokens } from "@navi/protocol/public";
+import { type Run, timingKeys, totalTokens } from "@navi/protocol/public";
 import {
   ArrowRight,
   ChartNoAxesColumn,
@@ -11,6 +11,7 @@ import {
   ThumbsUp,
 } from "lucide-react";
 import { useId, useState } from "react";
+import { timingLabels } from "../timings";
 import "./actions.css";
 import "./recovery.css";
 export type Rate = (id: string, value: Run["feedback"]) => Promise<void>;
@@ -115,6 +116,15 @@ export function Actions({ run, rate }: { run: Run; rate: Rate }) {
               {usage.cost ? `${usage.cost.currency} ${usage.cost.amount.toFixed(6)}` : "未配置单价"}
             </dd>
           </div>
+          {timingKeys.map((key) => {
+            const ms = run.context?.[key];
+            return ms === undefined ? null : (
+              <div key={key}>
+                <dt>{timingLabels[key]}</dt>
+                <dd>{ms.toLocaleString()} ms</dd>
+              </div>
+            );
+          })}
         </dl>
       )}
     </>

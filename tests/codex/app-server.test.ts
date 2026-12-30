@@ -140,6 +140,13 @@ it("bridges Codex to Anthropic through LiteLLM with scoped tools, history, steer
     const reports = events.filter((e) => e.type === "context").map((e) => e.context);
     expect(reports.some((r) => r.modelPhase === "active")).toBe(true);
     expect(reports.at(-1)?.modelProgress).toEqual({ input: 20, output: 10, read: 0, write: 0 });
+    expect(reports.at(-1)).toMatchObject({
+      workspacePrepareMs: expect.any(Number),
+      harnessInitMs: expect.any(Number),
+      contextRestoreMs: expect.any(Number),
+      modelFirstEventMs: expect.any(Number),
+    });
+    expect(reports.at(-1)?.llmTtftMs).toBeUndefined();
     expect(reports.at(-1)?.reasoningOutputTokens).toBe(2);
     expect(events.findLast((e) => e.type === "context")?.context.lastInputTokens).toBe(10);
     expect(events).toContainEqual({ type: "steering", status: "accepted", id: correction.id });

@@ -48,7 +48,7 @@ async function contextFor(sessionId: string) {
   return { total: rows[0]?.total ?? 0, gaps: rows[0]?.gaps ?? 0, turns: rows };
 }
 
-export async function loadInput(lease: Lease) {
+export async function loadInput(lease: Lease, onHistoryRead?: (ms: number) => void) {
   const [row] = await db.execute(sql`SELECT r.*,
  CASE WHEN s.target->>'harness'=${externalHarness} THEN (
  SELECT jsonb_strip_nulls(jsonb_build_object('taskId',t.id,'stage',tr.stage,'inputVersion',t.spec->>'inputVersion',
@@ -85,6 +85,9 @@ export async function loadInput(lease: Lease) {
   const blocked = skills?.length || row.personal_skills ? await disabledSkills(actor) : [];
   const disabled = blocked.filter((v) => skills?.some((s) => s.version === v));
   const personalSkill = await invocation(actor, row.personal_skills, data.text, selected, blocked);
+  const historyStart = performance.now();
+  const history = row.target && !row.external_task ? await contextFor(data.sessionId) : undefined;
+  if (history) onHistoryRead?.(Math.round(performance.now() - historyStart));
   return execution.parse({
     ...(personalSkill && { personalSkill }),
     ...(disabled.length && { disabledSkills: disabled }),
@@ -105,6 +108,6 @@ export async function loadInput(lease: Lease) {
     sandboxId: row.sandbox_id ?? undefined,
     projectContext: row.external_task ? undefined : (row.project_context ?? undefined),
     externalTask: row.external_task ?? undefined,
-    history: row.target && !row.external_task ? await contextFor(data.sessionId) : undefined,
+    history,
   });
 }

@@ -8,6 +8,7 @@ import { openRuntime, type Runtime, SourceUnavailable } from "../../tools/runtim
 import { prepareWorkspace, WorkspaceError } from "../../workspace/workspace.ts";
 import { prepareHistory, recoverContext } from "../context.ts";
 import type { HarnessContext } from "../registry.ts";
+import { HarnessTiming } from "../timing.ts";
 import { summarize } from "../usage.ts";
 import { appServer } from "./server.ts";
 import { codexTools } from "./tools.ts";
@@ -64,6 +65,7 @@ export async function* codex(
     yield { type: "error", reason: "workspace_unavailable" };
     return;
   }
+  const timing = new HarnessTiming();
   let attempt: Awaited<ReturnType<typeof prepareWorkspace>>;
   try {
     attempt = await prepareWorkspace(input, signal);
@@ -83,9 +85,10 @@ export async function* codex(
   let runtime: Runtime | undefined;
   let server: Awaited<ReturnType<typeof appServer>> | undefined;
   try {
+    timing.workspaceReady();
     runtime = await openRuntime(input, provider, attempt, context.documents, signal);
     server = await appServer(attempt.home, attempt.cwd, provider, signal);
-    yield* run(runtime, server, input, provider, context, attempt);
+    yield* run(runtime, server, input, provider, context, attempt, timing);
   } catch (error) {
     signal.throwIfAborted();
     if (error instanceof SourceUnavailable) {
@@ -106,11 +109,15 @@ async function* run(
   provider: Provider,
   { controller, documents, observer, steering }: HarnessContext,
   attempt: Awaited<ReturnType<typeof prepareWorkspace>>,
+  timing: HarnessTiming,
 ): AsyncGenerator<AgentEvent> {
   const { signal } = controller;
   const tools = codexTools(runtime, signal);
+  const restoreStart = performance.now();
   const { turns, stats } = prepareHistory(input);
   const { prompt } = recoverContext({ ...input, history: undefined });
+  timing.restoredSince(restoreStart);
+  let injectionStart: number | undefined;
   let report = stats;
   if (runtime.selected)
     yield {
@@ -136,6 +143,13 @@ async function* run(
   let thinking: number | undefined;
   let hasText = false;
   const streamed = new Set<string>();
+  function* firstModelEvent(): Generator<AgentEvent> {
+    const ms = timing.firstEvent();
+    if (ms === undefined) return;
+    report = { ...report, modelFirstEventMs: ms };
+    observer?.context?.(report);
+    yield { type: "context", context: report };
+  }
   async function forward() {
     if (!steering) return;
     for await (const item of steering) {
@@ -185,6 +199,7 @@ async function* run(
             // 0.180 requires a fresh ephemeral thread for isolated dynamic tools.
             // Inject only platform-approved text; never replay tool calls or provider items.
             if (turns.length) {
+              injectionStart = performance.now();
               inject = server.request("thread/inject_items", {
                 threadId,
                 items: historyItems(turns),
@@ -193,6 +208,8 @@ async function* run(
             }
           }
           signal.throwIfAborted();
+          if (injectionStart !== undefined) timing.restoredSince(injectionStart);
+          report = { ...report, ...timing.ready() };
           observer?.context?.(report);
           yield { type: "context", context: report };
           observer?.model?.(provider.model);
@@ -222,6 +239,7 @@ async function* run(
           server.send({ id: seq, error: { code: -32601, message: "Not authorized" } });
           continue;
         }
+        yield* firstModelEvent();
         yield* tools.invoke(call.parse(params), (value) => server.send({ id: seq, result: value }));
         continue;
       }
@@ -237,6 +255,7 @@ async function* run(
       } else if (method === "item/agentMessage/delta") {
         const { delta, itemId } = z.object({ delta: z.string(), itemId: id }).parse(params);
         if (delta) {
+          if (report.modelFirstEventMs === undefined) yield* firstModelEvent();
           streamed.add(itemId);
           hasText = true;
           yield { type: "delta", text: delta };
@@ -245,6 +264,11 @@ async function* run(
         const item = z
           .object({ item: z.object({ type: id, id, clientId: z.string().nullish() }) })
           .parse(params).item;
+        if (
+          report.modelFirstEventMs === undefined &&
+          ["reasoning", "agentMessage", "dynamicToolCall"].includes(item.type)
+        )
+          yield* firstModelEvent();
         if (method === "item/completed" && item.type === "agentMessage" && !streamed.has(item.id)) {
           const {
             item: { text: answer },

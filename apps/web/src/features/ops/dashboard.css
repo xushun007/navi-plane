@@ -534,3 +534,19 @@ i {
     font-size: 12px;
   }
 }
+.phases {
+  padding: 20px;
+}
+.phases dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+  gap: 16px;
+  margin: 16px 0 0;
+}
+.phases dd {
+  margin: 4px 0;
+  font-weight: 600;
+}
+.phases small {
+  color: var(--muted);
+}

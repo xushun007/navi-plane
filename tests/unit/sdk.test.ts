@@ -83,8 +83,14 @@ it("streams through the installed SDK and resumes its transcript against a local
     expect(events.findIndex((event) => event.type === "step")).toBeLessThan(
       events.findIndex((event) => event.type === "tool.progress"),
     );
-    expect(events.filter((e) => e.type === "context").map((e) => e.context.modelProgress)).toEqual([
-      undefined,
+    const reports = events.filter((e) => e.type === "context").map((e) => e.context);
+    expect(reports.at(-1)).toMatchObject({
+      workspacePrepareMs: expect.any(Number),
+      harnessInitMs: expect.any(Number),
+      contextRestoreMs: expect.any(Number),
+      modelFirstEventMs: expect.any(Number),
+    });
+    expect(reports.map((r) => r.modelProgress).filter(Boolean)).toEqual([
       { calls: 1, input: 10, output: 8, read: 0, write: 0, limitHits: 0 },
       { calls: 2, input: 20, output: 10, read: 0, write: 0, limitHits: 0 },
     ]);

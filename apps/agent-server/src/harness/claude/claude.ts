@@ -17,6 +17,7 @@ import { supportsGit } from "../../sandbox/git.ts";
 import { safeName } from "../../tools/bash/bash-display.ts";
 import { openRuntime, type Runtime, SourceUnavailable } from "../../tools/runtime.ts";
 import { WorkspaceError } from "../../workspace/workspace.ts";
+import { HarnessTiming } from "../timing.ts";
 import { capabilityOptions } from "./capabilities.ts";
 import { resolveContext } from "./context.ts";
 import { taskPlan, todoName, todoPrompt } from "./plan.ts";
@@ -89,6 +90,7 @@ export async function* claude(
     yield { type: "error", reason: "workspace_unavailable" };
     return;
   }
+  const timing = new HarnessTiming();
   let attempt: Awaited<ReturnType<typeof prepareClaudeWorkspace>>;
   try {
     attempt = await prepareClaudeWorkspace(input, abortController.signal);
@@ -106,6 +108,7 @@ export async function* claude(
   }
   let runtime: Runtime | undefined;
   try {
+    timing.workspaceReady();
     await stageSkills(attempt.config, provider.skills ?? []);
     runtime = await openRuntime(input, provider, attempt, documents, abortController.signal);
     yield* runAttempt(
@@ -115,6 +118,7 @@ export async function* claude(
       abortController,
       provider,
       documents,
+      timing,
       observer,
       steering,
     );
@@ -132,13 +136,15 @@ async function* runAttempt(
   abortController: AbortController,
   provider: Provider,
   documents: DocumentPart[],
-
+  timing: HarnessTiming,
   observer?: ModelObserver,
   steering?: AsyncIterable<SteerInput>,
 ): AsyncGenerator<AgentEvent> {
   const { external, cloud, downloads, updates: sandboxEvents, selected } = runtime;
   const { home, cwd, config } = attempt;
+  const restoreStart = performance.now();
   const { prompt: original, resume, stats } = await resolveContext(input, config);
+  timing.restoredSince(restoreStart);
   const imported = input.personalSkill;
   let prompt = original;
   if (imported) {
@@ -259,6 +265,7 @@ async function* runAttempt(
   });
   const meter = modelUsage(provider.pricing);
   let lastError: SDKAssistantMessageError | undefined;
+  let firstRequest = true;
   let hasOutput = false;
   let thinkingStart: number | undefined;
   let thinkingMs = 0;
@@ -271,6 +278,15 @@ async function* runAttempt(
         if (notifications.length) continue;
         yield { type: "tool.progress" };
         continue;
+      }
+      if (
+        message.type === "system" &&
+        message.subtype === "init" &&
+        report.harnessInitMs === undefined
+      ) {
+        report = { ...report, ...timing.ready() };
+        observer?.context?.(report);
+        yield { type: "context", context: report };
       }
       if (live) yield* live.observe(message);
       if (message.type === "system" && message.subtype === "compact_boundary") {
@@ -304,6 +320,26 @@ async function* runAttempt(
       }
       if (message.type === "stream_event") {
         const event = message.event;
+        const ttft = message.ttft_ms;
+        const firstBlock =
+          report.modelFirstEventMs === undefined &&
+          event.type === "content_block_start" &&
+          ["thinking", "text", "tool_use"].includes(event.content_block.type);
+        const hasTtft =
+          firstRequest &&
+          report.llmTtftMs === undefined &&
+          typeof ttft === "number" &&
+          Number.isSafeInteger(Math.round(ttft)) &&
+          ttft >= 0;
+        if (firstBlock || hasTtft) {
+          report = {
+            ...report,
+            ...(firstBlock && { modelFirstEventMs: timing.firstEvent() }),
+            ...(hasTtft && { llmTtftMs: Math.round(ttft) }),
+          };
+          observer?.context?.(report);
+          yield { type: "context", context: report };
+        }
         if (event.type === "message_start") {
           meter.start(event.message.id, event.message.usage);
           observer?.model?.(event.message.model || provider.model);
@@ -323,6 +359,7 @@ async function* runAttempt(
         }
         if (event.type === "message_delta") meter.delta(event.usage, event.delta.stop_reason);
         if (event.type === "message_stop") {
+          firstRequest = false;
           const completed = meter.stop();
           if (completed) {
             const { usage, modelProgress } = completed;

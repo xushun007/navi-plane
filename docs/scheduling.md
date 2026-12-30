@@ -113,3 +113,21 @@ AgenticFS 的 Run 首次需要连接或创建实例时，执行节点发送一�
 ### 调度耗时
 
 按 runId 和 fence 关联结构化日志。每轮正常完成选点时记录 `run.schedule`。queueAgeMs 是数据库在领取时计算的累计排队年龄，重领时取最新值，不能累加。loadMs、discoveryMs、preflightMs、dispatchMs 分别记录加载输入、发现候选、等待工作区预检和预留事务的毫秒数。探测与事务重叠的时间只计入事务。reserved 表示成功预留，early 表示提前预留成功，reservations 为事务尝试次数。已派发请求结束时记录 `run.execution`，executionMs 包含连接、流式接收和收尾，firstOutputMs 仅在收到非空正文时出现。结合终态事件判断成功与否。
+
+### 分阶段耗时
+
+在单条回复的用量明细查本轮耗时，在 `/dashboard` 查看当前账号、所选时间窗内成功执行的各阶段 P50、P95 和样本数。指标仅统计实际报告的值，0 表示小于毫秒精度或确实为零。未上报、未执行或提前中断的阶段允许缺失。按 `runId`、`fence` 关联 `run.schedule` 与 `run.execution`，后者也包含失败或取消时已经观测到的耗时。执行器阶段另随 context 进入已启用的 Langfuse 根观测元数据。
+
+| 字段（毫秒） | 计时边界 |
+| --- | --- |
+| queueMs | 创建至当前租约领取，沿用 queueAgeMs |
+| historyReadMs | 控制面读取 PostgreSQL 历史，属于 loadMs 的一部分 |
+| workspacePrepareMs | 执行器准备本轮工作目录和已有快照，按需启动的远端沙箱可能在后续工具调用时才创建 |
+| contextRestoreMs | Claude 检查续接记录并准备补充材料，Codex 选择历史及等待注入确认。SDK 内部加载原生记录的时间可能计入初始化 |
+| harnessInitMs | 工作目录就绪至 Claude system/init 或 Codex 线程就绪，扣除显式上下文恢复。包括工具准备和运行时初始化 |
+| modelFirstEventMs | 执行器就绪至首次观测到推理、正文或工具请求事件，含 SDK、网络、网关等等待 |
+| llmTtftMs | 仅采集 Claude 首个模型请求流中 SDK 提供的 ttft_ms。Codex 无等价字段，保持缺失。该值也不能单独拆出上游排队和模型计算 |
+| firstOutputMs | 控制面派发至接收第一段非空正文，可能跨多个模型请求，不含浏览器渲染 |
+| totalMs | 控制面日志中的近似全程耗时，取排队年龄加本次领取后的本地耗时。看板及消息总耗时使用数据库 finished 减 started |
+
+取样点存在重叠，分位数也不对应同一轮，不能把这些数值相加。若首段正文慢，先按同一轮核对初始化、首次模型事件和工具步骤。工具等待、授权以及后续模型调用都可能使正文晚于首次模型事件。
