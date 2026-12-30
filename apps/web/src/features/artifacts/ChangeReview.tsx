@@ -1,8 +1,9 @@
 import { unifiedMergeView } from "@codemirror/merge";
 import { EditorState } from "@codemirror/state";
-import { EditorView, lineNumbers } from "@codemirror/view";
+import { EditorView } from "@codemirror/view";
 import { useLayoutEffect, useRef, useState } from "react";
 import { attachLanguage } from "../../shared/code/language";
+import { reviewLines } from "../../shared/code/reviewLines";
 import "./change-review.css";
 
 type Props = {
@@ -10,9 +11,17 @@ type Props = {
   original: string;
   proposed: string;
   readOnly?: boolean;
+  onLine?: (number: number) => void;
   onChange: (value: string, pending: number) => void;
 };
-export function ChangeReview({ path, original, proposed, readOnly = false, onChange }: Props) {
+export function ChangeReview({
+  path,
+  original,
+  proposed,
+  readOnly = false,
+  onChange,
+  onLine,
+}: Props) {
   const host = useRef<HTMLDivElement>(null);
   const [choice, choose] = useState<boolean>();
   useLayoutEffect(() => {
@@ -24,7 +33,7 @@ export function ChangeReview({ path, original, proposed, readOnly = false, onCha
         EditorState.readOnly.of(true),
         EditorView.editable.of(false),
         EditorView.lineWrapping,
-        lineNumbers(),
+        reviewLines(onLine),
         unifiedMergeView({
           original,
           mergeControls: false,
@@ -38,7 +47,7 @@ export function ChangeReview({ path, original, proposed, readOnly = false, onCha
       detach();
       view.destroy();
     };
-  }, [path, original, proposed]);
+  }, [path, original, proposed, onLine]);
   // The diff is display-only. Decisions refer to complete, verified source strings.
   function decide(accept: boolean) {
     if (readOnly) return;

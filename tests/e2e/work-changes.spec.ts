@@ -55,12 +55,44 @@ test("reviews interrupted changes read-only and confirms a versioned restore", a
   await page.getByRole("button", { name: /2 项工作区变更/ }).click();
   const panel = page.getByRole("dialog", { name: "工作区变更" });
   await expect(panel.locator(".cm-editor")).toContainText("const version = 2;");
+  const draft = page.getByRole("textbox", { name: "输入消息" });
+  await draft.fill("已有草稿");
+  const dialog = page.getByRole("dialog", { name: "行反馈" });
+  const numbers = panel
+    .locator(".cm-lineNumbers .cm-gutterElement:visible")
+    .filter({ hasText: /^1$/ });
+  await numbers.first().click();
+  await expect(dialog.locator("code")).toHaveText("const version = 2;");
+  await expect(dialog.getByText("添加反馈")).toBeDisabled();
+  await dialog.getByLabel("修改意见").fill("x".repeat(1000));
+  await expect(dialog.getByRole("alert")).toContainText("超过 1000");
+  await expect(dialog.getByText("添加反馈")).toBeDisabled();
+  await dialog.getByLabel("修改意见").fill("请更新版本");
+  await dialog.getByText("添加反馈").click();
   await panel.getByRole("button", { name: "并排" }).click();
   await expect(panel.locator(".cm-content")).toHaveCount(2);
   await expect(panel.locator(".cm-content").first()).toContainText("version = 1");
   await expect(panel.locator('[contenteditable="true"]')).toHaveCount(0);
+  await numbers.first().click();
+  await expect(dialog.locator("code")).toHaveText("const version = 1;");
+  await dialog.getByLabel("修改意见").fill("保留此处说明");
+  await dialog.getByText("添加反馈").click();
   await panel.getByRole("button", { name: /image.png/ }).click();
   await expect(panel.getByText(/二进制文件/)).toBeVisible();
+  await expect(panel.getByRole("button", { name: "行反馈" })).toHaveCount(0);
+  const append = panel.getByText("将 2 条反馈加入对话草稿");
+  await draft.fill("x".repeat(999));
+  await append.click();
+  await expect(panel.getByRole("alert")).toContainText("超过 1000");
+  await expect(draft).toHaveValue("x".repeat(999));
+  await draft.fill("已有草稿");
+  await append.click();
+  await expect(panel).not.toBeVisible();
+  await expect(draft).toHaveValue(
+    "已有草稿\n\n请核对当前文件并处理以下历史变更反馈：\nsrc/version.ts:1（修改后）请更新版本\nsrc/version.ts:1（修改前）保留此处说明",
+  );
+  await page.getByRole("button", { name: /2 项工作区变更/ }).click();
+  await expect(panel.getByText(/加入对话草稿/)).toHaveCount(0);
   const before = panel.getByRole("button", { name: "恢复到本轮修改前" });
   await before.click();
   await panel.getByRole("button", { name: "取消", exact: true }).click();
@@ -70,6 +102,12 @@ test("reviews interrupted changes read-only and confirms a versioned restore", a
   await confirm.click();
   await expect(panel.getByText(/未恢复/)).toBeVisible();
   await page.setViewportSize({ width: 390, height: 790 });
+  await panel.getByRole("button", { name: /version.ts/ }).click();
+  await panel.getByRole("button", { name: "行反馈" }).click();
+  await dialog.getByLabel("修改意见").fill("在移动端反馈");
+  await dialog.getByText("添加反馈").click();
+  await panel.getByLabel("移除第 1 条反馈").click();
+  await expect(panel.getByText(/加入对话草稿/)).toHaveCount(0);
   await panel.getByRole("button", { name: "恢复到本轮修改后" }).click();
   await confirm.click();
   await expect(panel.getByText(/已将 .*恢复到本轮修改后/)).toBeVisible();

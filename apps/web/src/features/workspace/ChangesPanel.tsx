@@ -2,6 +2,7 @@ import { submissionConflict } from "@navi/protocol/public";
 import { useEffect, useState } from "react";
 import { ArtifactPanel, type PanelProps } from "../artifacts/ArtifactPanel";
 import { ChangeLabel, comparison, Stats } from "./ChangesCard";
+import { describe, feedbackText, type Note } from "./Feedback";
 import { WorkDiff } from "./WorkDiff";
 
 type Point = "before" | "after";
@@ -10,8 +11,21 @@ type Comparison = Awaited<ReturnType<typeof comparison>>;
 export default function ChangesPanel({
   url,
   path,
+  appendDraft,
   ...panel
-}: PanelProps & { url: string; path?: string }) {
+}: PanelProps & { url: string; path?: string; appendDraft: (text: string) => string | undefined }) {
+  const [notes, setNotes] = useState<Note[]>([]);
+  const [error, setError] = useState("");
+  function changeNotes(next: Note[]) {
+    setNotes(next);
+    setError("");
+  }
+  function toDraft() {
+    const problem = appendDraft(feedbackText(notes));
+    if (problem) return setError(problem);
+    changeNotes([]);
+    panel.minimize();
+  }
   const [data, update] = useState<Comparison | null>();
   const [revision, refresh] = useState(0);
   const [selected, select] = useState(path);
@@ -114,9 +128,35 @@ export default function ChangesPanel({
           </div>
           <div className="work-diff-heading">
             <bdi>{item.path}</bdi>
-            <span>{split ? "左侧修改前 · 右侧修改后" : "修改前 → 修改后"}</span>
           </div>
-          <WorkDiff key={item.path} item={item} url={url} split={split} />
+          <WorkDiff
+            key={item.path}
+            item={item}
+            url={url}
+            split={split}
+            notes={notes}
+            add={(note) => changeNotes([...notes, note])}
+          />
+          {notes.length > 0 && (
+            <div className="work-notes">
+              {notes.map((note, i) => (
+                <div key={note.id}>
+                  <span>{describe(note)}</span>
+                  <button
+                    type="button"
+                    onClick={() => changeNotes(notes.filter((other) => other !== note))}
+                    aria-label={`移除第 ${i + 1} 条反馈`}
+                  >
+                    移除
+                  </button>
+                </div>
+              ))}
+              {error && <p role="alert">{error}</p>}
+              <button type="button" onClick={toDraft}>
+                将 {notes.length} 条反馈加入对话草稿
+              </button>
+            </div>
+          )}
           <div className="work-restore">
             {data.running ? (
               <>
