@@ -1,6 +1,6 @@
 # 任务中心 · Task V2
 
-[下载任务项目包](task-archive.md)
+[文档导航](README.md) · [第一个任务](quickstart.md#第一个任务) · [下载任务项目包](task-archive.md)
 
 「业务任务」只列出用户明确创建的 Task。一个 Task 可以没有会话和执行，也可以经过多轮执行和验收。普通聊天、HTTP 事件、并行执行和历史会话不会自动创建 Task。它们可以在「执行记录」中查看。
 

@@ -1,6 +1,6 @@
 # M09 模型网关选型与验证
 
-[模型配置](models.md) · [M08 发布验收](m08-acceptance.md) · [追踪](langfuse.md)
+[文档导航](README.md) · [模型配置](models.md) · [M08 发布验收](m08-acceptance.md) · [追踪](langfuse.md)
 
 2026-12-26 在独立 worktree 验证了 agentgateway v1.8.1 的 passthrough 和 detect 模式，真实模型完成流式输出、SDK 续接和文件保存。V1 继续直连。网关仅用于显式启动的测试，费用治理和生产接入尚未验收。
 
@@ -10,7 +10,7 @@
 
 ## 选择依据
 
-Navi Plane 的现有上游是 DeepSeek 的 Anthropic 兼容接口。SDK 向基础地址追加 `/v1/messages`。开发环境已经依赖流式工具增量、ToolSearch、审批、Steering 和会话续接。第一个实验只改变传输路径，固定模型、推理强度与测试输入。若协议行为不一致，先查明转换发生的位置。
+NaviPlane 的现有上游是 DeepSeek 的 Anthropic 兼容接口。SDK 向基础地址追加 `/v1/messages`。开发环境已经依赖流式工具增量、ToolSearch、审批、Steering 和会话续接。第一个实验只改变传输路径，固定模型、推理强度与测试输入。若协议行为不一致，先查明转换发生的位置。
 
 | 候选 | 源码依据 | 第一项验证 | 取舍 |
 | --- | --- | --- | --- |

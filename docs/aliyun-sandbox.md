@@ -1,5 +1,7 @@
 # 阿里云 Agent Sandbox + AgenticFS 快速搭建
 
+[文档导航](README.md)
+
 以杭州和 Agent Sandbox 极速版为例。NaviPlane 按需创建沙箱，将 Git 工作树保存在 AgenticFS 的 `/work/repo`。沙箱释放后，下一台实例可重新挂载该会话的目录。普通文件和 Git 目录共用此挂载，终端支持手动保存离线副本。
 
 ## 1. 准备阿里云资源

@@ -1,5 +1,7 @@
 # 云端工具环境
 
+[文档导航](README.md)
+
 适用于 Agent Server 的 E2B 云端 Bash。默认关闭，不影响本地工具。管理员在该节点现有 SANDBOX_* 配置的同一来源设置 SANDBOX_ENVIRONMENT。配置对该节点所有云端 Bash 目标生效。不同业务要求应分节点配置。多个实例使用相同定义才能接手同一目标。
 
 下面的例子为离线 Python 报表任务创建独立解释器，要求镜像包含 Python 3 和 venv。任务可用 /tmp/navi-report/bin/python 运行脚本。

@@ -1,5 +1,7 @@
 # 在受信工作树交付 Git 变更
 
+[文档导航](README.md)
+
 使用 NaviPlane 根目录的 `pnpm git:delivery` 审阅差异，分别确认本地提交、推送功能分支和创建 GitHub 草稿 PR。Git 原生命令负责暂存区、工作树、提交和非强制推送。GitHub CLI 负责读取远端分支、校验 SHA 和创建 PR。无需给 Agent Server 添加发布凭据或引入新的运行服务。
 
 ## 操作边界

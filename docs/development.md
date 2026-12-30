@@ -89,6 +89,16 @@ pnpm artifacts:migrate --offline-copy
 
 ## 检查
 
+日常开发先执行 `pnpm lint`、`pnpm test` 和 `pnpm build`。按改动范围选择以下专项检查。数据库测试只使用独立的 `NAVI_TEST_DATABASE_URL`，请勿指向开发库或生产库。
+
+| 要验证的内容 | 命令 | 准备工作与结果 |
+| --- | --- | --- |
+| 调度、中断恢复与账号撤权 | `pnpm test:reliability` | [隔离测试库与故障场景](reliability.md) |
+| 单账号调度基线 | `pnpm test:load` | [24 个并发请求](reliability.md#调度基线) |
+| 多账号突发请求 | `pnpm test:capacity` | [8、24、48 并发对照](reliability.md#调度基线) |
+| 生产模式的 HTTPS 入口 | `pnpm test:production` | [先构建 Web，准备 OpenSSL 和带密码的专用库](production.md#发布验收) |
+| 真实模型调用 | `pnpm test:provider` | [显式启用并配置凭据，可能产生费用](models.md#真实模型自动验收) |
+
 - `pnpm lint` 检查格式、导入和代码规范，`pnpm format` 统一格式。
 - `pnpm build` 检查各包与测试的类型，构建 Web。后端用 tsx 运行源码。
 - `pnpm test` 运行 Vitest，使用本地 Messages 服务验证真实 SDK 流式输出与第二轮历史，无需密钥。

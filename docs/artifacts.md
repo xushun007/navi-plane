@@ -1,6 +1,6 @@
 # HTML 产物与多文件项目
 
-[对话与附件](chat.md) · [模型配置](models.md)
+[文档导航](README.md) · [对话与附件](chat.md) · [模型配置](models.md)
 
 ## 生成和查看
 

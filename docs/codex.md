@@ -1,6 +1,6 @@
 # Codex App Server
 
-[Agent 注册](agents.md) · [模型网关](model-gateway.md) · [会话工作区](workspace.md)
+[文档导航](README.md) · [Agent 注册](agents.md) · [模型网关](model-gateway.md) · [会话工作区](workspace.md)
 
 在新会话的 Agent 选择器中选 **Codex**。默认助手和已有 Claude 会话继续使用原绑定。Codex 以独立 Agent 注册，保留 ID `codex`，启用后请避免在 `NAVI_AGENTS` 重复使用该 ID。
 

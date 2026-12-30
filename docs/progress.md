@@ -1,6 +1,8 @@
-# Navi Plane 里程碑进度
+# NaviPlane 里程碑进度
 
-2026-12-29 更新。按[需求与验收标准](../enterprise-agent-infra-requirements.md)和[逐项验收记录](m3-acceptance.md)跟踪。
+[文档导航](README.md)
+
+本文保留截至 2026-12-29 的阶段记录。当前优先级见[路线图](../loop/ROADMAP.md)，后续实测见[架构评审](../loop/ARCHITECTURE.md)。按[需求与验收标准](../enterprise-agent-infra-requirements.md)和[逐项验收记录](m3-acceptance.md)跟踪。
 
 | 阶段 | 已验证 | 仍需验证或实现 |
 | --- | --- | --- |

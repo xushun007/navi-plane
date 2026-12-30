@@ -1,6 +1,6 @@
 # 云端 Linux 沙箱
 
-[云端工具环境与就绪检查](environment.md)
+[文档导航](README.md) · [云端工具环境与就绪检查](environment.md)
 
 [Agent 配置](agents.md) · [会话工作区](workspace.md) · [运行与调度](scheduling.md) · [阿里云沙箱与 AgenticFS 快速搭建](aliyun-sandbox.md)
 
@@ -107,7 +107,7 @@ SANDBOX_VSWITCH_ID=vsw-xxx
 
 在本机运行 `pnpm dev:pool:network`，选择云端 Linux 会话。可用下面的任务验收。
 
-> 在 /work/demo 创建一个最小 Vite 页面，显示“第一版”。后台启动服务，监听 127.0.0.1 的 5173 端口，用 curl 验证后保留进程。告诉我如何在 Navi Plane 查看。
+> 在 /work/demo 创建一个最小 Vite 页面，显示“第一版”。后台启动服务，监听 127.0.0.1 的 5173 端口，用 curl 验证后保留进程。告诉我如何在 NaviPlane 查看。
 
 点击会话顶部的「实时预览」窗口图标，核对端口，确认来源可信后点「启动预览」。保持侧栏打开，在对话里让 Agent 把标题改成“第二版”。正常情况下 Vite 会自动更新。可以切换手机宽度、收起侧栏或刷新连接。关闭后重新打开需要重新确认。沙箱的回环地址仅在云实例内有效。
 

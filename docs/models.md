@@ -2,7 +2,7 @@
 
 [项目首页](../README.md) · [文档导航](README.md) · [网关评估与验收](model-gateway.md) · [Codex App Server](codex.md)
 
-在项目根目录创建 `.env`，可参考 [.env.example](../.env.example)。以下参数由 Agent Server 读取。示例使用 [DeepSeek 的 Anthropic Messages 兼容接口](https://api-docs.deepseek.com/zh-cn/guides/anthropic_api/)。
+本地开发或使用 Compose 时，在项目根目录创建或编辑 `.env`，参考 [.env.example](../.env.example)。以下参数由 Agent Server 读取。示例使用 [DeepSeek 的 Anthropic Messages 兼容接口](https://api-docs.deepseek.com/zh-cn/guides/anthropic_api/)。
 
 ```dotenv
 MODEL_BASE_URL=https://api.deepseek.com/anthropic
@@ -12,6 +12,8 @@ MODEL_API_KEY=
 ```
 
 使用 Claude Agent SDK 连接 HTTPS 模型服务时，Agent Server 按主机进程的 `HTTPS_PROXY` 和 `NO_PROXY` 选择代理，小写变量优先。只向 SDK 子进程传入选中的 HTTPS 代理，不传入沙箱。修改后重启 Agent Server。
+
+[生产部署](production.md)由进程管理器向 Agent Server 注入配置，不从仓库根目录读取模型密钥。请勿提交 `.env` 或分享含密钥的配置输出。
 
 ## 控制推理强度
 

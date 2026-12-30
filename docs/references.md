@@ -14,19 +14,19 @@
 
 [源码入口](https://github.com/vercel/ai/blob/f4c3032cce263d949347549d5e4d0404d63e91c5/packages/ai/src/generate-text/stream-text.ts) · `f4c3032cce26` · Apache-2.0
 
-对照流式执行的总时限、步骤时限和分块超时。Navi Plane 在控制面区分空闲和总时限，浏览器重连不会刷新执行时限。
+对照流式执行的总时限、步骤时限和分块超时。NaviPlane 在控制面区分空闲和总时限，浏览器重连不会刷新执行时限。
 
 ## open-webui/open-webui
 
 [源码入口](https://github.com/open-webui/open-webui/blob/8f8ff29b4c6e869049ccc915b2d73ab5ff3f03d4/src/lib/components/chat/Chat.svelte) · `8f8ff29b4c6e` · Open WebUI License
 
-对照停止、重新生成与继续回复的入口和消息归属。Navi Plane 将用户发送的“继续”作为新 Run，保留原 Run 的终态。
+对照停止、重新生成与继续回复的入口和消息归属。NaviPlane 将用户发送的“继续”作为新 Run，保留原 Run 的终态。
 
 ## vercel/chatbot
 
 [源码入口](https://github.com/vercel/chatbot/blob/a8989b522fa3672a2ae52f053105e40993b36ca1/components/chat/artifact.tsx) · `a8989b522fa3` · Apache-2.0
 
-将对话、产物内容与产物操作分开。Navi Plane 从持久化的输出文件打开预览，下载始终保留原始文件。
+将对话、产物内容与产物操作分开。NaviPlane 从持久化的输出文件打开预览，下载始终保留原始文件。
 
 ## LibreChat-AI/LibreChat
 
@@ -38,7 +38,7 @@
 
 [源码入口](https://github.com/OpenHands/OpenHands/blob/c7815b7b0e35dc63bbd06a5812d14b1ff29e4a3b/src/hooks/query/use-workspace-session.ts) · `c7815b7b0e35` · MIT
 
-检查工作区文件访问和会话关联方式。Navi Plane 的文件读取仍由控制面按用户、租户和会话校验。
+检查工作区文件访问和会话关联方式。NaviPlane 的文件读取仍由控制面按用户、租户和会话校验。
 
 ## OpenHands/software-agent-sdk
 
@@ -50,7 +50,7 @@
 
 [源码入口](https://github.com/anomalyco/opencode/blob/8d3fd1b49fa0bb8104e7e36d9cb8fdb79dac12dc/packages/core/src/session/compaction.ts) · `8d3fd1b49fa0` · MIT
 
-参考历史裁剪顺序与压缩预算。Navi Plane 单独限制恢复文本的字节数，保留首轮和最近的问题，并展示 SDK 实际报告的压缩数据。
+参考历史裁剪顺序与压缩预算。NaviPlane 单独限制恢复文本的字节数，保留首轮和最近的问题，并展示 SDK 实际报告的压缩数据。
 
 ## 本项目的验收方式
 

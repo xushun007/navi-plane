@@ -1,6 +1,6 @@
 # 给 Agent 绑定 Skill 和 MCP
 
-[Agent 注册与版本绑定](agents.md) · [本地评审技能](../skills/review-guide/SKILL.md) · [示例 MCP 服务](../apps/agent-server/src/examples/mcp.ts)
+[文档导航](README.md) · [Agent 注册与版本绑定](agents.md) · [本地评审技能](../skills/review-guide/SKILL.md) · [示例 MCP 服务](../apps/agent-server/src/examples/mcp.ts)
 
 通用助手与自定义 Agent 共用服务端能力注册表，各自声明允许使用的 Skill 和 MCP 服务。默认不授权任何扩展。发送首条消息后，可在会话执行详情查看绑定名称、工具和版本。
 
@@ -52,7 +52,7 @@ description: 审查发布计划
 列出缺失的验证步骤，并说明如何回滚。
 ```
 
-点击「检查并预览」会把所选文件发送给 Navi Plane 服务端。不会连接原仓库或读取本机其他文件。检查规范化后的正文和 SHA-256 版本，确认可信后安装。新建通用助手会话，发送 `/release-check 检查明天的灰度计划`。展开技能可上传同名新版本、查看历史或回滚。
+点击「检查并预览」会把所选文件发送给 NaviPlane 服务端。不会连接原仓库或读取本机其他文件。检查规范化后的正文和 SHA-256 版本，确认可信后安装。新建通用助手会话，发送 `/release-check 检查明天的灰度计划`。展开技能可上传同名新版本、查看历史或回滚。
 
 本地来源不验证原仓库身份或提交签名。摘要对应规范化后实际使用的内容。安装时重新检查内容和版本。禁止跨来源覆盖同名技能，上传文件不能替换已从 GitHub 安装的同名技能。不支持自动安装依赖或通过任意 URL 拉取。
 

@@ -1,8 +1,10 @@
-# 本地开发认证
+# 本地账号与访问控制
 
 [文档导航](README.md) · [HTTP API](api.md)
 
-默认使用单人模式，所有请求共享 `tenantId=local`、`ownerId=local`。服务只应绑定回环地址。HTTP Basic 不加密凭证，开发配置只适用于本机受信任的测试用户和数据。请勿对公网开放服务、提交 `.env` 或分享包含环境变量的日志和 Compose 展开结果。
+默认使用单人模式，所有请求共享 `tenantId=local`、`ownerId=local`。单人模式只应绑定回环地址。HTTP Basic 不加密凭证，开发配置只适用于本机受信任的测试用户和数据。请勿对公网开放服务、提交 `.env` 或分享包含环境变量的日志和 Compose 展开结果。
+
+[生产模式](production.md)要求配置具名账号文件与 HTTPS，启动时拒绝单人配置。
 
 ## 身份模块边界
 
