@@ -781,7 +781,34 @@ export type RuntimeAdmission = z.infer<typeof runtimeAdmission>;
 export const dashboardHours = z.enum(["1", "24", "168"]);
 export type DashboardHours = z.infer<typeof dashboardHours>;
 const observedRun = run.pick({ id: true, sessionId: true, started: true });
+export const sandboxInventory = z.object({
+  running: count,
+  paused: count,
+  uncertain: count,
+  total: count,
+  items: z
+    .array(
+      z.object({
+        sessionId: z.uuid(),
+        id: sandboxId.nullable(),
+        state: z.enum(["running", "paused", "released"]).nullable(),
+        lastUsedAt: z.number().nullable(),
+        observedAt: z.number().nullable(),
+        retentionSeconds: z.number().positive().nullable(),
+        dueAt: z.number().nullable(),
+        busy: z.boolean(),
+        writer: z.boolean(),
+        scoped: z.boolean(),
+        uncertain: z.boolean(),
+        pending: sandboxAction.shape.action.or(z.enum(["terminal", "service"])).nullable(),
+      }),
+    )
+    .max(20),
+});
+export type SandboxInventory = z.infer<typeof sandboxInventory>;
+
 export const dashboard = z.object({
+  sandboxes: sandboxInventory.optional(),
   actor: identity,
   at: count,
   hours: dashboardHours,

@@ -16,6 +16,7 @@ import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { sessionPath } from "../../shared/sessionPath";
 import { Plane } from "../../shared/ui/Plane";
+import { SandboxPanel } from "./SandboxPanel";
 import "./dashboard.css";
 import { Incident } from "./Incident";
 import { RuntimePool } from "./RuntimePool";
@@ -358,7 +359,21 @@ function Operations() {
           </div>
         )}
         {snapshot ? (
-          <Summary data={snapshot} stale={!!error || busy} refresh={() => refresh({ hours })} />
+          <>
+            <Summary
+              data={snapshot}
+              stale={!!error || busy}
+              refresh={() => refresh((prev) => ({ ...prev }))}
+            />
+            {snapshot.sandboxes && (
+              <SandboxPanel
+                inventory={snapshot.sandboxes}
+                at={snapshot.at}
+                stale={!!error || busy}
+                refresh={() => refresh((prev) => ({ ...prev }))}
+              />
+            )}
+          </>
         ) : busy ? (
           <p className="empty" role="status">
             <LoaderCircle className="spin" size={18} />

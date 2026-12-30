@@ -1,0 +1,75 @@
+.ops-guests {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.ops-guests .heading {
+  flex-wrap: wrap;
+}
+.ops-guests .guest-note,
+.guest small,
+.guest code {
+  color: var(--muted);
+  font-size: 12px;
+}
+.ops-guests p {
+  margin-top: 10px;
+}
+.guest {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(110px, 0.6fr) minmax(195px, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  padding-top: 14px;
+  margin-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.guest small,
+.guest > div > code {
+  display: block;
+  margin-top: 3px;
+}
+.guest b {
+  font-weight: 550;
+}
+.guest a,
+.guest button {
+  color: var(--blue);
+}
+.guest a:hover,
+.guest button:where(:hover:not(:disabled)) {
+  text-decoration: underline;
+}
+.guest .attention,
+.guest .danger {
+  color: #b93b32;
+}
+.guest button {
+  white-space: nowrap;
+  min-height: 32px;
+}
+.guest-actions,
+.guest-confirm {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.guest-confirm {
+  grid-column: 1 / -1;
+  background: #fff5ef;
+  border-radius: 8px;
+  padding: 10px 14px;
+}
+.guest-confirm span {
+  margin-right: auto;
+}
+@media (max-width: 790px) {
+  .guest {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .guest-confirm {
+    flex-wrap: wrap;
+  }
+  .guest-actions {
+    align-self: end;
+  }
+}
