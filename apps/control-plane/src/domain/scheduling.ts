@@ -1,5 +1,7 @@
 import type { RuntimeHealth, WorkspaceProbeState } from "@navi/protocol/internal";
 
+export const leaseDurationMs = 15_000;
+
 export type NodeInfo = Omit<RuntimeHealth, "executionProtocol"> & {
   endpoint: string;
   workspaceState?: WorkspaceProbeState | "unknown";

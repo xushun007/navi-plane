@@ -93,6 +93,31 @@ it("resets idle time on valid events only, preserving the total deadline", async
   expect(vi.getTimerCount()).toBe(0);
 });
 
+it("cuts the stream at the last confirmed lease despite progress and a hung renewal", async () => {
+  vi.stubEnv("RUN_TOTAL_TIMEOUT_MS", "0");
+  let release!: (value: boolean) => void;
+  const blocked = new Promise<boolean>((resolve) => {
+    release = resolve;
+  });
+  store.renew.mockResolvedValueOnce(true).mockImplementationOnce(() => blocked);
+  const run = await start();
+  for (let i = 0; i < 8; i++) {
+    await vi.advanceTimersByTimeAsync(2000);
+    await run.write('{"type":"tool.progress"}\n');
+  }
+  expect(store.renew).toHaveBeenCalledTimes(2);
+  expect(store.finish).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1000);
+  await run.task;
+  expect(warn).toHaveBeenCalledWith({ stage: "stream" }, "lease.confirmation_timeout");
+  expect(store.finish).toHaveBeenCalledWith(lease, "INTERRUPTED");
+  release(true);
+  await vi.advanceTimersByTimeAsync(20000);
+  expect(store.succeed).not.toHaveBeenCalled();
+  expect(store.finish).toHaveBeenCalledTimes(1);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
 it("does not extend the idle deadline for partial bytes", async () => {
   const run = await start();
   await vi.advanceTimersByTimeAsync(2500);
@@ -109,7 +134,7 @@ it("does not extend the idle deadline for partial bytes", async () => {
 
 it("stops both timers before the terminal database transaction", async () => {
   store.succeed.mockImplementationOnce(async () => {
-    expect(vi.getTimerCount()).toBe(1); // Only the lease interval remains.
+    expect(vi.getTimerCount()).toBe(2); // Only the renewal interval and lease guard remain.
     return true;
   });
   const run = await start();

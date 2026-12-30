@@ -1,7 +1,8 @@
 import type { Identity as Principal } from "@navi/protocol/public";
 import { sql } from "drizzle-orm";
-export const leaseDeadline = sql`clock_timestamp()+interval '15 seconds'`;
-export type Lease = { id: string; fence: string; queueAgeMs?: number };
+import { leaseDurationMs } from "../../domain/scheduling.ts";
+export const leaseDeadline = sql`clock_timestamp()+${leaseDurationMs}::int * interval '1 millisecond'`;
+export type Lease = { id: string; fence: string; queueAgeMs?: number; claimStartedAt?: number };
 // Keep both checks in the statement that reads or locks the resource.
 export function ownedBy(actor: Principal, alias?: "s" | "t" | "w") {
   const prefix = alias ? sql`${sql.identifier(alias)}.` : sql``;

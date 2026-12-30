@@ -7,6 +7,7 @@ import {
   type Step,
 } from "@navi/protocol/public";
 import type { FastifyBaseLogger } from "fastify";
+import { leaseDurationMs } from "../../domain/scheduling.ts";
 import { identityProvider } from "../../identity/index.ts";
 import {
   append,
@@ -59,13 +60,32 @@ export async function execute(
     return rows.length > 0;
   });
   let deadlines: ReturnType<typeof watchExecution> | undefined;
+  // Database fencing protects writes, but an unanswered renewal cannot stop
+  // an active agent. Never extend this deadline on progress or a late reply.
+  let validUntil = (lease.claimStartedAt ?? claimedAt) + leaseDurationMs;
+  function expire() {
+    if (controller.signal.aborted) return;
+    log.warn({ stage }, "lease.confirmation_timeout");
+    controller.abort();
+  }
+  const arm = () => setTimeout(expire, Math.max(0, Math.ceil(validUntil - performance.now())));
+  let guard = arm();
   let renewing = false;
   const timer = setInterval(async () => {
-    if (renewing) return;
+    if (renewing || controller.signal.aborted) return;
+    const sentAt = performance.now();
+    if (sentAt >= validUntil) return expire();
     renewing = true;
     try {
-      if (!(await renew(lease))) controller.abort();
-      else notifySteering(id);
+      const renewed = await renew(lease);
+      if (controller.signal.aborted) return;
+      if (!renewed) return controller.abort();
+      if (performance.now() >= validUntil) return expire();
+      // Use request start, not response arrival: a delayed ACK is older.
+      validUntil = sentAt + leaseDurationMs;
+      clearTimeout(guard);
+      guard = arm();
+      notifySteering(id);
     } catch (err) {
       log.error({ err }, "lease.renew_failed");
       controller.abort();
@@ -74,6 +94,7 @@ export async function execute(
     }
   }, 2000);
   try {
+    if (performance.now() >= validUntil) return expire();
     const input = await loadInput(lease, (ms) => {
       historyReadMs = ms;
     });
@@ -276,6 +297,7 @@ export async function execute(
     await finish(lease, "INTERRUPTED");
   } finally {
     clearInterval(timer);
+    clearTimeout(guard);
     if (dispatchedAt !== undefined)
       log.info(
         {
