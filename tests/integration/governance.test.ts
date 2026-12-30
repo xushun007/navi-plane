@@ -107,3 +107,43 @@ it.skipIf(!url)(
     }
   },
 );
+
+it.skipIf(!url)(
+  "rechecks limits at dispatch for leases acquired before a tighter policy",
+  async () => {
+    const { a, submit, close } = await isolated(0, 0);
+    try {
+      const leases = await Promise.all(
+        [alice, alice, bob, other].map(async (actor) => {
+          const lease = await a.claim(await submit(actor));
+          if (!lease) throw Error("Expected an unconstrained lease");
+          return lease;
+        }),
+      );
+      vi.stubEnv("RUN_GLOBAL_CONCURRENCY", "2");
+      vi.stubEnv("RUN_OWNER_CONCURRENCY", "1");
+      vi.resetModules();
+      const worker = await import("../../apps/control-plane/src/storage.ts");
+      try {
+        const attempts = await Promise.all(
+          leases.slice(0, 2).map((lease) => worker.dispatch(lease, [node])),
+        );
+        expect(attempts.filter(Boolean)).toHaveLength(1);
+        expect(await worker.dispatch(leases[2], [node])).toBe(node);
+        expect(await worker.dispatch(leases[3], [node])).toBeUndefined();
+        expect(await worker.renew(leases[3])).toBe(false);
+        expect((await worker.listExecutions(other, "active")).resources).toEqual({
+          ownerLimit: 1,
+          active: 0,
+          queued: 1,
+          preparing: 0,
+          globalFull: true,
+        });
+      } finally {
+        await worker.closeStore();
+      }
+    } finally {
+      await close();
+    }
+  },
+);
