@@ -32,6 +32,16 @@
 
 ---
 
+## P0 — Multi-user production access
+
+<a id="lp-038"></a>
+### LP-038 Revoke active terminal and event streams when an account is disabled
+- 状态: OPEN
+- 位置: [Terminal](../apps/control-plane/src/http/terminal.ts), [SSE](../apps/control-plane/src/http/events.ts), [Identity](../apps/control-plane/src/identity/provider.ts)
+- 问题: Disabling a file-backed account denies new requests. Existing terminal and Task event connections continue to use the original identity.
+- 验收: Reject further terminal input and new event delivery when the account is disabled or its identity source becomes unavailable. Close idle streams within a documented bound, stop renewing terminal leases and preserve the writer fence until shutdown is confirmed. Test Task and Run SSE, active and idle terminals, unaffected users and reactivation requiring a fresh connection. Disconnecting SSE must not cancel a Run.
+- 验证: [ARCH-045](ARCH-045.md), 94eb012. New requests returned 401. The old terminal renewed and forwarded input after 22 seconds. An existing Task stream delivered an event committed after disablement.
+
 ## P0 — Sandbox ownership
 
 <a id="lp-022"></a>
