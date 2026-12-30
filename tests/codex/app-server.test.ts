@@ -11,6 +11,7 @@ import { exampleServer } from "../../apps/agent-server/src/examples/mcp.ts";
 import { decide } from "../../apps/agent-server/src/execution/approvals.ts";
 import { execute } from "../../apps/agent-server/src/execution/runner.ts";
 import { SteeringInbox } from "../../apps/agent-server/src/execution/steering.ts";
+import * as codexServer from "../../apps/agent-server/src/harness/codex/server.ts";
 import { type AgentEvent, agentEvent } from "../../packages/protocol/src/internal.ts";
 import { messagesFixture } from "../fixtures/messages.ts";
 import { listen } from "../gateway/agentgateway.ts";
@@ -102,9 +103,23 @@ it("bridges Codex to Anthropic through LiteLLM with scoped tools, history, steer
       workspaceVersion: null,
       harnessState: null,
     };
+    // Simulate missing the start notification while keeping the real RPC response.
+    const open = codexServer.appServer;
+    const spy = vi.spyOn(codexServer, "appServer").mockImplementationOnce(async (...args) => {
+      const server = await open(...args);
+      return {
+        ...server,
+        async *messages() {
+          for await (const packet of server.messages())
+            if (packet.method !== "turn/started") yield packet;
+          throw Error("Unexpected stream end");
+        },
+      };
+    });
     const events: AgentEvent[] = [];
     for await (const event of execute(input, controller, undefined, steering))
       events.push(agentEvent.parse(event));
+    spy.mockRestore();
     steering.close();
     const initial = requests.length;
     expect(initial).toBe(3);
@@ -170,6 +185,7 @@ it("bridges Codex to Anthropic through LiteLLM with scoped tools, history, steer
         truncatedAnswers: 15,
       },
     });
+    expect(history[1]).toMatchObject({ type: "context", context: { modelPhase: "active" } });
     expect(history.at(-1)?.type).toBe("done");
     expect(history.findLast((e) => e.type === "context")?.context).toMatchObject({
       recoveredTurns: 16,
@@ -293,6 +309,7 @@ it("bridges Codex to Anthropic through LiteLLM with scoped tools, history, steer
     clearTimeout(watchdog);
     steering.close();
     controller.abort();
+    vi.restoreAllMocks();
     vi.unstubAllEnvs();
     child.kill();
     const timer = setTimeout(() => child.kill("SIGKILL"), 3000);

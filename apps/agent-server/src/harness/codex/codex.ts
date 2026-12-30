@@ -136,7 +136,6 @@ async function* run(
   let thinking: number | undefined;
   let hasText = false;
   const streamed = new Set<string>();
-  let steeringStarted = false;
   async function forward() {
     if (!steering) return;
     for await (const item of steering) {
@@ -202,9 +201,14 @@ async function* run(
             input: userInput(input, prompt, documents),
             effort: provider.effort,
           });
-        } else if (seq === turn) {
+        } else if (turn !== undefined && seq === turn && !turnId) {
           turnId = turning.parse(result).turn.id;
           server.track(threadId, turnId);
+          // turn/started can precede the response. The acknowledged ID is enough
+          // to target steering and report activity exactly once.
+          void forward().catch(() => controller.abort());
+          report = { ...report, modelPhase: "active" };
+          yield { type: "context", context: report };
         }
         continue;
       }
@@ -224,12 +228,7 @@ async function* run(
       const scope = notice.safeParse(params).data;
       if (!turnId || scope?.threadId !== threadId || (scope.turnId && scope.turnId !== turnId))
         continue;
-      if (method === "turn/started" && !steeringStarted) {
-        steeringStarted = true;
-        void forward().catch(() => controller.abort());
-        report = { ...report, modelPhase: "active" };
-        yield { type: "context", context: report };
-      } else if (
+      if (
         method === "thread/status/changed" &&
         z.object({ status: z.object({ type: z.literal("idle") }) }).safeParse(params).success
       ) {
