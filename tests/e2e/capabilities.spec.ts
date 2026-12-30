@@ -79,6 +79,7 @@ test("manages versioned skills, checks MCP on demand without loading activity on
   await center.getByText("内置工具").click();
   await expect(center.getByText("save_file")).toBeVisible();
   await expect(center.getByText("TodoWrite", { exact: true })).toBeVisible();
+  await expect(center).toContainText("追加指令 · 原生续接 · 思考文本 · 用量统计");
   await expect(center.getByText("Skill", { exact: true })).toHaveCount(0);
   await expect(center.getByText("运行记录")).toHaveCount(0);
   expect(activityRequests).toBe(0);

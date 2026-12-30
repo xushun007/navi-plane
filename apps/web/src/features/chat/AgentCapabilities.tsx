@@ -1,5 +1,5 @@
-import { defaultHarness } from "@navi/protocol/public";
-import { boundTools, harness, type Option } from "./targets";
+import { harnessCapabilities } from "@navi/protocol/public";
+import { boundTools, interactionSummary, type Option } from "./targets";
 
 type Props = { target: Option; history?: boolean; project?: boolean };
 
@@ -23,11 +23,13 @@ function Version({ version }: { version: string }) {
 }
 
 export function AgentCapabilities({ target, history = false, project = false }: Props) {
+  const interactions = interactionSummary(target);
   const tools = boundTools(target, history, project);
   const { skills = [], mcp = [] } = target.agent ?? target.extensions ?? {};
   return (
     <section className="agent-capabilities" aria-label="绑定能力">
       <h3>绑定能力</h3>
+      {interactions && <div>引擎支持 · {interactions}</div>}
       {tools.length > 0 && (
         <div>
           <strong>内置工具</strong>
@@ -35,7 +37,7 @@ export function AgentCapabilities({ target, history = false, project = false }: 
         </div>
       )}
       {!tools.length && !skills.length && !mcp.length && <div>仅文本回复</div>}
-      {harness(target) === defaultHarness && <div>任务计划 · TodoWrite</div>}
+      {harnessCapabilities(target).sdkTools && <div>任务计划 · TodoWrite</div>}
       {skills.map((skill) => {
         const personal = target.personalSkills?.find((r) => r.profile.name === skill.name);
         return (

@@ -2,10 +2,16 @@ import { expect, type Page, test } from "@playwright/test";
 
 test.use({ channel: "chrome", baseURL: process.env.NAVI_E2E_URL ?? "http://127.0.0.1:4173" });
 
-async function task(page: Page, sdk = true, approvalId?: string) {
+async function task(page: Page, sdk: boolean | string = true, approvalId?: string) {
   const sessionId = crypto.randomUUID();
   const id = crypto.randomUUID();
-  const target = sdk ? { model: "demo-test", ref: "a".repeat(64) } : null;
+  const target = sdk
+    ? {
+        model: "demo-test",
+        ref: "a".repeat(64),
+        harness: typeof sdk === "string" ? sdk : undefined,
+      }
+    : null;
   const run = {
     id,
     sessionId,
@@ -139,6 +145,28 @@ test("a closed run retains the unsent draft", async ({ page }) => {
     release();
   }
 });
+
+for (const harness of ["Codex App Server", "Unknown engine"]) {
+  test(`gates steering and engine information for ${harness}`, async ({ page }) => {
+    const { release } = await task(page, harness);
+    try {
+      await expect(page.getByRole("button", { name: "停止", exact: true })).toBeVisible();
+      const steer = page.getByRole("button", { name: "追加指令" });
+      await page.getByRole("button", { name: "执行详情" }).click();
+      const details = page.getByRole("region", { name: "绑定能力" });
+      if (harness === "Codex App Server") {
+        await expect(steer).toBeVisible();
+        await expect(details).toContainText("追加指令 · 历史补入 · 思考状态 · 用量统计");
+      } else {
+        await expect(steer).toHaveCount(0);
+        await expect(details).not.toContainText("引擎支持");
+      }
+      await expect(details).not.toContainText("原生续接");
+    } finally {
+      release();
+    }
+  });
+}
 
 test("the demo harness has no live steering action", async ({ page }) => {
   const { release } = await task(page, false);

@@ -22,13 +22,13 @@ type Attempt = {
 export function useSteering(
   composer: ThreadComposerRuntime,
   run: Run | undefined,
-  sdk: boolean,
+  supported: boolean,
   connected: boolean,
 ) {
   const [attempt, setAttempt] = useState<Attempt>();
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
-  const active = sdk && run?.status === "RUNNING";
+  const active = supported && run?.status === "RUNNING";
   const enabled = active && connected && !busy;
   const current = attempt?.runId === run?.id ? attempt : undefined;
   const recorded =
