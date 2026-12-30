@@ -47,3 +47,15 @@ flowchart LR
 | [共享协议](../packages/protocol/src/index.ts) | Zod 定义请求、Run 和事件结构，前后端共享校验与类型 | [事件格式](api.md#sse-断点续传) |
 
 各工作区继承 [TypeScript 严格配置](../tsconfig.base.json)。参与开发前可查阅 [工程约定](../AGENTS.md)、[可靠性红线](../loop/LESSIONS.md)、[需求与验收标准](../enterprise-agent-infra-requirements.md) 和 [问题清单](../loop/ISSUES.md)。
+
+## Web 静态扩展点
+
+应用在构建时装配受信任的 React 组件。同一入口按注册表的键顺序渲染，键在该入口内唯一。删除注册项即可移除功能。扩展不需要另建生命周期、RPC 或插件加载器。
+
+| 入口 | 现有实现 | 宿主和组件的分工 |
+|---|---|---|
+| [输入框附件来源](../apps/web/src/features/chat/contributions.tsx) | 本地文件选择器 | 仅在允许添加附件时挂载。新来源可调用 `addFile(file)` 加入待发送列表，沿用附件校验和用户确认发送流程。 |
+| [工作区操作面板](../apps/web/src/features/workspace/panels.ts) | 上传文件、导入产物 | 宿主按会话写入权和卷状态控制入口，组件收到会话 ID、文件列表和刷新回调。写操作仍由服务端检查权限与版本。 |
+| [时间线输出](../apps/web/src/features/chat/contributions.tsx) | 本轮工作区变更 | 组件按执行状态和变更标记决定是否显示，按需读取变更。正文和执行状态始终由宿主展示。 |
+
+[渲染边界](../apps/web/src/shared/ui/Contributions.tsx)隔离每个组件的渲染异常。组件自行处理异步失败与取消。此边界不提供安全隔离。浏览器不加载用户脚本，也不能持有外部服务密钥。

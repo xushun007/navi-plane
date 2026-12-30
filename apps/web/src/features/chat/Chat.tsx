@@ -9,16 +9,18 @@ import {
 import { ArrowDown, ArrowUp, Box, Code2, ListChecks, NotebookPen, Square } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "../../shared/ui/Button";
+import { Contributions } from "../../shared/ui/Contributions";
 import { Hero } from "../../shared/ui/Plane";
 import { ArtifactInput, useArtifactDraft } from "../artifacts/ArtifactDraft";
 import { useArtifactPanel } from "../artifacts/ArtifactWorkspace";
-import { FilePicker, PendingFiles } from "../attachments/Files";
+import { PendingFiles } from "../attachments/Files";
 import { ProjectPicker } from "../project-context/ProjectPicker";
 import { ContextDetails } from "../runs/ContextReport";
 import { runActivity } from "../runs/runActivity";
 import { AgentCapabilities } from "./AgentCapabilities";
 import { AgentPicker } from "./AgentPicker";
 import { Approvals } from "./Approvals";
+import { attachmentSources } from "./contributions";
 import { Message } from "./Message";
 import { SkillSuggestions } from "./SkillSuggestions";
 import { SteerButton, useSteering } from "./Steering";
@@ -330,7 +332,15 @@ export function Chat({
                 autoFocus={window.matchMedia("(pointer:fine)").matches}
               />
               <div className="toolbar">
-                {!taskOnly && !steering.active && <FilePicker />}
+                {!taskOnly && !steering.active && (
+                  <Contributions
+                    key={id}
+                    items={attachmentSources}
+                    context={{
+                      addFile: (file: File) => runtime.thread.composer.addAttachment(file),
+                    }}
+                  />
+                )}
                 <Box className="agent-icon" size={16} />
                 {id ? (
                   <span className="agent-name" title={name}>

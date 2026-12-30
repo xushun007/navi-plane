@@ -1,10 +1,9 @@
-import type { WorkList } from "@navi/protocol/public";
 import { useEffect, useState } from "react";
 import { api } from "../../shared/api/api";
 import { Button } from "../../shared/ui/Button";
+import type { WorkspacePanelProps as Props } from "./panels";
 
 type Choice = { id: string; name: string; turn: number };
-type Props = { sessionId: string; list: WorkList; imported: (path: string) => Promise<void> };
 
 export function ImportArtifact({ sessionId, list, imported }: Props) {
   const [expanded, show] = useState(false);

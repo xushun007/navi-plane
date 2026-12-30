@@ -1,11 +1,12 @@
 import type { WorkList } from "@navi/protocol/public";
 import { RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Contributions } from "../../shared/ui/Contributions";
 import { ArtifactPanel, type PanelProps } from "../artifacts/ArtifactPanel";
 import { FileTree } from "./FileTree";
 import { explain, workspaceFiles } from "./files";
-import { ImportArtifact } from "./ImportArtifact";
-import { UploadFile } from "./UploadFile";
+import { workspacePanels } from "./panels";
+
 import { WorkspaceDetails } from "./WorkspaceDetails";
 import "./workspace.css";
 
@@ -137,10 +138,11 @@ export default function WorkspacePanel({ id, revision, ...panel }: Props) {
         </div>
       )}
       {!volume && !inactive && list && (!direct || list.volumeState === "live") && (
-        <>
-          <UploadFile sessionId={id} list={list} imported={refresh} />
-          <ImportArtifact sessionId={id} list={list} imported={refresh} />
-        </>
+        <Contributions
+          key={id}
+          items={workspacePanels}
+          context={{ sessionId: id, list, imported: refresh }}
+        />
       )}
       {!volume && list && (
         <WorkspaceDetails

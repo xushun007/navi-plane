@@ -1,8 +1,7 @@
-import { type WorkList, workUpload, workUploadLimit } from "@navi/protocol/public";
+import { workUpload, workUploadLimit } from "@navi/protocol/public";
 import { useRef, useState } from "react";
 import { Button } from "../../shared/ui/Button";
-
-type Props = { sessionId: string; list: WorkList; imported: (path: string) => Promise<void> };
+import type { WorkspacePanelProps as Props } from "./panels";
 
 export function UploadFile({ sessionId, list, imported }: Props) {
   const picker = useRef<HTMLInputElement>(null);

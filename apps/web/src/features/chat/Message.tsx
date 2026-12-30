@@ -2,6 +2,7 @@ import { MessagePrimitive } from "@assistant-ui/react";
 import type { Run } from "@navi/protocol/public";
 import { CheckCircle2, FileCode2 } from "lucide-react";
 import { memo, useEffect, useRef } from "react";
+import { Contributions } from "../../shared/ui/Contributions";
 import { Markdown } from "../../shared/ui/Markdown";
 import { Plane } from "../../shared/ui/Plane";
 import { Files } from "../attachments/Files";
@@ -9,8 +10,8 @@ import { Execution } from "../runs/Execution";
 import { Reasoning, RunContext } from "../runs/Reasoning";
 import { ModelProgress, RunProgress } from "../runs/RunProgress";
 import { TaskPlan } from "../runs/TaskPlan";
-import { ChangesCard } from "../workspace/ChangesCard";
 import { Actions, type Rate, Recovery } from "./Actions";
+import { timelineRenderers } from "./contributions";
 import { SteeringHistory } from "./Steering";
 import { labels } from "./useChat";
 
@@ -84,9 +85,16 @@ export const Message = memo(function Message({
       </RunContext.Provider>
       {run.steering.length > 0 && <SteeringHistory run={run} />}
       <Files run={run} kind="output" />
-      {run.workChanges && run.status !== "RUNNING" && (
-        <ChangesCard url={`/v1/sessions/${run.sessionId}/workspace/changes/${run.id}`} />
-      )}
+      <Contributions
+        key={run.id}
+        items={timelineRenderers}
+        context={{
+          id: run.id,
+          sessionId: run.sessionId,
+          status: run.status,
+          workChanges: run.workChanges,
+        }}
+      />
       <div className="message-actions">
         {run.status === "RUNNING" ? (
           <RunProgress run={run} disconnected={disconnected} />

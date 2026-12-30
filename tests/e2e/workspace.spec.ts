@@ -583,6 +583,7 @@ test("switches between independent conversations on one workspace without replay
   await expect(page.getByRole("alert")).toContainText("切回此对话");
   await page.getByRole("button", { name: "工作区", exact: true }).click();
   await expect(page.getByText("上传本地文件")).toHaveCount(0);
+  await expect(page.getByText("从本会话导入产物")).toHaveCount(0);
   await expect(page.getByRole("link", { name: "当前对话" })).toHaveAttribute(
     "href",
     `/c/${second}`,
@@ -590,6 +591,7 @@ test("switches between independent conversations on one workspace without replay
   await expect(page.getByText("说明.md", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "切回此对话" }).click();
   await expect(page.getByText("上传本地文件")).toBeVisible();
+  await expect(page.getByText("从本会话导入产物")).toBeVisible();
   await expect(input).toHaveValue("保留草稿");
   expect(submissions).toBe(1);
   const requestId = expect.stringMatching(/^[a-f0-9-]{36}$/);
