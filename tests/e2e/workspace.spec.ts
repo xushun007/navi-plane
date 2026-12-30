@@ -78,7 +78,7 @@ async function workspace(page: Page, running = false, info?: WorkspaceInfo, extr
     if (path.endsWith("/workspace")) return list();
     return route.abort();
   });
-  await page.goto(`/#${sessionId}`, { waitUntil: "domcontentloaded" });
+  await page.goto(`/c/${sessionId}`, { waitUntil: "domcontentloaded" });
   await page.getByRole("button", { name: "工作区", exact: true }).click();
   return {
     files,
@@ -464,7 +464,7 @@ test("compares parallel runs after a lost receipt and cancels only A", async ({ 
   await expect(page.getByText("second result")).toBeVisible();
   await expect(page.getByRole("link", { name: "打开会话 B" })).toHaveAttribute(
     "href",
-    `#${b.sessionId}`,
+    `/c/${b.sessionId}`,
   );
   expect(sends).toBe(1);
 });

@@ -25,11 +25,14 @@ test("shows cloud resources, pauses, resumes and confirms destruction against th
   expect(posts).toEqual(["pause", "resume", "destroy"].map((action) => ({ action, id: guest.id })));
   await page.keyboard.press("Escape");
   await expect(panel).not.toBeVisible();
+  // Switch through browser history while the sandbox modal blocks the sidebar.
+  await page.getByRole("navigation").getByRole("button", { name: "本地" }).click();
+  await expect(page).toHaveURL(`/c/${local}`);
+  await page.goBack();
   await trigger.click();
   await expect(panel.getByText("已释放")).toBeVisible();
-  await page.evaluate((id) => {
-    location.hash = id;
-  }, local);
+  await page.goForward();
+  await expect(page).toHaveURL(`/c/${local}`);
   await expect(trigger).toHaveCount(0);
   await expect(panel).toHaveCount(0);
 });

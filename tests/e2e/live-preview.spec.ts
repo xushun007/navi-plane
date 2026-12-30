@@ -54,7 +54,7 @@ async function visit(page: Page, history = false) {
     loads.push(route.request().headers().referer ?? "none");
     return route.fulfill({ contentType: "text/html", body: '<input aria-label="Test">' });
   });
-  await page.goto(`/#${id}`);
+  await page.goto(`/c/${id}`);
   const trigger = page.getByRole("button", { name: "实时预览" });
   const panel = page.getByRole("dialog", { name: "实时预览" });
   return {
@@ -92,9 +92,9 @@ test("discovers after Bash and waits for consent, retaining the isolated app whe
   await panel.getByRole("button", { name: "刷新预览" }).click();
   await expect.poll(() => loads.length).toBe(2);
   expect(checks).toEqual([{}, { port: 5173 }]);
-  await page.evaluate((value) => {
-    location.hash = value;
-  }, local);
+  await page.keyboard.press("Control+k");
+  await page.getByRole("navigation").getByRole("button", { name: "本地" }).click();
+  await expect(page).toHaveURL(`/c/${local}`);
   await expect(trigger).toHaveCount(0);
   await expect(frame).toHaveCount(0);
 });

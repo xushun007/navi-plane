@@ -35,7 +35,7 @@ test("shows the environment version and preserves an unknown installation outcom
     if (path === `/v1/sessions/${sessionId}/runs`) return route.fulfill({ json: [run] });
     return route.abort();
   });
-  await page.goto(`/#${sessionId}`);
+  await page.goto(`/c/${sessionId}`);
   await expect(page.getByText("准备环境 reports@1", { exact: true })).toBeVisible();
   await page.reload();
   await expect(page.getByText("结果未确认，请先核对实例", { exact: true })).toBeVisible();

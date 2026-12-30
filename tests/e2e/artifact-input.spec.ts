@@ -63,7 +63,7 @@ async function setup(page: Page) {
     if (index >= 0) return route.fulfill({ body: sources[index] });
     return route.abort();
   });
-  await page.goto(`/#${sessionId}`);
+  await page.goto(`/c/${sessionId}`);
   const preview = page.locator(".artifact-card button").first();
   await preview.click();
   await expect(page.getByLabel("文件版本")).toHaveValue("1");

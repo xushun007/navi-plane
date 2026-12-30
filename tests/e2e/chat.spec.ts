@@ -7,11 +7,14 @@ test("run a case, reload and stop a follow-up", async ({ page }, testInfo) => {
   await offlineFixture(page);
   await page.goto("/");
   await expect(page.getByText("服务在线")).toBeVisible();
+  await expect(page).toHaveURL("/");
   await page.screenshot({ path: testInfo.outputPath("home.png") });
   await page.getByRole("textbox", { name: "输入消息" }).fill("计算 24 × 7");
   await page.getByRole("button", { name: "发送", exact: true }).click();
   await expect(page.locator("small.RUNNING")).toBeVisible();
   await expect(page.locator(".assistant .content")).toHaveText(/^24.{0,8}$/);
+  await expect(page).toHaveURL(/\/c\/[a-f0-9-]{36}$/);
+  const conversation = page.url();
   await page.reload();
   await expect(page.getByText("24 × 7 = 168")).toBeVisible();
   await expect(page.getByText(/执行成功/)).toBeVisible();
@@ -22,6 +25,15 @@ test("run a case, reload and stop a follow-up", async ({ page }, testInfo) => {
   await page.getByRole("button", { name: "发送" }).click();
   await page.getByRole("button", { name: "停止" }).click();
   await expect(page.locator("small.CANCELLED")).toBeVisible();
+  await expect(page).toHaveURL(conversation);
+  await page.getByRole("button", { name: "新建会话" }).click();
+  await expect(page).toHaveURL("/");
+  await page.goBack();
+  await expect(page).toHaveURL(conversation);
+  await expect(page.getByText("24 × 7 = 168")).toBeVisible();
+  await page.goForward();
+  await expect(page).toHaveURL("/");
+  await expect(page.locator(".assistant")).toHaveCount(0);
 });
 
 test("deduplicates a request and rejects overlapping writes", async ({ request }) => {
@@ -88,7 +100,7 @@ test("opens session search from a hidden sidebar and follows the selected sessio
   await search.fill("REVIEW");
   await expect(page.getByRole("navigation").getByRole("button")).toHaveCount(1);
   await search.press("Enter");
-  await expect(page).toHaveURL(new RegExp(`${id}$`));
+  await expect(page).toHaveURL(`/c/${id}`);
   await page.getByRole("button", { name: "能力中心" }).click();
   await expect(page.getByLabel("查看能力配置")).toHaveValue(other.ref);
 });

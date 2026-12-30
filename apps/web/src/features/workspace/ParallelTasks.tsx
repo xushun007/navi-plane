@@ -1,6 +1,7 @@
 import { type ParallelPair, parallelPair } from "@navi/protocol/public";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../../shared/api/api";
+import { sessionPath } from "../../shared/sessionPath";
 import { Button } from "../../shared/ui/Button";
 
 const labels = {
@@ -227,7 +228,7 @@ export function ParallelTasks({ source, archived }: { source: string; archived: 
                       {task.answer || "暂无输出"}
                       {task.truncated && "…（查看完整会话）"}
                     </p>
-                    <a href={`#${task.sessionId}`}>打开会话 {name}</a>
+                    <a href={sessionPath(task.sessionId)}>打开会话 {name}</a>
                     {task.status === "RUNNING" && (
                       <Button
                         variant="outline"

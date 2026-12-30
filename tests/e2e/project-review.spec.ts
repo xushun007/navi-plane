@@ -70,7 +70,7 @@ async function proposal(page: Page, stale = false) {
     const body = contents.get(path.split("/").at(-1) ?? "");
     return body ? route.fulfill({ body }) : route.fulfill({ status: 404 });
   });
-  await page.goto(`/#${sessionId}`);
+  await page.goto(`/c/${sessionId}`);
   await page.getByRole("button", { name: /审阅修改/ }).click();
   const modal = page.getByRole("dialog", { name: "审阅项目修改" });
   return { modal, posts, source };

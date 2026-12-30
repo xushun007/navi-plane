@@ -72,7 +72,7 @@ async function fixture(page: Page, corrupt = false) {
     if (id && content.has(id)) return route.fulfill({ body: corrupt ? "bad" : content.get(id) });
     return route.abort();
   });
-  await page.goto(`/#${sessionId}`);
+  await page.goto(`/c/${sessionId}`);
   const open = page.getByRole("button", { name: /预览项目/ });
   await open.click();
   return {

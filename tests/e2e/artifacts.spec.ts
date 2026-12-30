@@ -64,7 +64,7 @@ async function openSession(page: Page, source: string, failFirst = false) {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("No port");
-  await page.goto(`http://127.0.0.1:${address.port}/#${sessionId}`);
+  await page.goto(`http://127.0.0.1:${address.port}/c/${sessionId}`);
   const preview = page.getByRole("button", { name: /月报.html.*预览/ });
   await preview.click();
   return preview;

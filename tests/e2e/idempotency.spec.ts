@@ -66,7 +66,7 @@ test("recovers an acknowledged first submission after refresh without reuploadin
   expect(saved).toBeTruthy();
   expect(saved).not.toMatch(/report|file-content/);
   await page.reload();
-  await expect(page).toHaveURL(new RegExp(`${ids[0]}$`));
+  await expect(page).toHaveURL(`/c/${ids[0]}`);
   await expect(page.locator("small.SUCCEEDED")).toHaveCount(1);
   expect(ids).toEqual([ids[0], ids[0]]);
   expect(await page.evaluate(() => sessionStorage.getItem("navi.pending.new"))).toBeNull();

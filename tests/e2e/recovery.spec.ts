@@ -61,7 +61,7 @@ async function setup(
     }
     return route.fulfill({ json: history.map((run) => ({ ...run, sessionId })) });
   });
-  await page.goto(`/#${sessionId}`);
+  await page.goto(`/c/${sessionId}`);
   await expect(page.locator(".assistant")).toHaveCount(2);
   return { posts, history, release, input: page.getByRole("textbox", { name: "输入消息" }) };
 }

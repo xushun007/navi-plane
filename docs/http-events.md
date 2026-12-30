@@ -19,7 +19,7 @@ curl -i -u automation -H 'Content-Type: application/json' \
 - 新建会话传 `ref`，续接传 `sessionId`，二者必须且只能提供一个。续接保持原 Agent 版本和会话权限。
 - `source` 为调用方填写的来源标签，1 至 64 字符。允许 ASCII 字母、数字、点、下划线和短横线，首字符须为字母或数字。`eventId` 为 1 至 128 字符，额外允许冒号。两者区分大小写。来源标签不能证明发送方身份。
 - `text` 去除首尾空白后为 1 至 1000 个字符。只把正文作为本轮输入，来源和事件 ID 单独保存并显示在消息上方。当前不接受附件或原始 Webhook 载荷。
-- 受理或重复投递返回 HTTP 202，正文包含 `id` 和 `sessionId`，Location 指向 `/v1/runs/{id}`。202 仅说明已有记录。使用同一账号 GET 该地址查询状态、正文及失败原因，或订阅 `/v1/runs/{id}/events`。在 Web 中打开 `/#会话UUID` 查看记录，已有页面可刷新获取新投递。
+- 受理或重复投递返回 HTTP 202，正文包含 `id` 和 `sessionId`，Location 指向 `/v1/runs/{id}`。202 仅说明已有记录。使用同一账号 GET 该地址查询状态、正文及失败原因，或订阅 `/v1/runs/{id}/events`。在 Web 中打开 `/c/会话UUID` 查看记录，已有页面可刷新获取新投递。
 
 ## 重试与冲突
 

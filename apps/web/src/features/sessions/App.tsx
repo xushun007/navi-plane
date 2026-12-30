@@ -1,4 +1,4 @@
-import { type Capabilities, type Identity, type Session, session } from "@navi/protocol/public";
+import type { Capabilities, Identity, Session } from "@navi/protocol/public";
 import {
   Activity,
   FolderOpen,
@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../shared/api/api";
+import { activeSession, sessionPath } from "../../shared/sessionPath";
 import { Button } from "../../shared/ui/Button";
 import { Plane } from "../../shared/ui/Plane";
 import "../../shared/ui/centers.css";
@@ -21,9 +22,6 @@ import { LivePreview } from "../sandbox/LivePreview";
 import { SandboxButton } from "../sandbox/SandboxButton";
 import { TaskCenter } from "../tasks/TaskCenter";
 
-function activeSession() {
-  return session.shape.id.safeParse(location.hash.slice(1)).data ?? "";
-}
 export function App() {
   const [actor, setActor] = useState<Identity | null>();
   useEffect(() => {
@@ -61,7 +59,7 @@ function Workspace({ actor }: { actor: Identity }) {
   const local = actor.tenantId === "local";
   const [sessions, setSessions] = useState<Session[]>([]);
   const [delivery, focusDelivery] = useState<{ runId: string }>();
-  const [active, setActive] = useState(activeSession());
+  const [active, setActive] = useState(activeSession);
   const [tasks, showTasks] = useState(false);
   const [sidebar, showSidebar] = useState(innerWidth > 760);
   useEffect(() => {
@@ -126,15 +124,15 @@ function Workspace({ actor }: { actor: Identity }) {
       const next = activeSession();
       if (next === active) return;
       if (!closePanel()) {
-        history.replaceState(null, "", active ? `#${active}` : location.pathname);
+        history.replaceState(null, "", sessionPath(active));
         return;
       }
       focusDelivery(undefined);
       setActive(next);
     }
-    window.addEventListener("hashchange", change);
+    window.addEventListener("popstate", change);
     return () => {
-      window.removeEventListener("hashchange", change);
+      window.removeEventListener("popstate", change);
     };
   }, [active, closePanel]);
   useEffect(() => {
@@ -156,13 +154,17 @@ function Workspace({ actor }: { actor: Identity }) {
       document.removeEventListener("pointerdown", outside);
     };
   }, [details]);
-  function select(id: string, runId?: string) {
+  function select(id: string, runId?: string, replace = false) {
     if (id !== active && !closePanel()) return;
     setOverlay(false);
     toggle(false);
     setFilter("");
     focusDelivery(runId ? { runId } : undefined);
-    location.hash = id;
+    const path = sessionPath(id);
+    if (location.pathname !== path) {
+      if (replace) history.replaceState(null, "", path);
+      else history.pushState(null, "", path);
+    }
     setActive(id);
     if (innerWidth <= 760) showSidebar(false);
   }
@@ -318,7 +320,8 @@ function Workspace({ actor }: { actor: Identity }) {
           details={details}
           onSent={(id) => {
             refresh();
-            select(id);
+            // A late receipt must not reopen a conversation the user left.
+            if (activeSession() === active) select(id, undefined, !active);
           }}
         />
       </main>

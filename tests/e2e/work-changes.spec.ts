@@ -51,7 +51,7 @@ test("reviews interrupted changes read-only and confirms a versioned restore", a
     }
     return route.abort();
   });
-  await page.goto(`/#${sessionId}`);
+  await page.goto(`/c/${sessionId}`);
   await page.getByRole("button", { name: /2 项工作区变更/ }).click();
   const panel = page.getByRole("dialog", { name: "工作区变更" });
   await expect(panel.locator(".cm-editor")).toContainText("const version = 2;");

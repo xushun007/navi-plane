@@ -84,7 +84,7 @@ for (const width of [1360, 390]) {
         body: `id: 2\ndata: ${JSON.stringify({ type: "run.finished", runId: id, sequence: 2, run: end })}\n\n`,
       });
     });
-    await page.goto(`/#${sessionId}`, { waitUntil: "domcontentloaded" });
+    await page.goto(`/c/${sessionId}`, { waitUntil: "domcontentloaded" });
     const phase = page.locator(".phase");
     await expect(phase).toHaveText("正在思考");
     await expect(page.getByRole("timer")).toHaveText(/已用 .*秒/);
@@ -176,7 +176,7 @@ test("resumes from the browser cursor and ignores duplicate deltas", async ({ pa
   try {
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("No port");
-    await page.goto(`http://127.0.0.1:${address.port}/#${sessionId}`);
+    await page.goto(`http://127.0.0.1:${address.port}/c/${sessionId}`);
     await expect(page.locator(".assistant .content")).toHaveText("第一段第二段");
     await expect.poll(() => seen.slice(0, 3)).toEqual([undefined, "1", "2"]);
     await expect(page.locator(".run-progress")).toContainText("等待重新连接");
@@ -205,7 +205,7 @@ test("shows the interruption reason and retained output after reload", async ({ 
     route.fulfill({ json: [{ id: sessionId, title: "执行中断", target: null }] }),
   );
   await page.route(`**/v1/sessions/${sessionId}/runs`, (route) => route.fulfill({ json: runs }));
-  await page.goto(`/#${sessionId}`);
+  await page.goto(`/c/${sessionId}`);
   await expect(page.getByText(/长时间未收到新的生成内容/)).toBeVisible();
   await page.reload();
   await expect(page.getByText(/本轮已达到配置的执行时限/)).toBeVisible();
@@ -251,7 +251,7 @@ test("shows Bash commands, output and exit status after reload", async ({ page }
   await page.route(`**/v1/sessions/${sessionId}/runs`, (route) =>
     route.fulfill({ json: [result] }),
   );
-  await page.goto(`/#${sessionId}`);
+  await page.goto(`/c/${sessionId}`);
   await expect(page.getByText("pwd", { exact: true })).toBeVisible();
   await page.reload();
   await expect(page.getByText("git status")).toBeVisible();
@@ -312,7 +312,7 @@ test("scrolls long tool previews and copies the original streams separately", as
   await page.route(`**/v1/sessions/${sessionId}/runs`, (route) =>
     route.fulfill({ json: [result] }),
   );
-  await page.goto(`/#${sessionId}`);
+  await page.goto(`/c/${sessionId}`);
   const steps = page.locator(".bash-step");
   const first = steps.first();
   const summary = first.locator("summary");
@@ -395,7 +395,7 @@ test("reports staged saves separately from publication and preserves recovery gu
       body: `id: 5\ndata: ${JSON.stringify({ type: "run.finished", runId: id, sequence: 5, run: end })}\n\n`,
     });
   });
-  await page.goto(`/#${sessionId}`, { waitUntil: "domcontentloaded" });
+  await page.goto(`/c/${sessionId}`, { waitUntil: "domcontentloaded" });
   const progress = page.locator(".run-progress");
   try {
     await expect(progress.getByRole("status")).toHaveText("执行 Bash");
@@ -514,7 +514,7 @@ test("keeps live work and failures in view and restores recorded step timings", 
       body: `retry: 150\n\nid: ${event.sequence}\ndata: ${JSON.stringify(event)}\n\n`,
     });
   });
-  await page.goto(`/#${sessionId}`, { waitUntil: "domcontentloaded" });
+  await page.goto(`/c/${sessionId}`, { waitUntil: "domcontentloaded" });
   const panel = page.locator(".steps");
   try {
     await expect(panel).toContainText("准备参数");
@@ -592,7 +592,7 @@ test("keeps a timing-only reasoning event visible without inventing a duration",
       ],
     }),
   );
-  await page.goto(`/#${sessionId}`);
+  await page.goto(`/c/${sessionId}`);
   await expect(page.locator(".phase")).toHaveText("已思考（用时未知）");
   await expect(page.locator(".assistant")).toContainText("首段正文 6.1 秒");
 });
@@ -630,7 +630,7 @@ test("keeps long-session recovery limits visible after reload", async ({ page })
     if (path === `/v1/sessions/${sessionId}/runs`) return route.fulfill({ json: [run] });
     return route.abort();
   });
-  await page.goto(`/#${sessionId}`);
+  await page.goto(`/c/${sessionId}`);
   await expect(page.getByText(run.answer, { exact: true })).toBeVisible();
   await page.reload();
   await page.locator('[aria-controls="execution-info"]').click();
@@ -672,7 +672,7 @@ test("shows distinct model rejection reasons after refresh", async ({ page }) =>
     route.fulfill({ json: [{ id: sessionId, title: "模型服务", target: null }] }),
   );
   await page.route(`**/v1/sessions/${sessionId}/runs`, (route) => route.fulfill({ json: runs }));
-  await page.goto(`/#${sessionId}`);
+  await page.goto(`/c/${sessionId}`);
   await expect(page.getByText(/模型服务已限流/)).toBeVisible();
   await page.reload();
   for (const label of ["拒绝访问", "报告计费问题", "已限流", "暂时不可用", "未接受请求"])

@@ -80,7 +80,7 @@ async function task(page: Page, sdk = true, approvalId?: string) {
     unexpected.push(path);
     return route.abort();
   });
-  await page.goto(`/#${sessionId}`, { waitUntil: "domcontentloaded" });
+  await page.goto(`/c/${sessionId}`, { waitUntil: "domcontentloaded" });
   return { posts, release, unexpected, id };
 }
 

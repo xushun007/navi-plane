@@ -100,7 +100,7 @@ test("lists owned executions, reconciles a lost cancellation and opens a verifie
   await expect(card.getByText(/命令成功/)).toBeVisible();
   await card.getByText("打开会话").click();
   await expect(dialog).toBeHidden();
-  await expect(page).toHaveURL(new RegExp(done.sessionId));
+  await expect(page).toHaveURL(`/c/${done.sessionId}`);
 });
 
 test("creates an independent task, rejects the first attempt and accepts the second", async ({

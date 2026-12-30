@@ -62,7 +62,7 @@ export async function visit(page: Page, initial = guest) {
     }
     return route.abort();
   });
-  await page.goto(`/#${sessionId}`);
+  await page.goto(`/c/${sessionId}`);
   const trigger = page.getByRole("button", { name: "云沙箱资源" });
   await trigger.click();
   const panel = page.getByRole("dialog", { name: "云沙箱资源" });

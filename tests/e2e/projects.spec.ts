@@ -47,7 +47,7 @@ async function showFiles(
       ],
     }),
   );
-  await page.goto(`/#${sessionId}`);
+  await page.goto(`/c/${sessionId}`);
   return { sessionId, files };
 }
 async function openProject(page: Page, sources: Record<string, string>, corrupt = false) {

@@ -25,9 +25,11 @@ test("attach, extract, download and rate a reply", async ({ page, request }) => 
   expect(await (await request.get(original)).body()).toEqual(file.buffer);
   expect(await (await request.get(result)).text()).toContain("Number 42\n第二行");
   const other = await (await request.post("/v1/sessions")).json();
-  expect((await request.get(result.replace(page.url().split("#")[1], other.id))).status()).toBe(
-    404,
-  );
+  expect(
+    (
+      await request.get(result.replace(new URL(page.url()).pathname.slice("/c/".length), other.id))
+    ).status(),
+  ).toBe(404);
   const up = page.getByRole("button", { name: "有帮助", exact: true });
   await up.click();
   await expect(up).toHaveAttribute("aria-pressed", "true");

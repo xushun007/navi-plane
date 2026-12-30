@@ -85,7 +85,7 @@ for (const width of [1280, 375]) {
     });
     const panel = page.getByRole("region", { name: "任务计划" });
     try {
-      await page.goto(`/#${sessionId}`, { waitUntil: "domcontentloaded" });
+      await page.goto(`/c/${sessionId}`, { waitUntil: "domcontentloaded" });
       await expect(panel).toHaveCount(1);
       await expect(panel).toContainText("已完成 1/4");
       await expect(panel.getByText("进行中")).toBeVisible();
@@ -133,7 +133,7 @@ test("long completed plans start collapsed and render titles as text", async ({ 
     route.fulfill({ json: [{ id: sessionId, title: "整理", target: null }] }),
   );
   await page.route(`**/v1/sessions/${sessionId}/runs`, (route) => route.fulfill({ json: [run] }));
-  await page.goto(`/#${sessionId}`);
+  await page.goto(`/c/${sessionId}`);
   const panel = page.getByRole("region", { name: "任务计划" });
   const header = panel.getByRole("button", { name: /任务计划/ });
   await expect(header).toHaveAttribute("aria-expanded", "false");
