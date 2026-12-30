@@ -420,11 +420,20 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       const inspected = (await call()).json();
       expect(inspected).toMatchObject({ state: "running", retentionSeconds: 7200 });
       expect(inspected).not.toHaveProperty("sandboxScope");
+      const ws = (await store.getWorkspace(users[0], session.id))?.workspace;
+      if (!ws) throw Error("missing workspace");
+      const switchChat = () =>
+        store.changeWorkspace(users[0], ws.id, "sessions", {
+          fromSessionId: session.id,
+          requestId: randomUUID(),
+        });
+      expect(await switchChat()).toBe("SANDBOX_ACTIVE");
       expect(actions.at(-1)).toBe("inspect");
       await age(1900);
       await Promise.all([sweepSandboxes(), sweepSandboxes()]);
       expect(actions.at(-1)).toBe("pause");
       expect((await call()).json().state).toBe("paused");
+      expect(await switchChat()).toBe("SANDBOX_ACTIVE");
       expect((await call("resume")).statusCode).toBe(503);
       expect(actions.slice(priorActions)).not.toContain("resume");
       await age(7201);
@@ -433,6 +442,19 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       expect((await call()).json().state).toBe("released");
       expect(await reserveSandbox(session.id)).toBe(404);
       expect(await inventory()).toMatchObject({ total: 0, items: [] });
+      const fresh = await switchChat();
+      if (!fresh || typeof fresh === "string") throw Error("missing new conversation");
+      expect(await readSandbox(users[0], fresh.id)).toMatchObject({
+        workspaceKey: session.id,
+        saved: { state: "released" },
+      });
+      expect(
+        await store.changeWorkspace(users[0], ws.id, "sessions", {
+          requestId: randomUUID(),
+          fromSessionId: fresh.id,
+          sessionId: session.id,
+        }),
+      ).toMatchObject({ id: session.id });
       retired = false;
       const last = await start();
       expect((await store.loadInput(last))?.sandboxId).toBeUndefined();

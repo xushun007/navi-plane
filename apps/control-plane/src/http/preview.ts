@@ -42,7 +42,7 @@ export function registerPreview(app: FastifyInstance) {
       );
     };
     const lookup = {
-      sessionId,
+      sessionId: row.workspaceKey,
       id: saved.id,
       sandboxScope: saved.sandboxScope,
       target,

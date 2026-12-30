@@ -212,6 +212,61 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
           randomUUID(),
         ),
       ).toBe("WORKSPACE_ARCHIVED");
+      const project = await store.createProject(actor, randomUUID(), {
+        name: "Shared",
+        description: "Only this context",
+        resources: [],
+      });
+      const member = await store.createSession(actor, selected, project.id);
+      if (!member) throw Error("missing session");
+      const ws = (await store.getWorkspace(actor, member.id))?.workspace;
+      const openTurn = async (sessionId: string) => {
+        const run = await store.submit(actor, sessionId, "go", randomUUID());
+        if (!run || typeof run === "string") throw Error("missing project run");
+        const lease = await store.claim(run.data.id);
+        if (!lease) throw Error("missing project lease");
+        return lease;
+      };
+      const original = {
+        workspaceVersion: randomUUID(),
+        harnessState: { format: "claude-v1", ref: randomUUID() },
+      };
+      expect(await store.succeed(await openTurn(member.id), original)).toBe(true);
+      const newMember = (
+        await post(`/v1/workspaces/${ws?.id}/sessions`, {
+          fromSessionId: member.id,
+          requestId: randomUUID(),
+        })
+      ).json();
+      expect(newMember.projectId).toBe(project.id);
+      const projectLease = await openTurn(newMember.id);
+      expect(await store.loadInput(projectLease)).toMatchObject({
+        projectContext: { name: "Shared" },
+        history: { total: 0 },
+        workspaceVersion: original.workspaceVersion,
+        harnessState: null,
+      });
+      const latest = randomUUID();
+      expect(
+        await store.succeed(projectLease, { workspaceVersion: latest, harnessState: null }),
+      ).toBe(true);
+      expect(
+        (
+          await post(`/v1/workspaces/${ws?.id}/sessions`, {
+            fromSessionId: newMember.id,
+            requestId: randomUUID(),
+            sessionId: member.id,
+          })
+        ).json().id,
+      ).toBe(member.id);
+      const resumed = await openTurn(member.id);
+      expect(await store.loadInput(resumed)).toMatchObject({
+        workspaceVersion: latest,
+        transcriptVersion: original.workspaceVersion,
+        harnessState: original.harnessState,
+        history: { total: 1 },
+      });
+      await store.finish(resumed, "INTERRUPTED");
       const automatic = await store.createSession(actor, {
         ...selected,
         cloud: { allowInternet: false },

@@ -92,6 +92,12 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
         ).statusCode,
       ).toBe(200);
       const scheduled = (await app.inject(`/v1/tasks/${task.id}`)).json();
+      for (const id of [chat.id, scheduled.attempts[0].id]) {
+        const pending = await store.claim(id);
+        if (!pending) throw Error("Missing project run");
+        expect((await store.loadInput(pending))?.projectContext).toEqual(body);
+        await store.finish(pending, "INTERRUPTED");
+      }
       expect((await app.inject("/v1/sessions")).json()).toEqual(
         expect.arrayContaining(
           [chat.sessionId, scheduled.sessionId, sessionId].map((id) =>
@@ -134,6 +140,7 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       const nextLease = await store.claim(next.id);
       if (!nextLease) throw Error("Missing next lease");
       expect((await store.loadInput(nextLease))?.projectContext).toEqual(updated);
+      await store.finish(nextLease, "INTERRUPTED");
     } finally {
       await app.close();
       await store.closeStore();

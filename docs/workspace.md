@@ -29,11 +29,19 @@
 
 已启用 Bash 的云端会话自动拥有一个工作区。在文件面板的「工作区管理」中查看容量、归档、恢复或绑定 Git。面板始终只读。管理独立工作区可直接使用 API，所有访问均按当前租户和用户隔离。
 
+### 在原工作区开始新对话
+
+在「工作区管理」选择「在此工作区新建对话」。新对话沿用目标、已保存的工作文件、Git 绑定和项目。旧对话仍可查看最新文件。要继续原来的讨论，打开原对话，选择「切回此对话」。切回后使用最新文件和原对话自己的历史。消息附件、SDK 对话记录、回复中的交付物各自保留。显式导入工作区的文件对该工作区的所有对话可见。
+
+每个工作区同时只有一个对话可写。先等执行、终端和待确认的写入结束。沙箱运行中或暂停时，确认临时文件和进程可以丢弃后，在云沙箱面板销毁实例。系统不会自动销毁、重放命令或代发草稿。关联任务仍使用原对话，执行前请先切回。
+
+`POST /v1/workspaces/:id/sessions` 携带当前的 `fromSessionId` 和本次操作的 UUID `requestId` 新建对话。再提供同工作区的 `sessionId` 可切回已有对话。重复请求返回当前结果，过期请求返回 409 STALE_VERSION。旧对话写入返回 409 WORKSPACE_INACTIVE。
+
 | 请求 | 行为 |
 | --- | --- |
 | POST /v1/workspaces | 提供已注册云端目标的 ref 和可选 git，创建 active 工作区。需有可发现的目标，不启动沙箱 |
 | GET /v1/workspaces 或 GET /v1/workspaces/:id | 查询列表或元数据，计算节点和文件服务均可离线 |
-| POST /v1/workspaces/:id/sessions | 提交空对象绑定会话，重复提交返回同一会话 |
+| POST /v1/workspaces/:id/sessions | 空对象首次绑定，之后返回当前对话。也可按上文新建或切回 |
 | POST /v1/workspaces/:id/archive 或 /resume | 提交空对象归档或恢复，不删除数据，不自动启停沙箱 |
 | POST /v1/workspaces/:id/git | 绑定下方对象，首次确认后不可更换 |
 | GET /v1/sessions/:id/workspace | 按会话读取文件列表和版本，云端额外返回 workspace |
@@ -197,7 +205,7 @@ NAVI_LARGE_WORKSPACE_TEST=1 pnpm exec vitest run --no-file-parallelism tests/uni
 所有 Agent Server 使用同一服务用户和相同绝对路径下的共享存储。源码默认根目录为 `apps/agent-server/.local/sessions`，管理员可通过 `NAVI_DATA_DIR` 指定专用目录。Compose 使用 `sdkdata` 卷。
 
 ```text
-<根目录>/<平台 Session UUID>/
+<根目录>/<稳定存储键 UUID>/
 ├── attempts/run-<随机后缀>/       本次 SDK 进程的 HOME
 │   ├── workspace/                当前工作目录（cwd）
 │   └── .claude/                  当前配置目录（CLAUDE_CONFIG_DIR）
@@ -208,7 +216,7 @@ NAVI_LARGE_WORKSPACE_TEST=1 pnpm exec vitest run --no-file-parallelism tests/uni
 └── work-checkpoints/             已确认的 Bash 工作文件
 ```
 
-1. 新会话从空目录开始。续聊只加载带有空文件 `.navi-v1` 完成标记的指定快照。控制面从 PostgreSQL 读取工作区指针 `sessions.workspace_version` 和可空的 `sessions.harness_state`。Agent Server [创建本轮目录](../apps/agent-server/src/workspace/workspace.ts)，复制该版本的工作文件和指定的 SDK 会话记录。每轮使用新的绝对路径，工作文件应使用相对路径寻址。
+1. 独立工作区从空目录开始。云端存储键沿用首次绑定的会话 UUID，之后切换对话保持不变。在已有工作区新建对话时加载当前文件，原生记录为空。切回时优先从该对话的 `sessions.transcript_version` 恢复 SDK 记录，发布成功后清除此临时指针。续聊只加载带有空文件 `.navi-v1` 完成标记的指定快照。控制面从 PostgreSQL 读取工作区指针 `sessions.workspace_version` 和可空的 `sessions.harness_state`。Agent Server [创建本轮目录](../apps/agent-server/src/workspace/workspace.ts)，复制当前工作文件和该对话自己的 SDK 会话记录。每轮使用新的绝对路径，工作文件应使用相对路径寻址。
 2. SDK 通过 `resume` 和 `forkSession` 续接。成功后，Agent Server 在独占创建的候选版本目录里再次复制工作文件和新会话记录，完成后才发出 `done`。工作文件优先采用文件系统写时复制，不支持时使用普通复制。禁止硬链接，旧进程持有的文件描述符仍指向其原始文件。
 3. 控制面在[成功事务](../apps/control-plane/src/infrastructure/postgres/completion.ts)中检查 Run 状态、执行代次与数据库租约，同步提交产物、平台工作区版本和 Harness 恢复引用。只有数据库指定的版本可用于续接。迟到结果即使生成了候选目录，也不能替换已提交版本。恢复不按目录时间或名称排序选择版本。
 
@@ -257,6 +265,8 @@ DATABASE_URL=postgres://navi@127.0.0.1:55437/navi_workspace_v1 NAVI_DATA_DIR="$P
 - `volumeBytes`、`availableBytes` 表示扫描开始时整个文件系统的容量和可用空间。`snapshotBytes`、`checkpointBytes`、`attemptBytes`、`eligibleBytes` 和 `deletedBytes` 按可验证目录内的文件长度统计，单位为字节。`sdkBytes` 单列 Claude 原生会话记录的大小，已包含在 `snapshotBytes` 中。共享数据块、稀疏文件和元数据会影响实际释放空间。统计不含旧布局、未知目录或检查失败的会话。
 - SDK 快照和 Bash 草稿分别计算保留范围。清单中草稿以 `work-checkpoints/` 开头。默认保留当前数据库指针、其余版本中最近的两个，以及最近 30 天内修改过的所有快照。历史 Run 引用的基线、起始和结束检查点也始终保留，以便查看每轮文件差异。版本时间取目录树的最新修改时间，保留期按数据库时钟计算。可用 `pnpm workspace:maintain --days 60` 指定 1 到 36500 的整数天数。
 - `busy` 表示存在排队中或执行中的 Run、尚未过期的租约或非空的执行目录。`unverified` 表示无法取得会话锁或核实当前指针。`unsafe-or-incomplete` 表示目录不完整、不可读或有不安全条目。`changed` 表示扫描后目录发生变化。这些会话均跳过，命令不会删除执行目录、旧布局或数据库数据。
+
+已切换过对话的工作区会保留多份 SDK 历史。维护命令暂时跳过这些目录并报告 `shared`，请监控磁盘容量。
 
 确认备份完整并核对候选版本后，管理员可以执行 `pnpm workspace:maintain --days 60 --apply`。命令重新扫描，用 `FOR UPDATE SKIP LOCKED` 锁定会话行，重新核对指针与活动状态，再将可清理版本在同一目录内重命名到独立的 `.prune-*` 路径。释放锁后重新核对目录与文件元数据，最后永久删除。命令不自动调度。
 

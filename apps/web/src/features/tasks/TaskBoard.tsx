@@ -92,11 +92,13 @@ function useMutation() {
                   ? "上次沙箱操作尚未确认。请打开会话，在云沙箱面板核对并处理后再恢复。"
                   : code === "SESSION_BUSY"
                     ? "会话正在执行，请稍后再试。"
-                    : code === "WORKSPACE_ARCHIVED"
-                      ? "工作区已归档，请先恢复。"
-                      : code === "TARGET_UNAVAILABLE"
-                        ? "执行目标不可用。"
-                        : "任务状态已变化，请刷新后核对。",
+                    : code === "WORKSPACE_INACTIVE"
+                      ? "请打开任务关联的对话，在工作区中切回此对话后再执行。"
+                      : code === "WORKSPACE_ARCHIVED"
+                        ? "工作区已归档，请先恢复。"
+                        : code === "TARGET_UNAVAILABLE"
+                          ? "执行目标不可用。"
+                          : "任务状态已变化，请刷新后核对。",
         );
         return;
       }
@@ -902,9 +904,11 @@ export function TaskBoard({ sessions, target, select }: Props) {
                       调度已停止 ·{" "}
                       {item.dispatchError === "INVALID_TASK_INPUT"
                         ? "输入文件不可用或版本不匹配"
-                        : item.dispatchError === "SOURCE_UNSUPPORTED"
-                          ? "固定提交需要支持本地 Bash 的执行目标"
-                          : item.dispatchError}
+                        : item.dispatchError === "WORKSPACE_INACTIVE"
+                          ? "请在工作区中切回任务关联的对话"
+                          : item.dispatchError === "SOURCE_UNSUPPORTED"
+                            ? "固定提交需要支持本地 Bash 的执行目标"
+                            : item.dispatchError}
                       ，请处理后手动执行。
                     </p>
                   )

@@ -155,7 +155,7 @@ export function changeWorkspace(
     if (info.sessionId) {
       // Recheck writers in a fresh snapshot after waiting for concurrent admission.
       const [locked] = await tx.execute(
-        sql`SELECT id,sandbox->>'state' AS guest FROM sessions s WHERE id=${info.sessionId} AND ${visible(actor)} FOR UPDATE`,
+        sql`SELECT id,project_id,sandbox->>'state' AS guest FROM sessions s WHERE id=${info.sessionId} AND ${visible(actor)} FOR UPDATE`,
       );
       if (!locked) return;
       const [busy] = await tx.execute(
@@ -166,7 +166,15 @@ export function changeWorkspace(
         // Never transfer a live guest, its processes or private /input files.
         if (locked.guest && locked.guest !== "released") return "SANDBOX_ACTIVE";
         const next =
-          swap.sessionId ?? (await insertSession(tx, actor, target.parse(row.target))).id;
+          swap.sessionId ??
+          (
+            await insertSession(
+              tx,
+              actor,
+              target.parse(row.target),
+              typeof locked.project_id === "string" ? locked.project_id : undefined,
+            )
+          ).id;
         const [member] = await tx.execute(
           sql`SELECT id FROM sessions s WHERE id=${next} AND ${visible(actor)} AND (workspace_id=${id} OR (${!swap.sessionId} AND workspace_id IS NULL)) FOR UPDATE`,
         );
@@ -176,7 +184,7 @@ export function changeWorkspace(
  transcript_version=CASE WHEN s.harness_state IS NOT NULL THEN coalesce(s.transcript_version,s.workspace_version) END,
  sandbox=prev.sandbox,workspace_version=prev.workspace_version,work_checkpoint=prev.work_checkpoint,updated=now()
  FROM sessions prev WHERE prev.id=${info.sessionId} AND s.id=${next}
- RETURNING s.*,s.personal_skills AS "personalSkills"`);
+ RETURNING s.*,s.project_id AS "projectId",s.personal_skills AS "personalSkills"`);
         await tx.execute(
           sql`UPDATE workspaces SET session_id=${next},updated_at=now() WHERE id=${id}`,
         );
