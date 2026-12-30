@@ -1,6 +1,11 @@
 import { on } from "node:events";
 import { terminalEvent } from "@navi/protocol/internal";
-import { sandboxAction, type TerminalServer, terminalClient } from "@navi/protocol/public";
+import {
+  type Identity,
+  sandboxAction,
+  type TerminalServer,
+  terminalClient,
+} from "@navi/protocol/public";
 import type { FastifyInstance } from "fastify";
 import WebSocket from "ws";
 import { z } from "zod";
@@ -12,6 +17,8 @@ import {
   type TerminalClaim,
   updateTerminal,
 } from "../storage.ts";
+
+import { streamAccess } from "./stream-access.ts";
 
 const params = z.object({ id: z.uuid() });
 const query = z.strictObject({ expected: sandboxAction.shape.id.optional() });
@@ -25,7 +32,7 @@ function fail(client: WebSocket, code: string) {
   client.close();
 }
 
-async function relay(client: WebSocket, claim: TerminalClaim, endpoint: string) {
+async function relay(client: WebSocket, claim: TerminalClaim, endpoint: string, actor: Identity) {
   const url = new URL("/terminal", endpoint);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   const agent = new WebSocket(url, {
@@ -53,6 +60,10 @@ async function relay(client: WebSocket, claim: TerminalClaim, endpoint: string) 
     // Keep the upstream alive until the final checkpoint has been committed.
     if (agent.readyState === WebSocket.OPEN) agent.send(JSON.stringify({ type: "close" }));
   }
+  const access = streamAccess(actor, () => {
+    detach();
+    client.close(1008, "Access revoked");
+  });
   client.once("close", detach);
   client.on("pong", () => {
     clientAlive = true;
@@ -61,18 +72,20 @@ async function relay(client: WebSocket, claim: TerminalClaim, endpoint: string) 
     agentAlive = true;
   });
   agent.once("open", async () => {
-    if (closing || client.readyState !== WebSocket.OPEN) return agent.terminate();
+    if (!access.check() || closing || client.readyState !== WebSocket.OPEN)
+      return agent.terminate();
     const now = performance.now();
     const ok = await updateTerminal(claim, { type: "start" }).catch(() => false);
     if (agent.readyState !== WebSocket.OPEN) return;
     if (!ok || performance.now() - now > 10000) return stop("LEASE_LOST");
-    if (closing || client.readyState !== WebSocket.OPEN) return agent.terminate();
+    if (!access.check() || closing || client.readyState !== WebSocket.OPEN)
+      return agent.terminate();
     renewedAt = now;
     started = true;
     agent.send(JSON.stringify({ ...claim.request, sessionId: claim.workspaceKey }));
   });
   client.on("message", (raw, binary) => {
-    if (closing || client.readyState !== WebSocket.OPEN) return;
+    if (!access.check() || closing || client.readyState !== WebSocket.OPEN) return;
     if (performance.now() - renewedAt > 40000) return stop("LEASE_LOST");
     try {
       if (binary || !Buffer.isBuffer(raw)) return fail(client, "TERMINAL_PROTOCOL");
@@ -89,6 +102,7 @@ async function relay(client: WebSocket, claim: TerminalClaim, endpoint: string) 
   // An agent ping is proof of a *renewed* DB lease. On network loss the
   // agent stops its PTY before another writer can acquire the session.
   const heartbeat = setInterval(async () => {
+    if (!access.check()) return;
     if (!clientAlive) client.terminate();
     if (!started) return;
     if (!agentAlive) return stop("TERMINAL_DISCONNECTED");
@@ -101,6 +115,7 @@ async function relay(client: WebSocket, claim: TerminalClaim, endpoint: string) 
     const ok = await updateTerminal(claim, { type: "renew" }).catch(() => false);
     if (agent.readyState !== WebSocket.OPEN) return;
     if (!ok || performance.now() - now > 10000) return stop("LEASE_LOST");
+    if (!access.check()) return;
     renewedAt = now;
     agentAlive = false;
     agent.ping();
@@ -124,9 +139,10 @@ async function relay(client: WebSocket, claim: TerminalClaim, endpoint: string) 
           client.close();
           return;
         }
-        send(client, { type: "saved" });
+        if (access.check()) send(client, { type: "saved" });
         continue;
       }
+      if (!access.check()) continue;
       if (frame.type === "ready") ready = true;
       if (client.bufferedAmount > bufferLimit) {
         fail(client, "TERMINAL_OVERFLOW");
@@ -136,6 +152,7 @@ async function relay(client: WebSocket, claim: TerminalClaim, endpoint: string) 
     }
     fail(client, "TERMINAL_DISCONNECTED");
   } finally {
+    access.dispose();
     clearTimeout(finalizing);
     clearInterval(heartbeat);
     client.off("close", detach);
@@ -168,7 +185,7 @@ export function registerTerminal(app: FastifyInstance) {
           await abandonSandbox(id, claim.token);
           return fail(client, "TERMINAL_UNAVAILABLE");
         }
-        await relay(client, claim, node.endpoint);
+        await relay(client, claim, node.endpoint, req.principal);
       } catch {
         fail(client, "TERMINAL_DISCONNECTED");
       }

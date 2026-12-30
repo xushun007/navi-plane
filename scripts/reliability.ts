@@ -26,6 +26,8 @@ const suites = [
     "sandbox",
     "workspace-handoff",
     "task-events",
+    "stream-revocation",
+    "terminal",
     "continuation",
     "delta-batch",
     "drain",

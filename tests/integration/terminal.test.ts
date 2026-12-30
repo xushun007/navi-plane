@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import postgres from "postgres";
 import { expect, it, vi } from "vitest";
 import WebSocket, { WebSocketServer } from "ws";
@@ -141,7 +144,13 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
     vi.stubEnv("AGENT_TOKEN", token);
     vi.stubEnv("AGENT_URLS", `http://127.0.0.1:${addr.port}`);
     vi.stubEnv("LOG_LEVEL", "silent");
-    vi.stubEnv("NAVI_USERS", JSON.stringify(users));
+    const dir = mkdtempSync(join(tmpdir(), "terminal-auth-"));
+    const accounts = join(dir, "users.json");
+    const enable = (enabled: boolean) =>
+      writeFileSync(accounts, JSON.stringify([{ ...owner, disabled: !enabled }, users[1]]));
+    enable(true);
+    vi.stubEnv("NAVI_USERS", "");
+    vi.stubEnv("NAVI_USERS_FILE", accounts);
     vi.stubEnv("NAVI_PREVIEW", "1");
     vi.doMock("../../apps/control-plane/src/http/preview-gateway.ts", () => ({
       previewGateway: () => ({ gateway: { listen: async () => {}, close: async () => {} } }),
@@ -252,6 +261,23 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       await vi.waitFor(async () => expect((await readSandbox(owner, id))?.busy).toBe(false));
       expect(checkpoints).toHaveLength(3);
       expect((await workspace())?.ref.workCheckpoint).toBe(checkpoints[2]);
+      const revoked = connect();
+      await revoked.wait("ready");
+      const closed = once(revoked.socket, "close");
+      enable(false);
+      revoked.socket.send(JSON.stringify({ type: "input", data: "revoked" }));
+      expect((await closed)[0]).toBe(1008);
+      expect(input).toEqual(["pwd\r"]);
+      await vi.waitFor(async () => expect((await readSandbox(owner, id))?.busy).toBe(false));
+      await expect(once(connect().socket, "open")).rejects.toThrow("401");
+      enable(true);
+      const idle = connect();
+      await idle.wait("ready");
+      const ended = once(idle.socket, "close");
+      writeFileSync(accounts, "invalid");
+      expect((await ended)[0]).toBe(1008);
+      enable(true);
+      await vi.waitFor(async () => expect((await readSandbox(owner, id))?.busy).toBe(false));
       const illegal = connect();
       await illegal.wait("ready");
       illegal.socket.send(JSON.stringify(opens[0]));
@@ -381,8 +407,9 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       await store.closeStore();
       await sql.end();
       vi.doUnmock("../../apps/control-plane/src/http/preview-gateway.ts");
+      rmSync(dir, { recursive: true });
       vi.unstubAllEnvs();
     }
   },
-  15000,
+  25000,
 );
