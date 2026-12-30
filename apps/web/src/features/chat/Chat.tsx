@@ -7,7 +7,7 @@ import {
   totalTokens,
 } from "@navi/protocol/public";
 import { ArrowDown, ArrowUp, Box, Code2, ListChecks, NotebookPen, Square } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "../../shared/ui/Button";
 import { Hero } from "../../shared/ui/Plane";
 import { ArtifactInput, useArtifactDraft } from "../artifacts/ArtifactDraft";
@@ -52,6 +52,8 @@ const prompts = [
   },
 ];
 interface Props {
+  listedRun?: string;
+  onDisplayed?: (sessionId: string, runId: string) => void;
   delivery?: { runId: string };
   target?: Target;
   configured: Capabilities;
@@ -63,6 +65,8 @@ interface Props {
   onSent: (id: string) => void;
 }
 export function Chat({
+  listedRun,
+  onDisplayed,
   delivery,
   id,
   pendingId,
@@ -121,6 +125,22 @@ export function Chat({
     draft,
     projectId,
   );
+  const result =
+    onDisplayed && latest && latest.id === listedRun && !running ? latest.id : undefined;
+  const viewed = useEffectEvent(() => {
+    if (result && document.visibilityState === "visible" && !document.querySelector("dialog:modal"))
+      onDisplayed?.(id, result);
+  });
+  useEffect(() => {
+    if (!result) return;
+    viewed();
+    document.addEventListener("visibilitychange", viewed);
+    document.addEventListener("close", viewed, true);
+    return () => {
+      document.removeEventListener("visibilitychange", viewed);
+      document.removeEventListener("close", viewed, true);
+    };
+  }, [result]);
   const { sync, syncBash, workspace } = useArtifactPanel();
   useEffect(() => {
     if (!workspace) return;
