@@ -22,7 +22,8 @@ import { sameSubmission } from "../../domain/submission.ts";
 import { htmlHistory, projectChain } from "./artifact-queries.ts";
 import { db, type Transaction } from "./database.ts";
 import { insertFiles, persistFiles, prepareFile } from "./files.ts";
-import { visible } from "./guards.ts";
+import { ownedBy, visible } from "./guards.ts";
+import { ownsProject } from "./project-catalog.ts";
 import { snapshotSkills } from "./skills.ts";
 
 import { archived, bindCloudSession } from "./workspace-catalog.ts";
@@ -34,9 +35,10 @@ export function submit(
   files: SessionInput[] = [],
   continueFrom?: string,
   artifact?: ArtifactRef,
+  projectId?: string,
 ) {
   return db.transaction((tx) =>
-    admit(tx, actor, destination, { text, key, files, continueFrom, artifact }),
+    admit(tx, actor, destination, { text, key, files, continueFrom, artifact, projectId }),
   );
 }
 
@@ -75,6 +77,7 @@ export async function submitEvent(actor: Principal, input: HttpEvent, target: Ta
 }
 
 type Submission = {
+  projectId?: string;
   text: string;
   key: string;
   files: SessionInput[];
@@ -96,6 +99,7 @@ export async function admit(
     files,
     continueFrom,
     correctionOf,
+    projectId,
     taskRecovery,
     taskRun,
     artifact,
@@ -108,21 +112,23 @@ export async function admit(
   if (typeof destination === "string") {
     id = destination;
     const [parent] = await tx.execute(
-      sql`SELECT id,target->>'harness' AS harness,sandbox_writer,sandbox->'pending' AS pending,sandbox_until>clock_timestamp() AS reserved FROM sessions s WHERE id=${id} AND ${visible(actor)} FOR UPDATE`,
+      sql`SELECT id,project_id,target->>'harness' AS harness,sandbox_writer,sandbox->'pending' AS pending,sandbox_until>clock_timestamp() AS reserved FROM sessions s WHERE id=${id} AND ${visible(actor)} FOR UPDATE`,
     );
-    if (!parent) return null;
+    if (!parent || (projectId && parent.project_id !== projectId)) return null;
     if (!taskRun && parent.harness === externalHarness) return "TASK_ONLY" as const;
     managingSandbox = !!parent.reserved;
     hasWriter = !!parent.sandbox_writer || !!parent.pending;
   } else {
     if (!taskRun && destination?.harness === externalHarness) return "TASK_ONLY" as const;
+    if (projectId && !(await ownsProject(tx, actor, projectId))) return null;
     // The unique key serializes concurrent first messages across control planes.
     const [row] =
-      await tx.execute(sql`INSERT INTO sessions(tenant_id,owner_id,title,target,creation_key,personal_skills)
-        VALUES (${actor.tenantId},${actor.ownerId},'新会话',${destination ? JSON.stringify(destination) : null}::jsonb,${key},${snapshotSkills(actor, destination)})
+      await tx.execute(sql`INSERT INTO sessions(tenant_id,owner_id,title,target,creation_key,project_id,personal_skills)
+        VALUES (${actor.tenantId},${actor.ownerId},'新会话',${destination ? JSON.stringify(destination) : null}::jsonb,${key},${projectId ?? null},${snapshotSkills(actor, destination)})
         ON CONFLICT (tenant_id,owner_id,creation_key) DO UPDATE SET creation_key=excluded.creation_key RETURNING *`);
     const parent = session.parse(row);
-    if (parent.target?.ref !== destination?.ref) return "KEY_CONFLICT" as const;
+    if (row?.project_id !== (projectId ?? null) || parent.target?.ref !== destination?.ref)
+      return "KEY_CONFLICT" as const;
     id = parent.id;
     await bindCloudSession(tx, actor, id, parent.target);
   }
@@ -198,9 +204,10 @@ export async function admit(
     if (chain.files.at(-1)?.id !== artifact.baseId) return "STALE_VERSION" as const;
   }
   const [created] = await tx.execute(
-    sql`INSERT INTO runs("sessionId",request_key,text,files,artifact,event_owner,origin)
+    sql`INSERT INTO runs("sessionId",request_key,text,files,artifact,event_owner,origin,project_context)
       VALUES (${id},${key},${text},${JSON.stringify(metadata)}::jsonb,${artifact ? JSON.stringify(artifact) : null}::jsonb,
-        ${origin ? JSON.stringify([actor.tenantId, actor.ownerId]) : null}::jsonb,${origin ? JSON.stringify(origin) : null}::jsonb)
+        ${origin ? JSON.stringify([actor.tenantId, actor.ownerId]) : null}::jsonb,${origin ? JSON.stringify(origin) : null}::jsonb,
+ (SELECT body FROM projects WHERE id=(SELECT project_id FROM sessions WHERE id=${id}) AND ${ownedBy(actor)}))
       ON CONFLICT DO NOTHING RETURNING *`,
   );
   if (!created) return "SESSION_BUSY" as const;

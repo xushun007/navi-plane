@@ -90,6 +90,7 @@ export async function loadInput(lease: Lease) {
     storageScope: row.storage_scope ?? undefined,
     sandboxScope: row.sandbox_id ? (row.sandbox_scope ?? undefined) : undefined,
     sandboxId: row.sandbox_id ?? undefined,
+    projectContext: row.external_task ? undefined : (row.project_context ?? undefined),
     externalTask: row.external_task ?? undefined,
     history: row.target && !row.external_task ? await contextFor(data.sessionId) : undefined,
   });

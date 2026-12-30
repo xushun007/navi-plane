@@ -101,6 +101,7 @@ export async function requestAdvice(
   const brief = Buffer.from(text);
   if (brief.length > fileLimit) return "BRIEF_TOO_LARGE";
   const response = await admit(tx, actor, target, {
+    projectId: task.spec.projectId,
     key: randomUUID(),
     text: prompts[purpose],
     files: [{ name: "task.json", data: brief.toString("base64") }],

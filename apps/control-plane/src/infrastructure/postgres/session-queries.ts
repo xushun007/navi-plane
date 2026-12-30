@@ -17,7 +17,7 @@ export const listSessions = async (actor: Principal) =>
     .array()
     .parse(
       await db.execute(
-        sql`SELECT id,title,target,personal_skills AS "personalSkills" FROM sessions s WHERE ${visible(actor)} ORDER BY updated DESC`,
+        sql`SELECT id,title,target,project_id AS "projectId",personal_skills AS "personalSkills" FROM sessions s WHERE ${visible(actor)} ORDER BY updated DESC`,
       ),
     );
 

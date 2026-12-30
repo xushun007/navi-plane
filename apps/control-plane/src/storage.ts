@@ -44,6 +44,11 @@ export {
   updatePlan,
   updateSteps,
 } from "./infrastructure/postgres/progress.ts";
+export {
+  createProject,
+  listProjects,
+  updateProject,
+} from "./infrastructure/postgres/project-catalog.ts";
 export { projectVersions, reviewProject } from "./infrastructure/postgres/projects.ts";
 export { claim } from "./infrastructure/postgres/queue.ts";
 export { loadInput } from "./infrastructure/postgres/run-input.ts";
