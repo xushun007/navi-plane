@@ -85,13 +85,11 @@ export function WorkspaceDetails({
       if (response.status === 409 && action === "sessions") {
         const { code } = await response.json();
         setError(
-          code === "SANDBOX_ACTIVE"
-            ? "切换前需释放沙箱。确认无需保留运行中的进程和临时文件后，可在当前对话的云沙箱面板选择“销毁”。"
-            : code === "SESSION_BUSY"
-              ? "工作区正在使用，请等待任务结束后重试。"
-              : code === "WORKSPACE_ARCHIVED"
-                ? "工作区已归档，恢复后可切换对话。"
-                : "工作区状态已变更，请核对当前对话后重试。",
+          code === "SESSION_BUSY"
+            ? "工作区正在使用，请等待任务或沙箱操作结束，或关闭终端后重试。"
+            : code === "WORKSPACE_ARCHIVED"
+              ? "工作区已归档，恢复后可切换对话。"
+              : "工作区状态已变更，请核对当前对话后重试。",
         );
       } else if (response.status === 409) setError("工作区正在使用或状态已变更，请核对后重试。");
       else if (action === "git" && response.status === 400)

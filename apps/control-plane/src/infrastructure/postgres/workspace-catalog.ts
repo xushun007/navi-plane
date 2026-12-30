@@ -155,7 +155,7 @@ export function changeWorkspace(
     if (info.sessionId) {
       // Recheck writers in a fresh snapshot after waiting for concurrent admission.
       const [locked] = await tx.execute(
-        sql`SELECT id,project_id,sandbox->>'state' AS guest FROM sessions s WHERE id=${info.sessionId} AND ${visible(actor)} FOR UPDATE`,
+        sql`SELECT id,project_id,sandbox::text AS binding,sandbox_due::text AS due FROM sessions s WHERE id=${info.sessionId} AND ${visible(actor)} FOR UPDATE`,
       );
       if (!locked) return;
       const [busy] = await tx.execute(
@@ -163,8 +163,6 @@ export function changeWorkspace(
       );
       if (busy) return "SESSION_BUSY";
       if (swap) {
-        // Never transfer a live guest, its processes or private /input files.
-        if (locked.guest && locked.guest !== "released") return "SANDBOX_ACTIVE";
         const next =
           swap.sessionId ??
           (
@@ -179,10 +177,16 @@ export function changeWorkspace(
           sql`SELECT id FROM sessions s WHERE id=${next} AND ${visible(actor)} AND (workspace_id=${id} OR (${!swap.sessionId} AND workspace_id IS NULL)) FOR UPDATE`,
         );
         if (!member) return;
+        // Move the unique guest binding without touching its idle or retention clock.
+        // Clear expired operation tokens so late replies cannot update the old session.
+        await tx.execute(
+          sql`UPDATE sessions SET sandbox=NULL,sandbox_due=NULL,sandbox_op=NULL,sandbox_until=NULL WHERE id=${info.sessionId}`,
+        );
         // A Claude transcript belongs to one conversation, even when the working tree advances.
         const [saved] = await tx.execute(sql`UPDATE sessions s SET workspace_id=${id},
  transcript_version=CASE WHEN s.harness_state IS NOT NULL THEN coalesce(s.transcript_version,s.workspace_version) END,
- sandbox=prev.sandbox,workspace_version=prev.workspace_version,work_checkpoint=prev.work_checkpoint,updated=now()
+ sandbox=${locked.binding}::jsonb,sandbox_due=${locked.due}::timestamptz,
+ workspace_version=prev.workspace_version,work_checkpoint=prev.work_checkpoint,updated=now()
  FROM sessions prev WHERE prev.id=${info.sessionId} AND s.id=${next}
  RETURNING s.*,s.project_id AS "projectId",s.personal_skills AS "personalSkills"`);
         await tx.execute(

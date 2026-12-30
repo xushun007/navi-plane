@@ -230,10 +230,10 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       if (!lease) throw Error("Not claimed");
       return lease;
     }
-    async function age(seconds: number) {
+    async function age(seconds: number, id = session.id) {
       await sql`UPDATE sessions SET sandbox_due=now()-interval '1 second',
    sandbox=jsonb_set(sandbox,'{lastUsedAt}',to_jsonb((extract(epoch FROM now())-${seconds}::int)*1000))
-   WHERE id=${session.id}`;
+   WHERE id=${id}`;
     }
     try {
       expect((await call()).json()).toMatchObject({
@@ -427,13 +427,46 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
           fromSessionId: session.id,
           requestId: randomUUID(),
         });
-      expect(await switchChat()).toBe("SANDBOX_ACTIVE");
-      expect(actions.at(-1)).toBe("inspect");
-      await age(1900);
+      const bindingState = async (id: string) =>
+        (await sql`SELECT sandbox,sandbox_due::text AS due FROM sessions WHERE id=${id}`)[0];
+      const beforeSwitch = await bindingState(session.id);
+      const priorCount = actions.length;
+      const running = await switchChat();
+      if (!running || typeof running === "string") throw Error("missing running conversation");
+      expect(await bindingState(running.id)).toEqual(beforeSwitch);
+      expect(await bindingState(session.id)).toEqual({ sandbox: null, due: null });
+      expect(await readSandbox(users[0], running.id)).toMatchObject({
+        workspaceKey: session.id,
+        saved: { id: info.id, state: "running" },
+      });
+      expect(actions).toHaveLength(priorCount);
+      const continued = await store.submit(users[0], running.id, "continue", randomUUID());
+      if (!continued || typeof continued === "string") throw Error("Not submitted");
+      const nextLease = await store.claim(continued.data.id);
+      if (!nextLease) throw Error("Not claimed");
+      expect(await store.loadInput(nextLease)).toMatchObject({
+        sessionId: running.id,
+        workspaceKey: session.id,
+        sandboxId: info.id,
+        history: { total: 0 },
+      });
+      await store.finish(nextLease, "INTERRUPTED");
+      await age(1900, running.id);
       await Promise.all([sweepSandboxes(), sweepSandboxes()]);
-      expect(actions.at(-1)).toBe("pause");
+      expect(actions.slice(priorCount)).toEqual(["pause"]);
+      const pausedBinding = await bindingState(running.id);
+      expect(pausedBinding.sandbox.state).toBe("paused");
+      expect(
+        await store.changeWorkspace(users[0], ws.id, "sessions", {
+          requestId: randomUUID(),
+          fromSessionId: running.id,
+          sessionId: session.id,
+        }),
+      ).toMatchObject({ id: session.id });
+      expect(await bindingState(session.id)).toEqual(pausedBinding);
+      expect(await bindingState(running.id)).toEqual({ sandbox: null, due: null });
+      expect(actions.slice(priorCount)).toEqual(["pause"]);
       expect((await call()).json().state).toBe("paused");
-      expect(await switchChat()).toBe("SANDBOX_ACTIVE");
       expect((await call("resume")).statusCode).toBe(503);
       expect(actions.slice(priorActions)).not.toContain("resume");
       await age(7201);

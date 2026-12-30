@@ -567,15 +567,11 @@ test("switches between independent conversations on one workspace without replay
   await page.route(`**/v1/workspaces/${info.id}/sessions`, (route) => {
     expect(route.request().method()).toBe("POST");
     requests.push(route.request().postDataJSON());
-    if (requests.length === 1)
-      return route.fulfill({ status: 409, json: { code: "SANDBOX_ACTIVE" } });
-    info.sessionId = requests.length === 2 ? second : first;
+    info.sessionId = requests.length === 1 ? second : first;
     return route.fulfill({ json: info.sessionId === second ? next : original });
   });
   await page.locator(".work-details > summary").click();
   const create = page.getByRole("button", { name: "在此工作区新建对话" });
-  await create.click();
-  await expect(page.getByRole("alert")).toContainText("释放沙箱");
   await create.click();
   await expect(page).toHaveURL(`/c/${second}`);
   await expect(page.getByRole("textbox", { name: "输入消息" })).toBeEnabled();
@@ -598,7 +594,6 @@ test("switches between independent conversations on one workspace without replay
   expect(submissions).toBe(1);
   const requestId = expect.stringMatching(/^[a-f0-9-]{36}$/);
   expect(requests).toEqual([
-    { fromSessionId: first, requestId },
     { fromSessionId: first, requestId },
     { fromSessionId: second, sessionId: first, requestId },
   ]);
