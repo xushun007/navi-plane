@@ -18,6 +18,7 @@ const suites = [
   "apps/control-plane/src/infrastructure/postgres/events.test.ts",
   "tests/unit/run-timeouts.test.ts",
   "tests/unit/sandbox-access.test.ts",
+  "tests/provider/offline-probe.test.ts",
   ...[
     "acceptance",
     "context",
@@ -28,12 +29,26 @@ const suites = [
     "continuation",
     "delta-batch",
     "drain",
+    "governance",
+    "runtime-admission",
+    "dashboard",
+    "identity",
+    "incident-diagnostics",
   ].map((name) => `tests/integration/${name}.test.ts`),
 ];
 
 // A renamed file may otherwise silently disappear from Vitest's filters.
 const sdk = "tests/gateway/sdk.test.ts";
-await Promise.all([...suites, sdk].map((file) => access(file)));
+const load = process.argv[2] === "--load";
+const groups = load
+  ? [["tests/load/scheduler.test.ts"]]
+  : [[sdk, "-t", "direct-disconnect"], suites];
+await Promise.all(
+  groups
+    .flat()
+    .filter((file) => file.endsWith(".ts"))
+    .map((file) => access(file)),
+);
 
 // Background workers claim any eligible queued run. Keep even repeated runs of
 // the suite separate, and never inherit model credentials or a live agent pool.
@@ -48,7 +63,7 @@ try {
     if (row.name !== schema) throw Error("The test database does not honor search_path");
     // The direct fault fixture uses the real SDK with a loopback Messages API.
     // Its sibling gateway scenarios require an optional gateway binary.
-    for (const filters of [[sdk, "-t", "direct-disconnect"], suites]) {
+    for (const filters of groups) {
       const child = spawnSync(
         "vitest",
         [
@@ -70,6 +85,11 @@ try {
             // T09 fills all four worker slots with one owner.
             RUN_GLOBAL_CONCURRENCY: "0",
             RUN_OWNER_CONCURRENCY: "0",
+            RUN_OWNER_DAILY_TOKENS: "0",
+            RUN_TENANT_DAILY_TOKENS: "0",
+            RUN_TOKEN_RESERVATION: "0",
+            NAVI_USERS: "",
+            NAVI_USERS_FILE: "",
             LOG_LEVEL: "silent",
           },
         },

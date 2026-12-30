@@ -13,6 +13,7 @@
     "build": "pnpm typecheck && pnpm --filter @navi/web build",
     "typecheck": "pnpm -r run typecheck && tsc --noEmit",
     "test": "vitest run --exclude '**/.local/**' tests/unit",
+    "test:load": "tsx scripts/reliability.ts --load",
     "test:reliability": "tsx scripts/reliability.ts",
     "test:provider": "vitest run tests/provider/live.test.ts",
     "test:codex": "vitest run tests/codex",

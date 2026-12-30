@@ -12,6 +12,9 @@ NAVI_TEST_DATABASE_URL=postgres://navi@127.0.0.1:55437/navi_test pnpm test:relia
 
 | 故障 | 验收要点 | 证据 |
 | --- | --- | --- |
+| 多账号抢占、节点维护 | 控制面共享并发上限，暂停后保留在途请求，过期操作失效 | [并发](../tests/integration/governance.test.ts)、[接单](../tests/integration/runtime-admission.test.ts) |
+| 诊断信息越权 | 账号之间隔离会话、事件和看板数据，只展示已核实的执行记录 | [身份](../tests/integration/identity.test.ts)、[看板](../tests/integration/dashboard.test.ts)、[诊断](../tests/integration/incident-diagnostics.test.ts) |
+| 长会话遗漏首轮内容 | Claude SDK 连续 21 轮，验证本机 Messages 请求中的首轮标记，最后一轮写回文件 | [本机验收](../tests/provider/offline-probe.test.ts) |
 | 工具执行后模型连接断开 | 分开统计 SDK 上游重试和工具实际调用次数，已批准的工具只执行一次 | [直连断流](../tests/gateway/sdk.test.ts) |
 | Agent 进程中途退出、节点排空 | 保留已落库正文，区分完成与中断，拒绝新派发 | [T07](../tests/integration/acceptance.test.ts)、[排空](../tests/integration/drain.test.ts) |
 | 控制面重启、并发领取 | 两个控制面竞争时，未派发的队列任务成功执行一次，已授权且结果不明的执行进入中断 | [T09](../tests/integration/acceptance.test.ts)、[租约](../apps/control-plane/src/infrastructure/postgres/leases.test.ts) |
@@ -21,3 +24,28 @@ NAVI_TEST_DATABASE_URL=postgres://navi@127.0.0.1:55437/navi_test pnpm test:relia
 | SSE 断线与重复提交 | 已提交事件按游标跨页补读，续接请求并发重试只创建一次 | [Run](../apps/control-plane/src/infrastructure/postgres/events.test.ts)、[Task](../tests/integration/task-events.test.ts)、[续接](../tests/integration/continuation.test.ts) |
 
 运行时间受真实租约到期和进程启动影响。失败时先检查报错用例、Run 状态与派发次数。出现 INTERRUPTED 时需核对外部操作结果，禁止根据缺失回执自动重放。此回归不验证真实账号跨主机交接、云服务计费或生产环境负载。
+
+## 调度基线
+
+在上述专用库中独立运行，不需要启动开发服务。
+
+```sh
+NAVI_TEST_DATABASE_URL=postgres://navi@127.0.0.1:55437/navi_test pnpm test:load
+```
+
+[固定负载](../tests/load/scheduler.test.ts)向两个控制面交替并发提交同一账号的 24 个独立计算请求。单个本机 Agent Server 有 4 个名额，使用离线模型。代理独立统计每个 Run 的派发次数。只有每个请求均成功、计算结果逐条匹配且各派发一次时才输出 `NAVI_LOAD` JSON。临时 schema 内给事件增加观测时间，所有指标使用 PostgreSQL 时钟。
+
+| 指标 | 计算方式 |
+| --- | --- |
+| `queueP95Ms` | 从 Run 插入到写入 run.started 事件，含预检 |
+| `totalP95Ms` | 从 Run 插入到写入终态，含排队 |
+| `runsPerSecond` | 成功数除以首条插入到最后完成的秒数 |
+| `slotUsePercent` | 所有派发至完成的时长之和占窗口内 4 个执行名额总时长的百分比 |
+
+比较版本时保持硬件、数据库和后台负载一致，保留提交号及多次运行结果。名额占用率只反映调度资源。离线计算的流式延迟不能推算真实模型吞吐，测试不设生产时延阈值。
+
+## 外部验收
+
+- [双主机交接](workspace.md#双主机交接验收)检查真实工作树。[异凭据拒绝](workspace.md#双主机检查点sdk-历史与异凭据拒绝)还要验证原账号恢复、SDK 历史和实例释放。需独立证明主机和云账号不同。
+- [真实模型验收](models.md#真实模型自动验收)可选择 21 轮模式。记录提交、模型名、轮次及结果，不把跳过或模拟服务成功计入真实验收。
+- 以上操作可能计费，两个本地命令均不会触发它们。
