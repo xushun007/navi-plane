@@ -1,6 +1,7 @@
 import {
   gitEligible,
   type Identity,
+  type ScheduledImpact,
   type Session,
   session,
   type Target,
@@ -100,7 +101,12 @@ export function changeWorkspace(
   actor: Identity,
   id: string,
   action: "archive" | "resume" | "sessions" | WorkspaceGit,
-  swap?: { fromSessionId: string; requestId: string; sessionId?: string },
+  swap?: {
+    fromSessionId: string;
+    requestId: string;
+    sessionId?: string;
+    acknowledged?: ScheduledImpact;
+  },
 ) {
   return db.transaction(async (tx) => {
     const [row] = await tx.execute(
@@ -163,6 +169,16 @@ export function changeWorkspace(
       );
       if (busy) return "SESSION_BUSY";
       if (swap) {
+        const [impact] = await tx.execute<{ count: number; earliest: number }>(sql`
+          SELECT count(*)::int AS count, floor(extract(epoch FROM min(due_at))*1000)::float8 AS earliest
+          FROM tasks t WHERE t.session_id=${info.sessionId} AND t.due_at IS NOT NULL AND ${ownedBy(actor, "t")}
+          HAVING count(*) > 0`);
+        if (
+          impact &&
+          (swap.acknowledged?.count !== impact.count ||
+            swap.acknowledged.earliest !== impact.earliest)
+        )
+          return { code: "SCHEDULED_TASKS", impact };
         const next =
           swap.sessionId ??
           (

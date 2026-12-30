@@ -212,6 +212,60 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
           randomUUID(),
         ),
       ).toBe("WORKSPACE_ARCHIVED");
+      // A warning must not move the writer. Only a confirmed switch can affect a schedule.
+      const { client } = await import(
+        "../../apps/control-plane/src/infrastructure/postgres/database.ts"
+      );
+      for (const returnBeforeDue of [false, true]) {
+        const original = await store.createSession(actor, selected);
+        const work = (await store.getWorkspace(actor, original.id))?.workspace;
+        const url = `${base}/${work?.id}/sessions`;
+        const earliest = Date.now() + 600000;
+        const planned = await store.createTask(actor, randomUUID(), {
+          goal: "核对文件",
+          inputVersion: "v1",
+          deliverable: "报告",
+          criteria: "列出差异",
+          sessionId: original.id,
+          stages: ["核对"],
+          startAt: new Date(earliest).toISOString(),
+        });
+        if (!planned || typeof planned === "string") throw Error("missing scheduled task");
+        const request = { fromSessionId: original.id, requestId: randomUUID() };
+        const impact = { count: 1, earliest };
+        const warning = await post(url, request);
+        expect(warning.statusCode).toBe(409);
+        expect(warning.json()).toEqual({ code: "SCHEDULED_TASKS", impact });
+        expect((await store.getWorkspace(actor, original.id))?.workspace?.sessionId).toBe(
+          original.id,
+        );
+        expect(
+          (await post(url, { ...request, acknowledged: { count: 2, earliest } })).statusCode,
+        ).toBe(409);
+        const switched = (await post(url, { ...request, acknowledged: impact })).json();
+        const back = async () =>
+          expect(
+            (
+              await post(url, {
+                fromSessionId: switched.id,
+                sessionId: original.id,
+                requestId: randomUUID(),
+              })
+            ).json().id,
+          ).toBe(original.id);
+        if (returnBeforeDue) await back();
+        await client`UPDATE tasks SET due_at=now() WHERE id=${planned.id}`;
+        const tick = () =>
+          store.tickTask((a) => a.tenantId === actor.tenantId && a.ownerId === actor.ownerId);
+        expect(await tick()).toBe(true);
+        if (!returnBeforeDue) await back();
+        expect(await tick()).toBe(false);
+        expect(await store.getTask(actor, planned.id)).toMatchObject(
+          returnBeforeDue
+            ? { count: 1, sessionId: original.id }
+            : { count: 0, dispatchError: "WORKSPACE_INACTIVE" },
+        );
+      }
       const project = await store.createProject(actor, randomUUID(), {
         name: "Shared",
         description: "Only this context",

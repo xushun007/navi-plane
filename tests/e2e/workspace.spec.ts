@@ -599,6 +599,37 @@ test("switches between independent conversations on one workspace without replay
   ]);
 });
 
+test("warns before leaving scheduled tasks and allows cancellation", async ({ page }) => {
+  const first = crypto.randomUUID();
+  const info: WorkspaceInfo = {
+    id: crypto.randomUUID(),
+    status: "active",
+    gitEligible: false,
+    sessionId: first,
+  };
+  await workspace(page, false, info);
+  const impact = { count: 2, earliest: Date.now() + 600000 };
+  let attempts = 0;
+  await page.route(`**/v1/workspaces/${info.id}/sessions`, (route) => {
+    attempts++;
+    const body = route.request().postDataJSON();
+    if (!body.acknowledged)
+      return route.fulfill({ status: 409, json: { code: "SCHEDULED_TASKS", impact } });
+    expect(body.acknowledged).toEqual(impact);
+    return route.fulfill({ status: 409, json: { code: "SESSION_BUSY" } });
+  });
+  await page.locator(".work-details > summary").click();
+  const create = page.getByRole("button", { name: "在此工作区新建对话" });
+  await create.click();
+  await expect(page.getByText(/当前对话有 2 个待调度任务/)).toBeVisible();
+  await page.getByRole("button", { name: "取消切换" }).click();
+  expect(attempts).toBe(1);
+  await create.click();
+  await page.getByRole("button", { name: "仍要切换" }).click();
+  await expect(page.getByText(/工作区正在使用，请等待/)).toBeVisible();
+  expect(attempts).toBe(3);
+});
+
 test("stale workspace switch refreshes the current conversation without a replay", async ({
   page,
 }) => {

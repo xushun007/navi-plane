@@ -1,4 +1,4 @@
-import { parallelInput, workspaceGit } from "@navi/protocol/public";
+import { parallelInput, scheduledImpact, workspaceGit } from "@navi/protocol/public";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { agentCapabilities } from "../modules/scheduling/registry.ts";
@@ -55,6 +55,7 @@ export function registerWorkspaceCatalog(app: FastifyInstance) {
               .strictObject({
                 requestId: z.uuid(),
                 fromSessionId: z.uuid(),
+                acknowledged: scheduledImpact.optional(),
                 sessionId: z.uuid().optional(),
               })
               .parse(req.body)
@@ -67,6 +68,7 @@ export function registerWorkspaceCatalog(app: FastifyInstance) {
         swap,
       );
       if (typeof result === "string") return reply.code(409).send({ code: result });
+      if (result && "impact" in result) return reply.code(409).send(result);
       return result ?? reply.code(404).send();
     });
   }

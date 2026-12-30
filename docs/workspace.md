@@ -37,6 +37,8 @@
 
 同一工作区的对话共享沙箱环境。实例存续期间，进程、临时文件和后台服务可能仍然存在。新对话首次执行云端 Bash 时会按本轮附件刷新 `/input`。需要隔离运行环境时，请另建工作区。
 
+当前写入会话有待调度任务时，切换接口返回 409 `SCHEDULED_TASKS`，`impact` 包含任务数 `count` 和最近到期时间 `earliest`（Unix 毫秒）。用户确认后将该对象作为 `acknowledged` 传回。数量或最近到期时间发生变化且仍有待调度任务时，需要重新确认。该提示反映检查时的任务情况，不预留未来的工作区写入权。
+
 `POST /v1/workspaces/:id/sessions` 携带当前的 `fromSessionId` 和本次操作的 UUID `requestId` 新建对话。再提供同工作区的 `sessionId` 可切回已有对话。重复请求返回当前结果，过期请求返回 409 STALE_VERSION。旧对话写入返回 409 WORKSPACE_INACTIVE。
 
 | 请求 | 行为 |

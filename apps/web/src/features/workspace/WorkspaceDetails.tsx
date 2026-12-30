@@ -1,6 +1,8 @@
 import {
   workspaceLimits as cloudLimits,
   localWorkspaceLimits,
+  type ScheduledImpact,
+  scheduledImpact,
   session,
   type WorkList,
   type WorkspaceInfo,
@@ -36,6 +38,11 @@ export function WorkspaceDetails({
   const details = useRef<HTMLDetailsElement>(null);
   const [pending, setPending] = useState<Action>();
   const [error, setError] = useState("");
+  const [warning, setWarning] = useState<{ from: string; to?: string; impact: ScheduledImpact }>();
+  const impact =
+    warning && warning.from === workspace?.sessionId && warning.to === resumeSession
+      ? warning.impact
+      : undefined;
   const archived = workspace?.status === "archived";
   const workspaceLimits = workspace ? cloudLimits : localWorkspaceLimits;
   const git = workspace?.git;
@@ -46,6 +53,7 @@ export function WorkspaceDetails({
 
   async function update(action: Action, binding?: WorkspaceInfo["git"]) {
     if (disabled || !workspace) return;
+    setWarning(undefined);
     setPending(action);
     setError("");
     let confirmed = false;
@@ -54,6 +62,7 @@ export function WorkspaceDetails({
         action === "sessions"
           ? {
               requestId: crypto.randomUUID(),
+              acknowledged: impact,
               fromSessionId: workspace.sessionId,
               sessionId: resumeSession,
             }
@@ -83,7 +92,16 @@ export function WorkspaceDetails({
         return;
       }
       if (response.status === 409 && action === "sessions") {
-        const { code } = await response.json();
+        const { code, impact: affected } = await response.json();
+        if (code === "SCHEDULED_TASKS" && workspace.sessionId && details.current) {
+          setWarning({
+            from: workspace.sessionId,
+            to: resumeSession,
+            impact: scheduledImpact.parse(affected),
+          });
+          confirmed = true;
+          return;
+        }
         setError(
           code === "SESSION_BUSY"
             ? "工作区正在使用，请等待任务或沙箱操作结束，或关闭终端后重试。"
@@ -154,13 +172,27 @@ export function WorkspaceDetails({
               )}
               {resumeSession && running && "请等待任务结束后再切换。"}
             </span>
+            {impact && (
+              <span role="alert">
+                当前对话有 {impact.count} 个待调度任务，最早于{" "}
+                {new Date(impact.earliest).toLocaleString("zh-CN")} 到期。
+                若调度时尚未切回，任务会被阻塞，需切回后手动启动。
+              </span>
+            )}
             <Button variant="outline" disabled={disabled} onClick={() => void update("sessions")}>
               {pending === "sessions"
                 ? "切换中…"
-                : resumeSession
-                  ? "切回此对话"
-                  : "在此工作区新建对话"}
+                : impact
+                  ? "仍要切换"
+                  : resumeSession
+                    ? "切回此对话"
+                    : "在此工作区新建对话"}
             </Button>
+            {impact && (
+              <Button variant="outline" onClick={() => setWarning(undefined)}>
+                取消切换
+              </Button>
+            )}
           </>
         )}
         {workspace && (!resumeSession || archived) && (

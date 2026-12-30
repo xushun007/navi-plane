@@ -432,7 +432,8 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       const beforeSwitch = await bindingState(session.id);
       const priorCount = actions.length;
       const running = await switchChat();
-      if (!running || typeof running === "string") throw Error("missing running conversation");
+      if (!running || typeof running === "string" || !("id" in running))
+        throw Error("missing running conversation");
       expect(await bindingState(running.id)).toEqual(beforeSwitch);
       expect(await bindingState(session.id)).toEqual({ sandbox: null, due: null });
       expect(await readSandbox(users[0], running.id)).toMatchObject({
@@ -476,7 +477,8 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       expect(await reserveSandbox(session.id)).toBe(404);
       expect(await inventory()).toMatchObject({ total: 0, items: [] });
       const fresh = await switchChat();
-      if (!fresh || typeof fresh === "string") throw Error("missing new conversation");
+      if (!fresh || typeof fresh === "string" || !("id" in fresh))
+        throw Error("missing new conversation");
       expect(await readSandbox(users[0], fresh.id)).toMatchObject({
         workspaceKey: session.id,
         saved: { state: "released" },

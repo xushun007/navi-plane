@@ -1,6 +1,12 @@
 import { z } from "zod";
 import type { Target } from "./public.ts";
 
+export const scheduledImpact = z.strictObject({
+  count: z.int().positive(),
+  earliest: z.int(),
+});
+export type ScheduledImpact = z.infer<typeof scheduledImpact>;
+
 export const workspaceGit = z.strictObject({
   repo: z
     .string()
