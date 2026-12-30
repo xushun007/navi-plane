@@ -188,3 +188,23 @@ it("keeps the newest corrections across turns and includes the history envelope 
     16 - oversized.turns.flatMap((t) => t.appliedSteering ?? []).length,
   );
 });
+
+it("keeps both ends of replies at code point boundaries under byte pressure", () => {
+  const history = Array.from({ length: 16 }, (_, i) => ({
+    turn: i + 1,
+    status: "SUCCEEDED" as const,
+    text: "问".repeat(870),
+    answer: "🚀".repeat(64) + "答".repeat(1320) + "🧭".repeat(64),
+    gap: false,
+    truncated: false,
+  }));
+  const { turns, truncatedAnswers } = fitHistory(history);
+  expect(turns.at(-1)?.assistant).toBe(history[15].answer);
+  expect(turns.at(-2)?.assistant).toBe(`${"🚀".repeat(64)}[…]${"🧭".repeat(64)}`);
+  expect(truncatedAnswers).toBe(15);
+  expect(
+    Buffer.byteLength(
+      JSON.stringify({ priorTurns: 16, omittedTurns: 0, omittedSteering: 0, turns }),
+    ),
+  ).toBeLessThanOrEqual(recoveryByteLimit);
+});

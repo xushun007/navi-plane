@@ -8,6 +8,10 @@ import { client, db } from "./database.ts";
 import { type Lease, owned } from "./guards.ts";
 import { invocation } from "./skills.ts";
 
+// Reserve three code points for the explicit omission marker.
+const previewSide = Math.floor((answerPreview - 3) / 2);
+const compactSide = Math.floor((512 - 3) / 2);
+
 // Keep the first turn and the newest turns in both windows. Gaps in old
 // sessions may precede many successful SDK forks. Never select private reasoning.
 async function contextFor(sessionId: string) {
@@ -28,9 +32,16 @@ async function contextFor(sessionId: string) {
     (SELECT coalesce(jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
        'tool',s->'tool','status',s->'status','exitCode',s->'exitCode')) ORDER BY ord),'[]'::jsonb)
        FROM jsonb_array_elements(r.steps) WITH ORDINALITY AS entries(s,ord)) AS "executionSteps",
-    CASE WHEN r.status='SUCCEEDED' THEN left(r.answer,${answerPreview}) END AS answer,
+    CASE WHEN r.status='SUCCEEDED' THEN
+      CASE WHEN length(r.answer)<=${answerPreview} THEN r.answer
+        ELSE left(r.answer,preview.side)||'[…]'||right(r.answer,preview.side) END
+    END AS answer,
     r.status='SUCCEEDED' AND length(r.answer)>${answerPreview} AS truncated
   FROM numbered n JOIN runs r ON r.id=n.id
+  -- Preserve the opening and recent answers at full preview size. Only shorten
+  -- already truncated, older replies when rebuilding a long conversation.
+  CROSS JOIN LATERAL (SELECT CASE WHEN n.total>${contextWindow} AND n.turn>1 AND n.turn<=n.total-2
+    THEN ${compactSide}::int ELSE ${previewSide}::int END AS side) preview
   WHERE n.turn=1 OR n.turn>n.total-${contextWindow - 1}
      OR (n.gap AND (n.gap_number=1 OR n.gap_number>n.gaps-${contextWindow - 1}))
   ORDER BY n.turn`;

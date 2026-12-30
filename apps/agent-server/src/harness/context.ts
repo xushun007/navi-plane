@@ -116,8 +116,13 @@ export function fitHistory(selected: Turn[], latest = selected.at(-1)?.turn ?? 0
     entry.assistant = t.answer;
     entry.truncated = t.truncated;
     if (remaining() < 0) {
-      entry.assistant = "";
+      // A short conclusion can still fit when the full preview does not.
+      // Slice by code point, then check the actual escaped JSON byte count.
+      const chars = Array.from(t.answer);
       entry.truncated = true;
+      entry.assistant =
+        chars.length > 131 ? `${chars.slice(0, 64).join("")}[…]${chars.slice(-64).join("")}` : "";
+      if (remaining() < 0) entry.assistant = "";
     }
   }
   return {

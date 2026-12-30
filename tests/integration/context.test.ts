@@ -253,12 +253,17 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       // Seed a separate session without a native transcript. Exercise both the
       // PostgreSQL window and UTF-8 budget before the real SDK sends its request.
       const prior = session.parse(await api("/sessions", { ref: target.ref }));
+      const compact = session.parse(await api("/sessions", { ref: target.ref }));
       const sql = postgres(database, { max: 1 });
       try {
         await sql`INSERT INTO runs("sessionId",request_key,text,answer,status,started,finished)
           SELECT ${prior.id}, gen_random_uuid(), 'question-'||n||'-'||repeat('问',870),
-          'reply-'||n||'-'||repeat('答',1460), 'SUCCEEDED', n, n
+          'reply-'||n||'-'||repeat('答',CASE WHEN n=21 THEN 1460 ELSE 1800 END)||'-end-'||n||'!', 'SUCCEEDED', n, n
           FROM generate_series(1,21) n`;
+        await sql`INSERT INTO runs("sessionId",request_key,text,answer,status,started,finished)
+          SELECT ${compact.id}, gen_random_uuid(), 'batch-'||n,
+          'start-'||n||'-'||repeat('答',350)||'middle-'||n||'!'||repeat('答',1350)||'end-'||n||'🚀',
+          'SUCCEEDED', n, n FROM generate_series(1,21) n`;
       } finally {
         await sql.end();
       }
@@ -292,11 +297,37 @@ it.skipIf(!process.env.NAVI_TEST_DATABASE_URL)(
       const payload = messages(requests[offset]);
       for (let n = 1; n <= 21; n++) {
         expect(payload.split(`question-${n}-`).length - 1).toBe(n === 1 || n >= 7 ? 1 : 0);
-        expect(payload.split(`reply-${n}-`).length - 1).toBe(n === 21 ? 1 : 0);
+        const included = n >= 17;
+        expect(payload.split(`reply-${n}-`).length - 1).toBe(included ? 1 : 0);
+        expect(payload.split(`-end-${n}!`).length - 1).toBe(included ? 1 : 0);
       }
       expect(payload.split("final-question-after-budget")).toHaveLength(2);
       const recoveredEvents = await fetch(`${base}/runs/${current.id}/events`);
       expect(await recoveredEvents.text()).toContain('"omittedTurns":5');
+      // With shorter questions the budget fits every selected excerpt.
+      const compactPath = `/sessions/${compact.id}/runs`;
+      const last = run.parse(await api(compactPath, { text: "show conclusions" }));
+      await expect
+        .poll(
+          async () =>
+            run
+              .array()
+              .parse(await api(compactPath))
+              .at(-1),
+          { timeout: 15000 },
+        )
+        .toMatchObject({
+          id: last.id,
+          status: "SUCCEEDED",
+          context: { recoveredTurns: 16, truncatedAnswers: 16 },
+        });
+      const excerpts = messages(requests[offset + 1]);
+      for (const n of [1, 14, 20, 21]) {
+        expect(excerpts).toContain(`start-${n}-`);
+        expect(excerpts).toContain(`end-${n}🚀`);
+        expect(excerpts.includes(`middle-${n}!`)).toBe(n !== 14);
+      }
+      expect(excerpts).not.toContain("end-6🚀");
     } finally {
       stall.abort();
       gate.abort();
