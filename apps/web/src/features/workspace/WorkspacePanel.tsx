@@ -21,6 +21,7 @@ export default function WorkspacePanel({ id, revision, ...panel }: Props) {
   const [refreshing, busy] = useState(false);
   const generation = useRef(0);
   const direct = list?.workspace?.workRoot === "volume";
+  const inactive = !!list?.workspace?.sessionId && list.workspace.sessionId !== id;
   const mounted = list?.volumeState === "mounted";
   const refresh = useCallback(async () => {
     const key = ++generation.current;
@@ -135,7 +136,7 @@ export default function WorkspacePanel({ id, revision, ...panel }: Props) {
           </button>
         </div>
       )}
-      {!volume && list && (!direct || list.volumeState === "live") && (
+      {!volume && !inactive && list && (!direct || list.volumeState === "live") && (
         <>
           <UploadFile sessionId={id} list={list} imported={refresh} />
           <ImportArtifact sessionId={id} list={list} imported={refresh} />
@@ -144,6 +145,7 @@ export default function WorkspacePanel({ id, revision, ...panel }: Props) {
       {!volume && list && (
         <WorkspaceDetails
           key={list.workspace?.id}
+          resumeSession={inactive ? id : undefined}
           list={list}
           refresh={refresh}
           changed={(workspace) => {

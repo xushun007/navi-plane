@@ -116,7 +116,16 @@ export function Chat({
     onSent,
     draft,
   );
-  const { sync, syncBash } = useArtifactPanel();
+  const { sync, syncBash, workspace } = useArtifactPanel();
+  useEffect(() => {
+    if (!workspace) return;
+    function protectDraft(event: BeforeUnloadEvent) {
+      const { text, attachments } = runtime.thread.composer.getState();
+      if (text || attachments.length || draft.reference) event.preventDefault();
+    }
+    window.addEventListener("beforeunload", protectDraft);
+    return () => window.removeEventListener("beforeunload", protectDraft);
+  }, [workspace, runtime, draft.reference]);
   const cloud = !!selected?.cloud;
   const lastBash = latest?.steps.findLast(
     (step) => step.tool === "bash" && step.status === "success",

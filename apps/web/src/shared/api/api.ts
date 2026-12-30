@@ -27,6 +27,8 @@ async function request(path: string, init?: RequestInit): Promise<unknown> {
   if (response.status === 409) {
     const body = submissionConflict.parse(await response.json());
     if (body.code === "INVALID_INPUTS") throw new Error("请检查附件重名或总大小是否超过 10 MB");
+    if (body.code === "WORKSPACE_INACTIVE")
+      throw new Error("未发送。发送时工作区由其他对话使用，请在工作区点击“切回此对话”后重新发送。");
     if (body.code === "WORKSPACE_ARCHIVED")
       throw new Error("未发送。工作区已归档，请在工作区面板恢复后再发送。");
     if (body.code === "SANDBOX_UNCONFIRMED")

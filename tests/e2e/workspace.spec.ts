@@ -4,7 +4,7 @@ import type { WorkspaceInfo } from "../../packages/protocol/src/public.ts";
 test.use({ channel: "chrome", baseURL: process.env.NAVI_E2E_URL ?? "http://127.0.0.1:4173" });
 
 async function workspace(page: Page, running = false, info?: WorkspaceInfo, extra = 0) {
-  const sessionId = crypto.randomUUID();
+  const sessionId = info?.sessionId ?? crypto.randomUUID();
   const id = crypto.randomUUID();
   const target = { model: "workspace-test", ref: "a".repeat(64), sandbox: true };
   const run = {
@@ -116,9 +116,11 @@ test("refreshes a running directory on tool events and keeps it read-only", asyn
     id: crypto.randomUUID(),
     status: "active",
     gitEligible: true,
+    sessionId: crypto.randomUUID(),
   });
   await page.locator(".work-details > summary").click();
   await expect(page.getByRole("button", { name: "归档工作区" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "在此工作区新建对话" })).toBeDisabled();
   await page.locator(".work-details > summary").click();
   await expect(page.getByText(/工作区为空/)).toBeVisible();
   release();
@@ -138,7 +140,12 @@ test("mobile keeps binary and source files in the same directory list", async ({
 test("archive keeps the directory visible, refuses new runs and allows explicit resume", async ({
   page,
 }) => {
-  const info: WorkspaceInfo = { id: crypto.randomUUID(), status: "active", gitEligible: false };
+  const info: WorkspaceInfo = {
+    id: crypto.randomUUID(),
+    status: "active",
+    gitEligible: false,
+    sessionId: crypto.randomUUID(),
+  };
   await workspace(page, false, info);
   const actions: string[] = [];
   await page.route(`**/v1/workspaces/${info.id}/*`, async (route) => {
@@ -157,6 +164,7 @@ test("archive keeps the directory visible, refuses new runs and allows explicit 
   await expect(page.getByText("绑定 Git 仓库")).toHaveCount(0);
   await page.getByRole("button", { name: "归档工作区" }).click();
   await expect(summary).toContainText("已归档");
+  await expect(page.getByRole("button", { name: "在此工作区新建对话" })).toHaveCount(0);
   await expect(page.getByText("说明.md", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "关闭工作区" }).click();
   let posts = 0;
@@ -529,5 +537,100 @@ test("recovers an uncertain pair outside the latest page after reload without a 
   await open();
   await expect(page.getByText("confirmed after reload")).toBeVisible();
   expect(await page.evaluate((k) => sessionStorage.getItem(k), slot)).toBeNull();
+  expect(posts).toBe(1);
+});
+
+test("switches between independent conversations on one workspace without replaying a draft", async ({
+  page,
+}) => {
+  const first = crypto.randomUUID();
+  const second = crypto.randomUUID();
+  const info: WorkspaceInfo = {
+    id: crypto.randomUUID(),
+    status: "active",
+    gitEligible: false,
+    sessionId: first,
+  };
+  await workspace(page, false, info);
+  const target = { model: "workspace-test", ref: "a".repeat(64), sandbox: true };
+  const original = { id: first, title: "整理文档", target };
+  const next = { id: second, title: "续用文件", target };
+  await page.route("**/v1/sessions", (route) => route.fulfill({ json: [next, original] }));
+  await page.route(`**/v1/sessions/${second}/runs`, (route) => route.fulfill({ json: [] }));
+  let submissions = 0;
+  await page.route(`**/v1/sessions/${first}/runs`, (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    submissions++;
+    return route.fulfill({ status: 409, json: { code: "WORKSPACE_INACTIVE" } });
+  });
+  const requests: unknown[] = [];
+  await page.route(`**/v1/workspaces/${info.id}/sessions`, (route) => {
+    expect(route.request().method()).toBe("POST");
+    requests.push(route.request().postDataJSON());
+    if (requests.length === 1)
+      return route.fulfill({ status: 409, json: { code: "SANDBOX_ACTIVE" } });
+    info.sessionId = requests.length === 2 ? second : first;
+    return route.fulfill({ json: info.sessionId === second ? next : original });
+  });
+  await page.locator(".work-details > summary").click();
+  const create = page.getByRole("button", { name: "在此工作区新建对话" });
+  await create.click();
+  await expect(page.getByRole("alert")).toContainText("释放沙箱");
+  await create.click();
+  await expect(page).toHaveURL(`/c/${second}`);
+  await expect(page.getByRole("textbox", { name: "输入消息" })).toBeEnabled();
+  await expect(page.getByRole("main").getByText("整理文档", { exact: true })).toHaveCount(0);
+  await page.goto(`/c/${first}`);
+  const input = page.getByRole("textbox", { name: "输入消息" });
+  await input.fill("保留草稿");
+  await input.press("Enter");
+  await expect(page.getByRole("alert")).toContainText("切回此对话");
+  await page.getByRole("button", { name: "工作区", exact: true }).click();
+  await expect(page.getByText("上传本地文件")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "当前对话" })).toHaveAttribute(
+    "href",
+    `/c/${second}`,
+  );
+  await expect(page.getByText("说明.md", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "切回此对话" }).click();
+  await expect(page.getByText("上传本地文件")).toBeVisible();
+  await expect(input).toHaveValue("保留草稿");
+  expect(submissions).toBe(1);
+  const requestId = expect.stringMatching(/^[a-f0-9-]{36}$/);
+  expect(requests).toEqual([
+    { fromSessionId: first, requestId },
+    { fromSessionId: first, requestId },
+    { fromSessionId: second, sessionId: first, requestId },
+  ]);
+});
+
+test("stale workspace switch refreshes the current conversation without a replay", async ({
+  page,
+}) => {
+  const first = crypto.randomUUID();
+  const second = crypto.randomUUID();
+  const info: WorkspaceInfo = {
+    id: crypto.randomUUID(),
+    status: "active",
+    gitEligible: false,
+    sessionId: first,
+  };
+  await page.setViewportSize({ width: 375, height: 800 });
+  await workspace(page, false, info);
+  let posts = 0;
+  await page.route(`**/v1/workspaces/${info.id}/sessions`, (route) => {
+    posts++;
+    info.sessionId = second;
+    return route.fulfill({ status: 409, json: { code: "STALE_VERSION" } });
+  });
+  await page.locator(".work-details > summary").click();
+  await page.getByRole("button", { name: "在此工作区新建对话" }).click();
+  await expect(page.getByRole("alert")).toContainText("工作区状态已变更");
+  await expect(page.getByRole("link", { name: "当前对话" })).toHaveAttribute(
+    "href",
+    `/c/${second}`,
+  );
+  await expect(page.getByRole("button", { name: "切回此对话" })).toBeEnabled();
+  await expect(page).toHaveURL(`/c/${first}`);
   expect(posts).toBe(1);
 });
