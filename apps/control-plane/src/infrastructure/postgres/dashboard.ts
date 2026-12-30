@@ -30,9 +30,18 @@ export async function dashboardMetrics(actor: Identity, hours: DashboardHours) {
      count(*) FILTER(WHERE status='CANCELLED') AS cancelled
    FROM generate_series(0,${buckets - 1}::int) slots(bucket)
    LEFT JOIN completed USING(bucket) GROUP BY bucket
- ), problems AS (
+ ), recent AS (
    SELECT id,"sessionId",started,finished,status,reason FROM completed
    WHERE status IN ('FAILED','INTERRUPTED') ORDER BY finished DESC,id LIMIT 10
+ ), problems AS (
+   SELECT p.*,r."runtimeId",r.trace->>'id' AS "traceId",
+     r.observed_sandbox_id AS "observedSandboxId",
+     CASE WHEN s.sandbox IS NOT NULL THEN jsonb_build_object(
+       'id',s.sandbox->>'id',
+       'state',CASE WHEN s.sandbox->'pending' IS NOT NULL THEN 'unknown' ELSE s.sandbox->>'state' END
+     ) END AS "sessionSandbox"
+   FROM recent p JOIN runs r ON r.id=p.id JOIN sessions s ON s.id=p."sessionId"
+   WHERE ${visible(actor)}
  ), live AS (
    SELECT r.id,r."sessionId",r.started,CASE WHEN r.dispatched THEN 'active'
      WHEN ${probing} THEN 'preparing' ELSE 'queued' END AS phase

@@ -40,9 +40,10 @@ export async function recordSandbox(lease: Lease, info: SandboxInfo) {
     )
       return false;
     const current = observe(prior, info, Number(owner.ms), true);
-    const [changed] =
-      await tx.execute(sql`UPDATE sessions SET ${persist(current)},sandbox_writer=${lease.id}
-      WHERE id=${row.id} AND EXISTS (SELECT FROM runs WHERE ${owned(lease)}) RETURNING id`);
+    const [changed] = await tx.execute(sql`WITH observed AS (
+        UPDATE runs SET observed_sandbox_id=${current.id} WHERE ${owned(lease)} RETURNING id
+      ) UPDATE sessions SET ${persist(current)},sandbox_writer=${lease.id}
+      WHERE id=${row.id} AND EXISTS (SELECT FROM observed) RETURNING id`);
     return !!changed;
   });
 }
