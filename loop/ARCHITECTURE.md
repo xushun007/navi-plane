@@ -795,6 +795,14 @@ Lint、类型检查、构建、231 项单测、54 项隔离 PostgreSQL 集成测
 
 ## 每日架构评估
 
+<!-- review:2027-01-01 96bff065278f22f26cdfe5f03a9e3dbbb372dfd8 -->
+### 2027-01-01 · [运行记录](https://github.com/xushun007/navi-plane/actions/runs/53095914243)
+
+- 对比 `0b24043623ef` 至 `96bff065278f`，应用、协议、脚本和测试共变动 0 个文件。
+- 依赖安装 通过，模块依赖和 Harness 边界 通过，类型与 Web 构建 通过，迁移、租户隔离、任务分组和交接 通过。
+- 规则检查提示。自动检查范围内未发现回归，保留真实云端验收待办。
+<!-- /review -->
+
 <!-- review:2026-12-31 0b24043623eff3740403e10d932bc43186ea9d47 -->
 ### 2026-12-31 · [运行记录](https://github.com/xushun007/navi-plane/actions/runs/52907662829)
 
